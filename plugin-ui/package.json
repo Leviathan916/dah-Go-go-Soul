@@ -1,0 +1,27 @@
+{
+  "name": "dsh-gosoul-ui",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "description": "GoSoul Web UI 插件（独立于宿主；由 Claude 实现）",
+  "main": "index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "name": "gosoul",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "description": "棋魂 GoSoul：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeekHorseshoes 生态）",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --import tsx --test \"packages/*/test/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "build:demo": "node scripts/build-demo.mjs",
+    "build:bundle": "node scripts/build-bundle.mjs",
+    "build:host": "node scripts/build-bundles.mjs --host-only",
+    "build:ui": "node scripts/build-bundles.mjs --ui-only",
+    "build:bundles": "node scripts/build-bundles.mjs",
+    "mock:service": "node --import tsx scripts/mock-service.ts"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leviathan916/dsh-katago-Go-coach.git"
+  },
+  "homepage": "https://github.com/Leviathan916/dsh-katago-Go-coach"
+}

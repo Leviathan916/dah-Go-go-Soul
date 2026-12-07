@@ -1,0 +1,15 @@
+{
+  "name": "@gosoul/coach",
+  "version": "0.3.1",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@gosoul/core": "*",
+    "@gosoul/engine": "*",
+    "@gosoul/dsh-adapter": "*"
+  }
+}

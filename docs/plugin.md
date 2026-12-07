@@ -1,0 +1,71 @@
+# DSH 插件说明（dsh-gosoul）
+
+> 面向插件使用者的功能说明；架构细节见 [architecture.md](architecture.md)，接口见 [ui-api.md](ui-api.md)。
+
+## 它做什么
+
+棋魂 GoSoul：让 AI 成为你的围棋研究伙伴。
+
+`dsh-gosoul` 是 GoSoul 的 **DSH 宿主插件**，把本地 KataGo 的能力接进对话 Agent：
+
+| 工具 | 用途 |
+| --- | --- |
+| `get_current_board_state` | 读取当前棋局：手数、轮次、提子、棋谱分支、ASCII 棋盘、规则/贴目 |
+| `analyze_position` | 分析当前局面或假设变化：胜率、目差、候选点、PV、领地 |
+| `batch_review_game` | 整盘复盘：浅层扫描定位关键手 → 深度重算，给出失误与推荐 |
+| `apply_variation_branch` | 把讨论中的变化写回棋谱树（新分支） |
+
+宿主同时提供 `/api/gosoul/rpc`（及兼容的 `/api/go-katago/rpc`）给独立 UI 或脚本使用；UI 是可选的另一个包（`dsh-gosoul-ui`）。
+
+## 在 DSH 里怎么用
+
+1. 安装并启用 `dsh-gosoul`；
+2. 在对话里直接说：
+   - "分析当前局面"
+   - "用 1000 visits 分析一下"
+   - "复盘这盘棋，重点看中盘"
+   - "把刚才讨论的变化存成新分支"
+3. Agent 调用上述工具，返回结构化数据 + 可读摘要。
+
+不需要打开任何界面。前端插件只影响可视化工作台，与工具无关。
+
+## 配置
+
+插件配置在 profile 的 `cordis.patch.yml`（bundle 自带默认值可覆盖）：
+
+```yaml
+katago:
+  executable: /root/katago/katago      # KataGo 二进制
+  modelPath: /sdcard/katago/xxx.bin.gz # 模型权重
+  configPath: /root/katago/analysis.cfg
+  reportAs: BLACK
+  defaultMaxVisits: 200
+coach: {}                               # analyzeVisits/quickVisits/deepVisits/topN/keyMoves/pvLength
+live: { maxVisits: 200, debounceMs: 120 }
+autoAnalyze: true
+komi: 7.5
+initialSgf: ''
+```
+
+- 规则只接受能精确映射到 KataGo 的 `chinese / japanese / tromp-taylor`；其它规则显式报错，不静默回退。
+- 分析结果统一为**黑方视角**：`winrate` 是黑胜率，`scoreLead > 0` 表示黑领先。
+
+## 数据与副作用
+
+- 插件加载时启动一个**本地 KataGo 子进程**；禁用插件时停止（`ctx.effect` 清理）。
+- 引擎日志与棋局状态只在本机；插件本身不发网络请求。
+- 模型文件、KataGo 本体与第三方数据各按自己的许可证。
+- 不需要 UI 也能工作；UI 加载失败/被禁用不影响工具。
+
+## 常见问题
+
+- **工具报 `ENGINE_NOT_READY`**：检查 `katago.executable/modelPath/configPath` 是否存在，且引擎能启动。
+- **规则报 `RULES_UNSUPPORTED`**：当前规则不在精确映射列表，换规则或提交支持的组合。
+- **分析很慢**：手机端优先 CPU；调低 `maxVisits`/`deepVisits`，或检查模型大小。
+- **插件禁用后仍有引擎？** 旧版本问题；0.2+ 用 `ctx.effect` 清理，若复现请带日志提 issue。
+
+## 相关文件
+
+- 宿主包：`plugin-host/`（图标 `icon.svg`，详情 `locale/*.json` + `docs/DETAIL*.md`）
+- UI 包：`plugin-ui/`（当前空壳，由 Claude 实现）
+- 独立服务：`@gosoul/service-server`（不依赖 DSH）
