@@ -1,8 +1,9 @@
 /**
- * GoSoul UI S0 探针：一次构建，在候选 Slots 挂最小图标，写 boot log。
+ * GoSoul UI S0 探针 v2：只通过 ctx.slots.inject 等待父 Slot，再挂入口图标。
  *
- * 只做入口验证：不挂工作台、不改棋局、不发 RPC 业务请求。
- * 真正的 UI 在 S0 定论后按里程碑实现。
+ * v1 在 apply 时直接 register，父 Slot 尚未声明导致失败；v2 只验证
+ * sidebar.footer.action / shell.overlay 两个入口，不再注册 factory。
+ * 不挂工作台、不改棋局；是否装载到 profile 需单独决定。
  */
 declare global {
   interface Window {
@@ -18,7 +19,7 @@ function diag(stage: string, detail: unknown = ''): void {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        stage: `s0:${stage}`,
+        stage: `s0v2:${stage}`,
         detail: typeof detail === 'string' ? detail : JSON.stringify(detail),
         ua: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : '',
       }),
@@ -33,35 +34,22 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       const React = require('react') as typeof import('react');
       const h = React.createElement;
 
-      function ProbeButton(props: { where: string; size?: number }) {
+      function ProbeButton(props: { where: string }) {
         const [clicks, setClicks] = React.useState(0);
-        React.useEffect(() => {
-          diag('render', { where: props.where, clicks });
-        }, [props.where, clicks]);
+        React.useEffect(() => { diag('render', { where: props.where, clicks }); }, [props.where, clicks]);
         return h('button', {
           type: 'button',
-          title: `棋魂 S0 探针 · ${props.where}`,
-          'aria-label': `棋魂 S0 探针 ${props.where}`,
+          title: `棋魂 S0v2 · ${props.where}`,
+          'aria-label': `棋魂 S0v2 ${props.where}`,
           onClick: () => {
             diag('click', { where: props.where, clicks: clicks + 1 });
             setClicks((n) => n + 1);
           },
           style: {
-            width: props.size ?? 30,
-            height: props.size ?? 30,
-            minWidth: 30,
-            minHeight: 30,
-            borderRadius: '50%',
-            border: '1px solid rgba(232,196,121,.75)',
-            background: '#0d1b2a',
-            color: '#e8c479',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            cursor: 'pointer',
-            fontSize: 12,
-            lineHeight: 1,
+            width: 30, height: 30, minWidth: 30, minHeight: 30, borderRadius: '50%',
+            border: '1px solid rgba(232,196,121,.75)', background: '#0d1b2a', color: '#e8c479',
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            padding: 0, cursor: 'pointer', fontSize: 12, lineHeight: 1,
           },
         }, h('span', { 'aria-hidden': true }, '魂'));
       }
@@ -73,43 +61,47 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         }, h(ProbeButton, { where: 'shell.overlay' }));
       }
 
-      function registerProbe(ctx: any, key: string, component: unknown, log: (stage: string, detail?: unknown) => void): void {
-        try {
-          const dispose = ctx.slots.register({ name: key, id: 'gosoul-s0', order: 50 }, component);
-          log('register-ok', { key });
-          if (typeof dispose === 'function') {
-            // 探针常驻；仅记录 disposer 存在
-            log('disposer', { key });
+      function mountFooter(ctx: any): void {
+        diag('wait-footer');
+        ctx.slots.inject('sidebar.footer.action', () => {
+          try {
+            const dispose = ctx.slots.register(
+              { name: 'sidebar.footer.action', id: 'gosoul-s0', order: 50 },
+              () => h(ProbeButton, { where: 'sidebar.footer.action' }),
+            );
+            diag('register-ok', { key: 'sidebar.footer.action' });
+            return dispose;
+          } catch (error) {
+            diag('register-fail', { key: 'sidebar.footer.action', error: error instanceof Error ? error.message : String(error) });
+            return () => {};
           }
-        } catch (error) {
-          log('register-fail', { key, error: error instanceof Error ? error.message : String(error) });
-        }
+        });
+      }
+
+      function mountOverlay(ctx: any): void {
+        diag('wait-overlay');
+        ctx.slots.inject('shell.overlay', () => {
+          try {
+            const dispose = ctx.slots.register({ name: 'shell.overlay', id: 'gosoul-s0', order: 50 }, OverlayProbe);
+            diag('register-ok', { key: 'shell.overlay' });
+            return dispose;
+          } catch (error) {
+            diag('register-fail', { key: 'shell.overlay', error: error instanceof Error ? error.message : String(error) });
+            return () => {};
+          }
+        });
       }
 
       return {
         inject: ['slots'],
         apply(ctx: any): void {
-          diag('apply', { hasSlots: !!ctx?.slots, keys: ctx?.slots ? Object.keys(ctx.slots) : [] });
-          const log = (stage: string, detail?: unknown): void => diag(stage, detail ?? '');
+          diag('apply', { hasSlots: !!ctx?.slots });
           try {
-            log('before-register');
-            registerProbe(ctx, 'sidebar.footer.action', () => h(ProbeButton, { where: 'sidebar.footer.action' }), log);
-            registerProbe(ctx, 'sidebar.panellist', () => h(ProbeButton, { where: 'sidebar.panellist' }), log);
-            registerProbe(ctx, 'shell.overlay', OverlayProbe, log);
-            try {
-              if (typeof ctx.slots.registerFactory === 'function') {
-                const dispose = ctx.slots.registerFactory({ name: 'sidebar.panel.icon', id: 'gosoul-s0' }, () => h(ProbeButton, { where: 'sidebar.panel.icon' }));
-                log('register-ok', { key: 'sidebar.panel.icon', factory: true });
-                if (typeof dispose === 'function') log('disposer', { key: 'sidebar.panel.icon' });
-              } else {
-                log('register-skip', { key: 'sidebar.panel.icon', reason: 'no registerFactory' });
-              }
-            } catch (error) {
-              log('register-fail', { key: 'sidebar.panel.icon', error: error instanceof Error ? error.message : String(error) });
-            }
-            log('done');
+            mountFooter(ctx);
+            mountOverlay(ctx);
+            diag('done');
           } catch (error) {
-            log('apply-fail', { error: error instanceof Error ? error.message : String(error) });
+            diag('apply-fail', { error: error instanceof Error ? error.message : String(error) });
           }
         },
       };
