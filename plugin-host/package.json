@@ -1,6 +1,6 @@
 {
   "name": "dsh-gosoul",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "棋魂 GoSoul：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",
@@ -33,7 +33,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/Leviathan916/dsh-katago-Go-coach.git"
+    "url": "https://github.com/Leviathan916/gosoul.git"
   },
-  "homepage": "https://github.com/Leviathan916/dsh-katago-Go-coach"
+  "homepage": "https://github.com/Leviathan916/gosoul"
 }

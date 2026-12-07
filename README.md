@@ -1,106 +1,176 @@
 # 棋魂 GoSoul
 
-[![CI](https://github.com/Leviathan916/dsh-katago-Go-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/dsh-katago-Go-coach/actions/workflows/ci.yml)
+[![CI](https://github.com/Leviathan916/gosoul/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/gosoul/actions/workflows/ci.yml)
 
-DeepSeekHorseshoes 生态的长期围棋 AI 工程：以 KataGo 为计算引擎，提供可独立运行的围棋核心服务与 DSH 插件集成。
+> **把本地 KataGo 的专业分析能力接进对话。** 不用离开聊天，就能读盘、分析局面、复盘整局、研究变化。
 
-> 棋魂 GoSoul：让 AI 成为你的围棋研究伙伴。
+棋魂 GoSoul 是 DeepSeek Harness（DSH）的围棋分析插件，也是可独立运行的围棋服务。它解决三件事：
 
-> 普世惠民，群星共济。
+- **命令行门槛**：不必手敲 GTP / analysis 协议，Agent 直接调用本地引擎；
+- **数据留在本机**：不依赖远程围棋分析服务，棋谱与分析不出设备；
+- **结果可追溯**：每个评估带 `requestId / gameRevision / analysisRevision`，旧结果不会覆盖新局面。
 
-## 当前状态（v0.2 · M0 收口）
+![棋魂 GoSoul 分析工作台预览](plugin-host/docs/preview.svg)
 
-- **宿主与 UI 已拆成两个包**：`plugin-host`（工具 + RPC + 引擎，无前端）/ `plugin-ui`（空壳，交给 Claude）。
-- **核心服务可独立运行**：`@gosoul/service-server` 提供 HTTP RPC + 事件流 + token 鉴权，不依赖 DSH。
-- **契约 v1 已冻结**：`@gosoul/contracts`（BoardState / GameRecord / GameTree / AnalysisRequest / AnalysisResult / EngineStatus）。
-- **真实 KataGo 1.18.2** 已在本机验证：启动、分析、取消、视角、退出。
-- **测试**：`npm test` 207/207（mock 引擎）+ 真实引擎冒烟脚本。
-- **M0 剩余**：无（LICENSE 已采用 MIT，git 仓库已初始化；推送远端需配置 remote）。
+<sub>界面预览（示意）：棋盘、棋手信息、胜率曲线、候选着法与变化列表。实时 UI 由独立插件提供，不影响分析工具。</sub>
 
-UI 正在重做（Claude）；当前 `plugin-ui` 只注册空实现，不会影响侧栏或宿主工具。
+## 功能特性
+
+- **棋盘读取**：当前手数、轮次、提子、分支、ASCII 棋盘、规则与贴目。
+- **局面分析**：胜率、目差、候选着法、PV、领地热力，支持假设变化与访问数控制。
+- **整盘复盘**：低访问数全盘扫描定位关键手，再对关键手深度重算，输出失误、推荐与证据。
+- **变化研究**：把讨论中的变化写成棋谱树分支，支持创建、切换、比较。
+- **本地引擎**：KataGo 子进程由插件管理；禁用插件即停止，不留下孤儿进程。
+- **双形态**：既能作为 DSH 宿主插件，也能作为独立 HTTP 服务（`@gosoul/service-server`）。
+- **契约稳定**：跨模块/跨进程使用 `@gosoul/contracts` v1，UI 与工具解耦。
 
 ## 快速开始
 
-要求：Node ≥ 20；KataGo 二进制、模型与 analysis.cfg 各一份。
+### 环境依赖
+
+| 依赖 | 要求 |
+| --- | --- |
+| Node.js | ≥ 20（CI 使用 22） |
+| KataGo | ≥ 1.12，已在 1.18.2 验证 |
+| 模型权重 | 任意 KataGo `.bin.gz`（如 `g170-b6c96`） |
+| analysis.cfg | KataGo Analysis Engine 配置 |
+| DSH | Web profile（宿主插件形态） |
+
+> ⚠️ **插件不会自动下载或安装 KataGo、模型和 analysis.cfg。** 这三样需要你自备并在配置里写明路径；缺失时插件仍会加载棋盘工具，但分析类工具会返回 `ENGINE_NOT_READY`。
+
+### 安装
 
 ```bash
+git clone https://github.com/Leviathan916/gosoul.git
+cd gosoul
 npm install
-npm run typecheck
-npm test
+npm run typecheck && npm test      # 207 项，mock 引擎，无需 KataGo
+npm run build:bundles              # 生成 plugin-host/index.js 与 plugin-ui/client.js
+```
 
-# 无 KataGo 的 UI 开发服务（假引擎 + 真 HTTP/事件）
-npm run mock:service          # http://127.0.0.1:34100/api/gosoul/rpc
+把宿主插件加入 DSH profile（当前版本为本地 bundle）：
 
-# 纯前端 demo
-npm run build:demo
+```bash
+# 以 web profile 为例；路径按你的实际 checkout 调整
+ln -s "$PWD/plugin-host" "$HOME/.dsh/profiles/web/node_modules/dsh-gosoul"
+# 然后在 profile 的 package.json 中加入：
+#   "dependencies": { "dsh-gosoul": "link:/path/to/gosoul/plugin-host" }
+#   "dsh": { "profile": { "bundles": [ ..., "dsh-gosoul" ] } }
+```
 
-# 可选：独立服务常驻（按需；容器没有 systemd）
-cp configs/gosoul.example.json ~/.gosoul/gosoul.json  # 改成你的路径
+> 也可以使用独立服务形态，见下方「最小运行」。
+
+### 配置引擎路径
+
+在 profile 的 `cordis.patch.yml` 中加入（路径改成你的）：
+
+```yaml
+- id: gosoul-suite
+  config:
+    katago:
+      executable: /path/to/katago
+      modelPath: /path/to/model.bin.gz
+      configPath: /path/to/analysis.cfg
+      reportAs: BLACK
+      defaultMaxVisits: 200
+    live:
+      maxVisits: 200
+      debounceMs: 120
+```
+
+重启 DSH / App 后生效。
+
+### 最小运行
+
+**方式 A：在对话里用**
+
+```text
+分析当前局面
+复盘这盘棋，重点看中盘
+把这个变化存成新分支
+```
+
+**方式 B：独立服务（不依赖 DSH）**
+
+```bash
+cp configs/gosoul.example.json ~/.gosoul/gosoul.json   # 改成你的 KataGo 路径
 GOSOUL_CONFIG=~/.gosoul/gosoul.json scripts/gosoul-service.sh start
 scripts/gosoul-service.sh status
-
-# 真实引擎冒烟
-KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz KATAGO_CFG=/path/analysis.cfg \
-  node --import tsx scripts/smoke-katago.ts
-
-# 构建 DSH 插件包
-npm run build:bundles         # plugin-host/index.js + plugin-ui/{index,client}.js
 ```
 
-## 目录
+### 预期输出
 
+`analyze_position` 的典型返回（已裁剪）：
+
+```json
+{
+  "perspective": "黑方视角",
+  "blackWinratePct": 49.6,
+  "scoreLeadBlack": 0.1,
+  "summary": "黑领先0.1目",
+  "candidates": [
+    { "rank": 1, "move": "R16", "winratePctBlack": 50, "scoreLeadBlack": 0.2, "visits": 16 },
+    { "rank": 2, "move": "R4",  "winratePctBlack": 50, "scoreLeadBlack": 0.2, "visits": 16 }
+  ]
+}
 ```
-packages/
-  contracts/         v1 契约 + JSON Schema
-  go-core/           棋盘、规则、SGF、变化树、Game、EvalCache
-  katago-service/    KataGo 进程/协议/队列/生命周期
-  game-service/      单所有者门面：Game + Engine + Live + RPC
-  service-server/    独立服务进程（HTTP/事件/token）
-  rpc-client/        浏览器/Node 通用 RPC 客户端
-  go-coach-bridge/   Agent 工具与证据约束
-  go-board-ui/       棋盘/曲线/工作台
-  dsh-adapter/       Cordis 生命周期薄适配
-plugin-host/         DSH 宿主插件（无 client）
-plugin-ui/           DSH UI 插件（空壳，Claude 实现）
-docs/                架构、契约、UI API
+
+独立服务健康检查：
+
+```bash
+curl -s http://127.0.0.1:34102/health
+# {"ok":true,"state":"ready","version":"0.3.1"}
 ```
 
-## 文档
+## 配置说明
 
-- [docs/charter.md](docs/charter.md)（章程摘要与执行口径）
-- [docs/governance.md](docs/governance.md)（ADR / 语义化版本 / 交付清单）
-- [docs/roadmap.md](docs/roadmap.md)（M0–M6 状态）
-- [docs/adr/](docs/adr/)（架构决策记录）
-- [CHANGELOG.md](CHANGELOG.md)
-- [docs/plugin.md](docs/plugin.md)（插件功能、配置、数据副作用与 FAQ）
-- [docs/architecture.md](docs/architecture.md)
-- [docs/contracts.md](docs/contracts.md)
-- [configs/gosoul.example.json](configs/gosoul.example.json)（独立服务配置模板）
-- [docs/ui-api.md](docs/ui-api.md)（Claude 的 UI 接口）
-- [UI_HANDOFF.md](UI_HANDOFF.md)（上一版 UI 交接与踩坑记录）
+插件配置写在 profile 的 `cordis.patch.yml`（`id: gosoul-suite`）里；独立服务使用 `configs/gosoul.example.json`。
 
-## 开发约定
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `katago.executable` | string | `katago` | KataGo 二进制路径或 PATH 命令名 |
+| `katago.modelPath` | string | —（必填） | 模型权重 `.bin.gz` |
+| `katago.configPath` | string | —（必填） | `analysis.cfg` |
+| `katago.reportAs` | enum | `BLACK` | 引擎汇报视角；输出统一换算为黑方视角 |
+| `katago.defaultMaxVisits` | integer | `200` | 默认访问数上限 |
+| `katago.healthCheckIntervalMs` | integer | `15000` | 健康检查间隔；`0` 关闭 |
+| `katago.autoStart` | boolean | `true` | 插件加载时自动启动引擎 |
+| `coach.analyzeVisits` | integer | `200` | 单点分析默认访问数 |
+| `coach.quickVisits` | integer | `50` | 复盘阶段一扫描访问数 |
+| `coach.deepVisits` | integer | `600` | 复盘阶段二深度重算访问数 |
+| `coach.topN` | integer | `5` | 工具返回候选数 |
+| `coach.keyMoves` | integer | `8` | 复盘关键手数量 |
+| `coach.pvLength` | integer | `8` | PV 长度 |
+| `live.maxVisits` | integer | `200` | 实时分析访问数 |
+| `live.debounceMs` | integer | `120` | 翻谱防抖（毫秒） |
+| `live.topN` | integer | `8` | 实时候选数 |
+| `live.includeOwnership` | boolean | `true` | 是否计算领地 |
+| `live.partialEverySec` | number | `0.5` | 搜索中途回报间隔（秒），`0` 关闭 |
+| `autoAnalyze` | boolean | `true` | 翻谱/落子是否自动请求分析 |
+| `komi` | number | `7.5` | 新棋盘默认贴目 |
+| `initialSgf` | string | `""` | 启动时载入的 SGF |
+| `host` / `port` | string / integer | `127.0.0.1` / `0` | 独立服务监听地址与端口（`0` 自动分配） |
+| `tokenFile` | string | `~/.gosoul/token` | 独立服务 Bearer token 文件（0600） |
 
-- 棋规、坐标、视角、SGF、ownership 属于高风险区域，改动必须补测试。
-- 分析结果必须可追溯（requestId / gameRevision / analysisRevision），旧结果不得覆盖新局面。
-- 服务端校验贴目与规则，无法精确映射到 KataGo 的规则直接报错，不静默回退。
-- 不得把未运行的测试描述为通过；mock 引擎测试 ≠ 真实 KataGo 验证。
+> 规则只接受能精确映射到 KataGo 的 `chinese / japanese / tromp-taylor`；其它规则会明确报错，不静默回退。
 
-## 路线图
+## 与上游项目的关系
 
-- M0 架构冻结：基本完成（契约 v1、宿主/服务/UI 拆分；待 LICENSE/git）
-- M1 引擎接入：已完成（真实 KataGo 验证）
-- M2 围棋核心：已完成大部分（SGF/规则/棋树/评估契约）
-- M3 工作台：UI 由 Claude 重做；宿主 API 已就绪
-- M4 棋谱生态：未开始（野狐适配器只留接口）
-- M5 AI 教练：基础工具已可用，解释层继续增强
-- M6 开源发布：需补 LICENSE、CI、安装文档、截图
+- **KataGo**：本项目的计算引擎，遵循 **MPL-2.0**。GoSoul 不修改、不重新分发 KataGo 二进制；请从 [KataGo 官方仓库](https://github.com/lightvector/KataGo) 获取，并遵循其许可证。
+- **模型权重**：如 `g170-b6c96` 等由 KataGo 社区发布，使用前请确认模型自身的许可与使用条款；本项目不分发模型文件。
+- **DeepSeek Harness (DSH)**：插件宿主与 Agent 运行时，遵循其自身许可证。
+- GoSoul 与上述项目**没有隶属关系**；感谢 KataGo 作者与社区，让本地围棋 AI 成为可能。
 
-## 许可
+## 许可证
 
-本项目代码采用 **MIT License**（见 [LICENSE](LICENSE)）。
-KataGo 本体（MPL-2.0）、模型权重与第三方平台数据遵循各自许可与使用条款，不随本项目重新授权。
+本项目代码采用 **MIT License**，见 [LICENSE](LICENSE)。
 
-## 参与
+KataGo、模型权重、第三方平台数据与 DSH 分别遵循各自许可证，不随本项目重新授权。
 
-见 [CONTRIBUTING.md](CONTRIBUTING.md)。模型分工（DeepSeek / Claude / ChatGPT / KataGo）见项目章程；接口变更必须走审查与测试。
+---
+
+- 架构：[docs/architecture.md](docs/architecture.md)
+- 插件说明：[docs/plugin.md](docs/plugin.md)
+- 接口契约：[docs/contracts.md](docs/contracts.md)、[docs/ui-api.md](docs/ui-api.md)
+- 路线图：[docs/roadmap.md](docs/roadmap.md)
+- 变更记录：[CHANGELOG.md](CHANGELOG.md)

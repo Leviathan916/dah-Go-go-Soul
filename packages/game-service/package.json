@@ -1,6 +1,6 @@
 {
   "name": "@gosoul/game-service",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "description": "GoSoul 单所有者服务：棋局 + 引擎 + 实时分析 + RPC 宿主",
   "main": "src/index.ts",
