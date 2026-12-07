@@ -1,6 +1,6 @@
 export { renderBoardSvg, renderPvOverlay, type BoardViewState } from './render-board';
 export { chartModel, renderChartSvg, xToIndex, chartSize, type ChartModel, type ChartMark, type ChartPoint } from './render-chart';
-export { candidateViews, lossToColor, type CandidateView, type Perspective } from './heat';
+export { candidateViews, lossToColor, RANK_COLORS, type CandidateView, type Perspective } from './heat';
 export {
   MODES, MODE_LABELS, MODE_BEHAVIOR, KifuGuessSession, gameGuessContext,
   type Mode, type ModeBehavior, type GuessContext, type GuessResult, type GuessStats,
@@ -32,3 +32,4 @@ export * from './back-stack';
 export * from './ui-session';
 export * from './layout';
 export * from './view-stack';
+export * from './move-quality';

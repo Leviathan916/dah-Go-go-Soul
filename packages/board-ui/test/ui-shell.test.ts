@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BackStack, UiSession, ViewStack, computeLayout, createHistorySentinel, UI_SESSION_KEY } from '../src/index';
+import { BackStack, UiSession, ViewStack, candidateViews, classifyMoveLoss, computeLayout, createHistorySentinel, RANK_COLORS, UI_SESSION_KEY } from '../src/index';
+import type { Candidate } from '@gosoul/core';
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -122,4 +123,25 @@ test('T-NAV-1: ViewStack 工作台→设置→返回，根视图 back 返回 fal
   assert.equal(stack.current, 'workbench');
   assert.equal(stack.back(), false);
   assert.deepEqual(seen, ['settings', 'workbench']);
+});
+
+
+test('move quality: 好手/俗手/疑问手/恶手阈值', () => {
+  assert.equal(classifyMoveLoss(0.2).kind, 'best');
+  assert.equal(classifyMoveLoss(0.5).label, '俗手');
+  assert.equal(classifyMoveLoss(1.4).label, '俗手');
+  assert.equal(classifyMoveLoss(1.5).label, '疑问手');
+  assert.equal(classifyMoveLoss(2.9).label, '疑问手');
+  assert.equal(classifyMoveLoss(3).label, '恶手');
+  assert.equal(classifyMoveLoss(3).color, '#d23b2f');
+});
+
+test('candidate colors: 一选青蓝 / 二选绿 / 三选浅绿', () => {
+  const mk = (gtp: string, scoreLead: number, index: number): Candidate => ({
+    move: { x: index, y: 3 }, gtp, order: index, visits: 100 - index * 10,
+    winrate: 0.5, scoreLead, prior: 0.1, pv: [{ x: index, y: 3 }],
+  });
+  const views = candidateViews([mk('D16', 0.2, 0), mk('Q16', 0.1, 1), mk('D4', 0, 2)], 'B', { w: 19, h: 19 });
+  assert.deepEqual(views.map((v) => v.fill), [RANK_COLORS[0], RANK_COLORS[1], RANK_COLORS[2]]);
+  assert.deepEqual(views.map((v) => v.rankLabel), ['一选', '二选', '三选']);
 });

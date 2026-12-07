@@ -23,6 +23,10 @@ export interface BoardViewState {
   interactive: boolean;
   /** 实例唯一前缀，避免同页多个棋盘的 <defs> id 冲突 */
   uid: string;
+  /** 当前着法的质量颜色（俗手/疑问手/恶手等），画在最后一手外圈 */
+  qualityColor?: string;
+  /** 常驻变化图（0 = 一选），与 hover 的 PV 共用图层 */
+  pvIndex?: number | null;
 }
 
 const R = CELL * 0.47;
@@ -47,6 +51,7 @@ function markerShapes(s: BoardViewState): string {
   if (last && s.board[last.y]?.[last.x] && s.showMoveNumbers !== 'all')
     out += `<circle class="gb-last ${s.lastMove!.color === 'B' ? 'on-b' : 'on-w'}" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.22}"/>`;
   if (s.koPoint) out += `<rect class="gb-ko" x="${px(s.koPoint.x) - 6}" y="${px(s.koPoint.y) - 6}" width="12" height="12"/>`;
+  if (last && s.qualityColor) out += `<circle class="gb-quality" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.44}" fill="none" stroke="${s.qualityColor}" stroke-width="3" pointer-events="none"/>`;
   for (const m of s.markers) {
     if (m.point.x >= s.size.w || m.point.y >= s.size.h) continue;
     const cx = px(m.point.x), cy = px(m.point.y);
@@ -86,7 +91,7 @@ function candidateShapes(s: BoardViewState): string {
       (v.showLabel
         ? `<text class="gb-wr" x="${px(v.x)}" y="${px(v.y) - 3}">${v.winrateText}</text><text class="gb-sc" x="${px(v.x)}" y="${px(v.y) + 8}">${v.scoreText}</text>`
         : '') +
-      `<title>${escapeXml(`${v.gtp}  胜率${v.winrateText}%  目差${v.scoreText}  损失${v.loss.toFixed(1)}目`)}</title></g>`;
+      `<title>${escapeXml(`${v.rankLabel} ${v.gtp}  胜率${v.winrateText}%  目差${v.scoreText}  损失${v.loss.toFixed(1)}目`)}</title></g>`;
   }
   return out;
 }
@@ -136,5 +141,5 @@ export function renderBoardSvg(s: BoardViewState): string {
     `<path class="gb-grid" d="${grid}"/>${stars}<g class="gb-coords">${coords}</g>` +
     `<g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g>` +
     `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand">${candidateShapes(s)}</g>` +
-    `<g class="gb-layer-marks">${markerShapes(s)}</g><g class="gb-slot-pv" data-slot="pv"></g></svg>`;
+    `<g class="gb-layer-marks">${markerShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
 }

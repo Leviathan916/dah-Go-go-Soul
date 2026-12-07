@@ -2,6 +2,8 @@ import { pointToGtp, type BoardSize, type Candidate, type Color } from '@gosoul/
 
 export type Perspective = 'black' | 'mover';
 
+export const RANK_COLORS = ['#2aa7c9', '#2fa36b', '#8bd17c', '#7f8ea3', '#7f8ea3', '#7f8ea3'] as const;
+const RANK_LABELS = ['一选', '二选', '三选', '四选', '五选', '六选'] as const;
 const STOPS: [number, [number, number, number]][] = [
   [0, [31, 165, 138]],    // 最佳：翡翠绿
   [1, [128, 176, 64]],
@@ -33,6 +35,7 @@ export interface CandidateView {
   /** 半径系数 0..1（按访问数开方缩放） */
   scale: number;
   fill: string;
+  rankLabel: string;
   winrateText: string;
   scoreText: string;
   isBest: boolean;
@@ -54,7 +57,8 @@ export function candidateViews(cands: Candidate[], toPlay: Color, size: BoardSiz
     const lead = perspective === 'black' ? c.scoreLead : s * c.scoreLead;
     out.push({
       index, gtp: pointToGtp(c.move, size), x: c.move.x, y: c.move.y,
-      scale: Math.sqrt(c.visits / maxVisits), fill: lossToColor(loss),
+      scale: Math.sqrt(c.visits / maxVisits), fill: RANK_COLORS[Math.min(index, RANK_COLORS.length - 1)]!,
+      rankLabel: RANK_LABELS[Math.min(index, RANK_LABELS.length - 1)]!,
       winrateText: (wr * 100).toFixed(wr >= 0.995 || wr <= 0.005 ? 0 : 1).replace(/\.0$/, ''),
       scoreText: `${lead >= 0 ? '+' : '−'}${Math.abs(lead).toFixed(1)}`,
       isBest: index === 0, showLabel: index < 6 && c.visits >= maxVisits * 0.03, loss,

@@ -6,7 +6,8 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RemoteGame, parseKomi, renderBoardSvg,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, classifyPlayedMove, parseKomi, renderBoardSvg,
+  type MoveQuality,
   type BoardViewState, type EngineStatusView, type Mode,
 } from '@gosoul/board-ui';
 import type { Evaluation, GameSnapshot, Point } from '@gosoul/core';
@@ -60,7 +61,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           h('circle', { cx: 20.1, cy: 13.2, r: 0.8, fill: '#bfefff' }));
       }
 
-      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string): BoardViewState {
+      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, showPv?: boolean): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
         const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
@@ -70,6 +71,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           ...(behavior.showCandidates && evaluation?.ownership ? { ownership: evaluation.ownership } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
           perspective: 'black', interactive: behavior.allowPlay && snap.trusted, uid,
+          ...(quality && quality.kind !== 'best' ? { qualityColor: quality.color } : {}),
+          ...(showPv && evaluation ? { pvIndex: 0 } : {}),
         };
       }
 
@@ -96,6 +99,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [komiDraft, setKomiDraft] = React.useState('7.5');
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
         const [dirty, setDirty] = React.useState(false);
+        const [showPv, setShowPv] = React.useState(false);
         const gameRef = React.useRef<RemoteGame | null>(null);
         const rpcRef = React.useRef<UiRpc | null>(null);
         const requestedRef = React.useRef('');
@@ -234,6 +238,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         );
         const showAi = mode !== 'kifu';
         const candidateList = showAi && evaluation ? evaluation.candidates.slice(0, 5) : [];
+        const currentIndex = snap ? snap.line.findIndex((e) => e.id === snap.currentId) : -1;
+        const currentEntry = snap && currentIndex >= 0 ? snap.line[currentIndex] : undefined;
+        const parentEntry = snap && currentIndex > 0 ? snap.line[currentIndex - 1] : undefined;
+        const quality = currentEntry?.move?.point
+          ? classifyPlayedMove(parentEntry?.evaluation, currentEntry?.evaluation, currentEntry.move.color)
+          : undefined;
         const turn = snap?.nextPlayer === 'W' ? '白' : '黑';
         const engineState = engine?.state ?? 'stopped';
 
@@ -242,6 +252,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const parts: any[] = [
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
               h('button', { type: 'button', onClick: analyzeNow, style: primaryButton, disabled: engineState !== 'ready' }, '分析当前'),
+              h('button', { type: 'button', onClick: () => setShowPv((v) => !v), style: miniButton, disabled: !evaluation }, showPv ? '收起正解' : '正解图'),
+              mode === 'review' ? h('button', { type: 'button', onClick: () => { setMode('research'); setMessage('已进入研究模式：可在棋盘上落子，变化只增不改'); }, style: miniButton }, '深入研究') : null,
               h('button', {
                 type: 'button', onClick: () => { void call('cancelAnalysis'); }, style: miniButton,
                 disabled: !(engine && engine.queue.pending + engine.queue.inFlight > 0),
@@ -265,9 +277,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               h('span', { style: { opacity: 0.6 } }, `${evaluation.visits} visits · ${evaluation.isFinal ? '完成' : '搜索中'}`)));
             if (candidateList.length) {
               rows.push(h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
-                ...candidateList.map((c) => h('span', {
-                  key: c.gtp, style: { padding: '5px 8px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2, #13293d)', fontSize: 12 },
-                }, `${c.gtp} · ${fmtPct(c.winrate)} · ${fmtLead(c.scoreLead)}`))));
+                ...candidateList.map((c, i) => h('span', {
+                  key: c.gtp, style: { padding: '5px 8px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2, #13293d)', border: `1px solid ${RANK_COLORS[i] ?? '#7f8ea3'}`, color: RANK_COLORS[i] ?? 'inherit', fontSize: 12 },
+                }, `${i === 0 ? '一选' : i === 1 ? '二选' : i === 2 ? '三选' : `${i + 1}选`} ${c.gtp} · ${fmtPct(c.winrate)} · ${fmtLead(c.scoreLead)}`))));
             }
             parts.push(h('div', { style: { marginTop: 10 } }, ...rows));
           }
@@ -315,7 +327,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           + '.gosoul-main .gb-num.on-b{fill:#fff}.gosoul-main .gb-num.on-w{fill:#111}'
           + '.gosoul-main .gb-last{fill:none;stroke-width:2;pointer-events:none}.gosoul-main .gb-last.on-b{stroke:#fff}.gosoul-main .gb-last.on-w{stroke:#111}'
           + '.gosoul-main .gb-mk{fill:none;stroke-width:2;pointer-events:none}.gosoul-main .gb-mk.on-b{stroke:#fff}.gosoul-main .gb-mk.on-w{stroke:#111}'
-          + '.gosoul-main .gb-cand{cursor:default}.gosoul-main .gb-pt{cursor:pointer}'),
+          + '.gosoul-main .gb-cand{cursor:default}.gosoul-main .gb-pt{cursor:pointer}'
+          + '.gosoul-main .gb-wr{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:2.2px;font:700 11px system-ui,sans-serif}'
+          + '.gosoul-main .gb-sc{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:2.2px;font:600 9px system-ui,sans-serif}'
+          + '.gosoul-main .gb-pvstone{opacity:.84;pointer-events:none}'),
         h('div', { style: { maxWidth: 820, margin: '0 auto' } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 } },
             h('span', { style: { width: 28, height: 28, display: 'inline-flex', color: '#e8c479' } }, h(SidebarIcon, { size: 28 })),
@@ -346,7 +361,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   className: 'gosoul-board',
                   onClick: playAt,
                   style: { width: '100%', maxWidth: 600, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
-                  dangerouslySetInnerHTML: { __html: renderBoardSvg(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board')) },
+                  dangerouslySetInnerHTML: { __html: renderBoardSvg(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
                 }),
                 h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
                   h('button', { type: 'button', onClick: () => navigate('start'), style: miniButton }, '⏮'),
@@ -354,7 +369,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('button', { type: 'button', onClick: () => navigate('next'), style: miniButton }, '下一手'),
                   h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
                   h('span', { style: { flex: 1 } }),
-                  h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.line.length} 手 · ${turn}方`)),
+                  h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.line.length} 手 · ${turn}方`),
+                  quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
 
                 h('div', { style: { display: 'flex', gap: 4, marginTop: 12, borderBottom: '1px solid var(--dsw-alias-border-l1, #2b4b63)' } },
                   tabButton('analysis', '分析', tab, setTab),
