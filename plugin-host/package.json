@@ -1,0 +1,20 @@
+{
+  "name": "dsh-go-katago",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "GoSoul DSH 宿主插件：KataGo 工具 + RPC + 引擎生命周期（不含前端）",
+  "main": "index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml"
+  ],
+  "exports": {
+    ".": "./index.js"
+  }
+}

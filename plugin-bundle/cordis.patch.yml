@@ -1,0 +1,18 @@
+- insert:
+    - id: go-katago-suite
+      name: dsh-go-katago
+      config:
+        katago:
+          executable: /root/katago/katago
+          modelPath: /sdcard/katago/g170-b6c96.bin.gz
+          configPath: /root/katago/analysis.cfg
+          reportAs: BLACK
+          defaultMaxVisits: 200
+          env:
+            NODE_OPTIONS: ''
+        coach: {}
+        live:
+          maxVisits: 200
+          debounceMs: 120
+        komi: 7.5
+        initialSgf: ''

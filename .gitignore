@@ -1,0 +1,10 @@
+node_modules/
+packages/go-board-ui/demo/dist/*.map
+*.log
+plugin-host/index.js
+plugin-ui/index.js
+plugin-ui/client.js
+plugin-bundle/index.js
+plugin-bundle/client.js
+plugin-bundle/core.bundle.js
+plugin-bundle/client.part.js

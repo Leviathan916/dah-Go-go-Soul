@@ -1,0 +1,59 @@
+/**
+ * GoSoul 单所有者门面（go-suite 内部实现；@gosoul/game-service 只做公开转发）。
+ * 谁创建它，谁就拥有棋局、引擎与实时分析；UI/HTTP/工具都通过它读写。
+ */
+import { Game } from '@dsh-go/go-core';
+import { createGoCoachTools, type CoachDefaults, type GoCoachTools } from '@dsh-go/go-coach-bridge';
+import type { KataGoEngine } from '@dsh-go/katago-service';
+import { DEFAULT_LIVE, LiveAnalysisController, type LiveOptions } from './live-analysis';
+import { DEFAULT_LIVE_VIEW, createGoRpcHost, type GoRpcHost } from './rpc/host';
+
+export interface GameServiceOptions {
+  engine: KataGoEngine;
+  /** 不传则按 sgf / komi 新建 */
+  game?: Game;
+  sgf?: string;
+  komi?: number;
+  coach?: Partial<CoachDefaults>;
+  live?: Partial<LiveOptions>;
+  autoAnalyze?: boolean;
+  modelLabel?: string;
+  backendLabel?: string;
+  onError?: (error: unknown) => void;
+  onReview?: () => void;
+}
+
+export class GoGameService {
+  readonly game: Game;
+  readonly engine: KataGoEngine;
+  readonly coach: GoCoachTools;
+  readonly live: LiveAnalysisController;
+  readonly rpc: GoRpcHost;
+
+  constructor(options: GameServiceOptions) {
+    this.game = options.game
+      ?? (options.sgf ? Game.fromSgf(options.sgf) : Game.create({ komi: options.komi ?? 7.5 }));
+    this.engine = options.engine;
+    const liveOptions: LiveOptions = { ...DEFAULT_LIVE, ...(options.live ?? {}) };
+    this.coach = createGoCoachTools({ game: this.game, engine: this.engine, defaults: options.coach });
+    this.live = new LiveAnalysisController(this.game, this.engine, liveOptions, {
+      onError: options.onError,
+      onReview: options.onReview,
+    });
+    this.rpc = createGoRpcHost({
+      game: this.game,
+      engine: this.engine,
+      coach: this.coach,
+      live: this.live,
+      liveOptions: { ...DEFAULT_LIVE_VIEW, ...liveOptions },
+      autoAnalyze: options.autoAnalyze !== false,
+      ...(options.modelLabel ? { modelLabel: options.modelLabel } : {}),
+      ...(options.backendLabel ? { backendLabel: options.backendLabel } : {}),
+    });
+  }
+
+  dispose(): void {
+    this.live.dispose();
+    this.rpc.close();
+  }
+}

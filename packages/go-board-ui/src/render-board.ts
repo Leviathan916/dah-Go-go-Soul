@@ -1,0 +1,140 @@
+import type { BoardSize, Candidate, Color, Marker, Move, Point, Stone } from '@dsh-go/go-core';
+import { CELL, MARGIN, boardPixels, escapeXml, px, starPoints } from './geometry';
+import { candidateViews, type Perspective } from './heat';
+import { GTP_COLUMNS_UI } from './coords';
+
+export interface BoardViewState {
+  size: BoardSize;
+  board: Stone[][];
+  moveOrder: number[][];
+  lastMove: Move | null;
+  koPoint: Point | null;
+  nextPlayer: Color;
+  markers: Marker[];
+  candidates: Candidate[];
+  /** 候选点对应的行棋方（evaluation.toPlay） */
+  candidatesToPlay: Color;
+  ownership?: number[];
+  showMoveNumbers: 'off' | 'last' | 'all';
+  /** showMoveNumbers='last' 时显示最近几手 */
+  lastN: number;
+  showCoords: boolean;
+  perspective: Perspective;
+  interactive: boolean;
+  /** 实例唯一前缀，避免同页多个棋盘的 <defs> id 冲突 */
+  uid: string;
+}
+
+const R = CELL * 0.47;
+
+function stoneShapes(s: BoardViewState): string {
+  let out = '';
+  const maxOrder = Math.max(0, ...s.moveOrder.flat());
+  for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    const st = s.board[y]![x];
+    if (!st) continue;
+    out += `<circle class="gb-stone gb-${st === 'B' ? 'b' : 'w'}" cx="${px(x)}" cy="${px(y)}" r="${R}" fill="url(#${s.uid}-${st === 'B' ? 'b' : 'w'})"/>`;
+    const n = s.moveOrder[y]![x]!;
+    const show = s.showMoveNumbers === 'all' || (s.showMoveNumbers === 'last' && n > 0 && n > maxOrder - s.lastN);
+    if (show && n > 0) out += `<text class="gb-num ${st === 'B' ? 'on-b' : 'on-w'}" x="${px(x)}" y="${px(y)}">${n}</text>`;
+  }
+  return out;
+}
+
+function markerShapes(s: BoardViewState): string {
+  let out = '';
+  const last = s.lastMove?.point;
+  if (last && s.board[last.y]?.[last.x] && s.showMoveNumbers !== 'all')
+    out += `<circle class="gb-last ${s.lastMove!.color === 'B' ? 'on-b' : 'on-w'}" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.22}"/>`;
+  if (s.koPoint) out += `<rect class="gb-ko" x="${px(s.koPoint.x) - 6}" y="${px(s.koPoint.y) - 6}" width="12" height="12"/>`;
+  for (const m of s.markers) {
+    if (m.point.x >= s.size.w || m.point.y >= s.size.h) continue;
+    const cx = px(m.point.x), cy = px(m.point.y);
+    const st = s.board[m.point.y]![m.point.x];
+    const cls = `gb-mk ${st === 'B' ? 'on-b' : st === 'W' ? 'on-w' : 'on-empty'}`;
+    const a = CELL * 0.28;
+    switch (m.kind) {
+      case 'TR': out += `<path class="${cls}" d="M${cx} ${cy - a} L${cx + a} ${cy + a * 0.8} L${cx - a} ${cy + a * 0.8}Z"/>`; break;
+      case 'SQ': out += `<rect class="${cls}" x="${cx - a * 0.8}" y="${cy - a * 0.8}" width="${a * 1.6}" height="${a * 1.6}"/>`; break;
+      case 'CR': out += `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${a * 0.9}"/>`; break;
+      case 'MA': out += `<path class="${cls}" d="M${cx - a} ${cy - a}L${cx + a} ${cy + a}M${cx + a} ${cy - a}L${cx - a} ${cy + a}"/>`; break;
+      case 'LB': out += `<text class="gb-label ${st === 'B' ? 'on-b' : st === 'W' ? 'on-w' : 'on-empty'}" x="${cx}" y="${cy}">${escapeXml((m.label ?? '').slice(0, 3))}</text>`; break;
+    }
+  }
+  return out;
+}
+
+function ownershipShapes(s: BoardViewState): string {
+  if (!s.ownership) return '';
+  let out = '';
+  for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    const o = s.ownership[y * s.size.w + x] ?? 0;
+    if (Math.abs(o) < 0.15) continue;
+    const half = CELL * 0.2 * Math.min(1, Math.abs(o) + 0.2);
+    out += `<rect class="gb-own ${o > 0 ? 'own-b' : 'own-w'}" x="${px(x) - half}" y="${px(y) - half}" width="${half * 2}" height="${half * 2}" opacity="${(0.25 + 0.5 * Math.abs(o)).toFixed(2)}"/>`;
+  }
+  return out;
+}
+
+function candidateShapes(s: BoardViewState): string {
+  let out = '';
+  for (const v of candidateViews(s.candidates, s.candidatesToPlay, s.size, s.perspective)) {
+    if (s.board[v.y]![v.x]) continue;
+    const r = CELL * (0.3 + 0.18 * v.scale);
+    out += `<g class="gb-cand" data-cand="${v.index}" data-x="${v.x}" data-y="${v.y}">` +
+      `<circle cx="${px(v.x)}" cy="${px(v.y)}" r="${r.toFixed(1)}" fill="${v.fill}" ${v.isBest ? 'class="best"' : ''}/>` +
+      (v.showLabel
+        ? `<text class="gb-wr" x="${px(v.x)}" y="${px(v.y) - 3}">${v.winrateText}</text><text class="gb-sc" x="${px(v.x)}" y="${px(v.y) + 8}">${v.scoreText}</text>`
+        : '') +
+      `<title>${escapeXml(`${v.gtp}  胜率${v.winrateText}%  目差${v.scoreText}  损失${v.loss.toFixed(1)}目`)}</title></g>`;
+  }
+  return out;
+}
+
+/** 悬停候选点时叠加的变化图：编号幽灵子，颜色从行棋方开始交替 */
+export function renderPvOverlay(s: BoardViewState, candidateIndex: number | null): string {
+  if (candidateIndex === null) return '';
+  const c = s.candidates[candidateIndex];
+  if (!c) return '';
+  let color: Color = s.candidatesToPlay;
+  let out = '';
+  c.pv.forEach((p, i) => {
+    if (p && p.x < s.size.w && p.y < s.size.h) {
+      out += `<circle class="gb-pvstone gb-${color === 'B' ? 'b' : 'w'}" cx="${px(p.x)}" cy="${px(p.y)}" r="${R}" fill="url(#${s.uid}-${color === 'B' ? 'b' : 'w'})"/>` +
+        `<text class="gb-num ${color === 'B' ? 'on-b' : 'on-w'}" x="${px(p.x)}" y="${px(p.y)}">${i + 1}</text>`;
+    }
+    color = color === 'B' ? 'W' : 'B';
+  });
+  return out;
+}
+
+export function renderBoardSvg(s: BoardViewState): string {
+  const { w, h } = boardPixels(s.size);
+  const x1 = px(s.size.w - 1), y1 = px(s.size.h - 1);
+  let grid = '';
+  for (let i = 0; i < s.size.w; i++) grid += `M${px(i)} ${px(0)}V${y1}`;
+  for (let j = 0; j < s.size.h; j++) grid += `M${px(0)} ${px(j)}H${x1}`;
+  const stars = starPoints(s.size).map((p) => `<circle class="gb-star" cx="${px(p.x)}" cy="${px(p.y)}" r="2.6"/>`).join('');
+  let coords = '';
+  if (s.showCoords) {
+    for (let i = 0; i < s.size.w; i++) coords += `<text x="${px(i)}" y="${MARGIN - 14}">${GTP_COLUMNS_UI[i]}</text><text x="${px(i)}" y="${y1 + 20}">${GTP_COLUMNS_UI[i]}</text>`;
+    for (let j = 0; j < s.size.h; j++) coords += `<text x="${MARGIN - 16}" y="${px(j)}">${s.size.h - j}</text><text x="${x1 + 17}" y="${px(j)}">${s.size.h - j}</text>`;
+  }
+  let hits = '';
+  if (s.interactive) {
+    const ghost = s.nextPlayer === 'B' ? 'b' : 'w';
+    for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+      if (s.board[y]![x]) continue;
+      hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/>` +
+        `<circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
+    }
+  }
+  return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}×${s.size.h} 围棋棋盘" xmlns="http://www.w3.org/2000/svg">` +
+    `<defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient>` +
+    `<radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs>` +
+    `<rect class="gb-wood" width="${w}" height="${h}" rx="6"/>` +
+    `<path class="gb-grid" d="${grid}"/>${stars}<g class="gb-coords">${coords}</g>` +
+    `<g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g>` +
+    `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand">${candidateShapes(s)}</g>` +
+    `<g class="gb-layer-marks">${markerShapes(s)}</g><g class="gb-slot-pv" data-slot="pv"></g></svg>`;
+}
