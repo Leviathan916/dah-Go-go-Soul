@@ -19,9 +19,6 @@
       "node"
     ],
     "paths": {
-      "@dsh-go/*": [
-        "./packages/*/src/index.ts"
-      ],
       "@gosoul/*": [
         "./packages/*/src/index.ts"
       ]
@@ -30,7 +27,7 @@
   "include": [
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
-    "packages/go-board-ui/demo/**/*.ts",
+    "packages/board-ui/demo/**/*.ts",
     "plugin-bundle/src/**/*.ts",
     "plugin-host/src/**/*.ts",
     "plugin-ui/src/**/*.ts"

@@ -6,8 +6,8 @@
  * - 字段只增不删；删除或改义必须升 CONTRACT_VERSION 并写迁移说明；
  * - 分析结果必须带 requestId / gameRevision / analysisRevision，防止旧结果覆盖新局面。
  */
-import type { Evaluation, GameInfo, GameSnapshot, PositionSpec, TreeNodeView } from '@dsh-go/go-core';
-import type { EngineState } from '@dsh-go/katago-service';
+import type { Evaluation, GameInfo, GameSnapshot, PositionSpec, TreeNodeView } from '@gosoul/core';
+import type { EngineState } from '@gosoul/engine';
 
 export const CONTRACT_VERSION = 1 as const;
 export type SchemaVersion = typeof CONTRACT_VERSION;

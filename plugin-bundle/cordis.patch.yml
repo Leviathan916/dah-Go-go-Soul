@@ -1,6 +1,6 @@
 - insert:
-    - id: go-katago-suite
-      name: dsh-go-katago
+    - id: gosoul-suite
+      name: dsh-gosoul
       config:
         katago:
           executable: /root/katago/katago

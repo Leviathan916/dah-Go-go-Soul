@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { Game, pointToSgf, type GameSnapshot } from '@gosoul/core';
+import { RemoteGame, type RemoteRpc, type RemoteRpcEvent } from '../src/index';
+
+const sgf = (n: number): string => '(;GM[1]SZ[19]KM[7.5]RU[Chinese]' +
+  Array.from({ length: n }, (_, i) => `;${i % 2 ? 'W' : 'B'}[${pointToSgf({ x: i % 10, y: 2 * Math.floor(i / 10) + 1 })}]`).join('') + ')';
+
+class FakeRpc implements RemoteRpc {
+  calls: Array<{ type: string; payload: unknown }> = [];
+  private readonly listeners = new Set<(event: RemoteRpcEvent) => void>();
+  constructor(private snapshot: GameSnapshot) {}
+  async call<T>(type: string, payload?: unknown): Promise<T> {
+    this.calls.push({ type, payload });
+    if (type === 'sync') return { snapshot: this.snapshot } as T;
+    return {} as T;
+  }
+  subscribe(listener: (event: RemoteRpcEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  emit(event: RemoteRpcEvent): void {
+    for (const listener of [...this.listeners]) listener(event);
+  }
+}
+
+test('RemoteGame: snapshot cache, events, navigation and play all go through RPC', async () => {
+  const source = Game.fromSgf(sgf(5));
+  source.goToMove(2);
+  const rpc = new FakeRpc(source.getSnapshot());
+  const remote = await RemoteGame.connect(rpc);
+
+  assert.equal(remote.getSnapshot().moveNumber, 2);
+  assert.equal(remote.info.size.w, 19);
+  assert.equal(remote.root.id, source.root.id);
+  assert.ok(remote.current.children.length >= 1);
+  assert.deepEqual(rpc.calls[0], { type: 'sync', payload: { sinceSeq: 0 } });
+
+  let notified = 0;
+  remote.subscribe(() => { notified++; });
+  const nextSource = Game.fromSgf(sgf(3));
+  const nextSnapshot = nextSource.getSnapshot();
+  rpc.emit({ seq: 1, type: 'snapshot', payload: { snapshot: nextSnapshot }, analysisRevision: 0 });
+  assert.equal(remote.getSnapshot().moveNumber, 0);
+  assert.equal(notified, 1);
+
+  rpc.calls.length = 0;
+  const child = remote.getSnapshot().variations[0]!;
+  remote.selectNode(child.id);
+  assert.deepEqual(rpc.calls.at(-1), { type: 'navigate', payload: { nodeId: child.id } });
+
+  remote.next();
+  assert.equal(rpc.calls.at(-1)?.type, 'navigate');
+
+  rpc.calls.length = 0;
+  const played = remote.play({ x: 3, y: 3 });
+  assert.equal(played.ok, true);
+  assert.deepEqual(rpc.calls.at(-1), { type: 'play', payload: { point: { x: 3, y: 3 } } });
+
+  remote.dispose();
+  const before = notified;
+  rpc.emit({ seq: 2, type: 'snapshot', payload: { snapshot: source.getSnapshot() }, analysisRevision: 0 });
+  assert.equal(notified, before, 'dispose unsubscribes from snapshot events');
+});

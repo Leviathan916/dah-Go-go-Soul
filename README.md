@@ -1,5 +1,7 @@
 # 棋魂 GoSoul
 
+[![CI](https://github.com/DeepSeekHorseshoes/gosoul/actions/workflows/ci.yml/badge.svg)](https://github.com/DeepSeekHorseshoes/gosoul/actions/workflows/ci.yml)
+
 DeepSeekHorseshoes 生态的长期围棋 AI 工程：以 KataGo 为计算引擎，提供可独立运行的围棋核心服务与 DSH 插件集成。
 
 > 普世惠民，群星共济。
@@ -68,6 +70,7 @@ docs/                架构、契约、UI API
 - [docs/roadmap.md](docs/roadmap.md)（M0–M6 状态）
 - [docs/adr/](docs/adr/)（架构决策记录）
 - [CHANGELOG.md](CHANGELOG.md)
+- [docs/plugin.md](docs/plugin.md)（插件功能、配置、数据副作用与 FAQ）
 - [docs/architecture.md](docs/architecture.md)
 - [docs/contracts.md](docs/contracts.md)
 - [configs/gosoul.example.json](configs/gosoul.example.json)（独立服务配置模板）

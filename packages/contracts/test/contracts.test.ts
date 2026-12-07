@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Game } from '@dsh-go/go-core';
+import { Game } from '@gosoul/core';
 import {
   ANALYSIS_REQUEST_SCHEMA, ANALYSIS_RESULT_SCHEMA, CONTRACT_VERSION, ENGINE_STATUS_SCHEMA,
   GAME_RECORD_SCHEMA, assertContractVersion, validateContract,

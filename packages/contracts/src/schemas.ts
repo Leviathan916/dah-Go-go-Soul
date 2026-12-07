@@ -1,5 +1,5 @@
 /** v1 JSON Schema（只覆盖边界校验；由 go-coach-bridge 的 validateArgs 执行） */
-import type { Schema } from '@dsh-go/go-coach-bridge';
+import type { Schema } from '@gosoul/coach';
 
 const ANY: Schema = {};
 

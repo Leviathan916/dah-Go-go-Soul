@@ -1,0 +1,480 @@
+/**
+ * 宿主侧 RPC 实现：唯一权威棋局 + 引擎 + 教练工具。
+ * 前端永远拿不到引擎对象，只能通过请求/事件访问。
+ */
+import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
+import type { Mode } from '@gosoul/board-ui';
+import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
+import type { GoCoachTools } from '@gosoul/coach';
+import {
+  fail, ok, type GoRpcEvent, type GoRpcRequest, type GoRpcResponse, type RpcPollHostLike,
+} from '@gosoul/dsh-adapter';
+
+import type {
+  AnalyzePayload, AnalyzeResult, CancelPayload, EngineLogEntry, EngineStatusPayload, EvaluationEventPayload,
+  ExportSgfPayload, LiveOptionsView, LoadSgfPayload, NavigatePayload, PlayPayload, RequestAnalysisPayload,
+  RequestAnalysisResult, ReviewPayload, SetAutoAnalyzePayload, SetInfoPayload, SetInfoResult,
+  SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload,
+} from './protocol';
+
+/** 宿主实时分析控制器的结构（LiveAnalysisController 实现它；单测可传假实现） */
+export interface RpcLiveController {
+  requestAnalysis(req: { nodeId: string; reason: 'navigate' | 'research-move' | 'manual' | 'settings'; mode: Mode }): void;
+  cancelAnalysis(): void;
+  setOptions?(opts: Partial<LiveOptionsView>): void;
+}
+
+export const DEFAULT_LIVE_VIEW: LiveOptionsView = {
+  maxVisits: 300, topN: 8, includeOwnership: true, partialEverySec: 0.5, debounceMs: 120,
+};
+
+export interface GoRpcHostOptions {
+  game: Game;
+  engine: KataGoEngine;
+  coach: GoCoachTools;
+  /** 实时分析控制器；不传时 requestAnalysis 会明确报不可用 */
+  live?: RpcLiveController;
+  liveOptions?: Partial<LiveOptionsView>;
+  /** 自动分析默认开；关闭后翻谱/落子的自动请求会被宿主拦截 */
+  autoAnalyze?: boolean;
+  /** 只读模型/后端标签（来自插件配置） */
+  modelLabel?: string;
+  backendLabel?: string;
+  /** 事件缓冲区大小（断线重连回放用） */
+  maxEvents?: number;
+  /** 已处理 requestId 的记忆上限（重复请求会被拒绝） */
+  maxSeenRequests?: number;
+}
+
+interface Waiter {
+  afterSeq: number;
+  resolve: (event: GoRpcEvent | null) => void;
+  timer: NodeJS.Timeout;
+}
+
+function isObj(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const MAX_LOGS = 20;
+
+export class GoRpcHost implements RpcPollHostLike {
+  private readonly game: Game;
+  private readonly engine: KataGoEngine;
+  private readonly coach: GoCoachTools;
+  private readonly live?: RpcLiveController;
+  private readonly maxEvents: number;
+  private readonly maxSeenRequests: number;
+  private autoAnalyze: boolean;
+  private liveOptions: LiveOptionsView;
+  private readonly modelLabel?: string;
+  private readonly backendLabel?: string;
+  private seq = 0;
+  private events: GoRpcEvent[] = [];
+  private readonly listeners = new Set<(event: GoRpcEvent) => void>();
+  private readonly waiters = new Set<Waiter>();
+  private readonly seen = new Set<string>();
+  private readonly seenOrder: string[] = [];
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly unsubscribeGame: () => void;
+  private readonly logs: EngineLogEntry[] = [];
+  private lastError: string | undefined;
+  private engineVersion = '';
+  private readonly onState: (state: EngineState, previous: EngineState) => void;
+  private readonly onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+
+  constructor(options: GoRpcHostOptions) {
+    this.game = options.game;
+    this.engine = options.engine;
+    this.coach = options.coach;
+    this.live = options.live;
+    this.liveOptions = { ...DEFAULT_LIVE_VIEW, ...(options.liveOptions ?? {}) };
+    this.autoAnalyze = options.autoAnalyze ?? true;
+    this.modelLabel = options.modelLabel;
+    this.backendLabel = options.backendLabel;
+    this.maxEvents = options.maxEvents ?? 500;
+    this.maxSeenRequests = options.maxSeenRequests ?? 2000;
+
+    this.onState = (state, previous) => {
+      this.pushLog(state === 'failed' ? 'error' : 'info', `引擎状态 ${previous} → ${state}`);
+      this.emit('engineStatus', this.statusView());
+    };
+    this.onLog = (level, message) => {
+      this.pushLog(level, message);
+      if (level === 'error') this.lastError = message;
+      this.emit('engineStatus', this.statusView());
+    };
+    this.engine.on('state', this.onState);
+    this.engine.on('log', this.onLog);
+    this.unsubscribeGame = this.game.subscribe(() => {
+      this.emit('snapshot', this.snapshotPayload());
+    });
+  }
+
+  subscribe(listener: (event: GoRpcEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  async waitForEvent(afterSeq: number, timeoutMs: number): Promise<GoRpcEvent | null> {
+    const existing = this.events.find((event) => event.seq > afterSeq);
+    if (existing) return existing;
+    return new Promise<GoRpcEvent | null>((resolve) => {
+      const waiter: Waiter = {
+        afterSeq,
+        resolve,
+        timer: setTimeout(() => { this.waiters.delete(waiter); resolve(null); }, timeoutMs),
+      };
+      this.waiters.add(waiter);
+    });
+  }
+
+  async handle(request: GoRpcRequest): Promise<GoRpcResponse> {
+    if (!request || typeof request.requestId !== 'string' || request.requestId.length === 0) {
+      return fail('', 'BAD_REQUEST', 'requestId 必须是非空字符串');
+    }
+    if (typeof request.type !== 'string' || request.type.length === 0) {
+      return fail(request.requestId, 'BAD_REQUEST', 'type 必须是非空字符串');
+    }
+    if (this.seen.has(request.requestId)) {
+      return fail(request.requestId, 'DUPLICATE_REQUEST', `requestId ${request.requestId} 已被使用，必须唯一`);
+    }
+    this.remember(request.requestId);
+
+    const payload = request.payload;
+    try {
+      switch (request.type) {
+        case 'snapshot': return ok(request.requestId, this.snapshotPayload());
+        case 'sync': return ok(request.requestId, await this.syncPayload(isObj(payload) && typeof payload.sinceSeq === 'number' ? payload.sinceSeq : 0));
+        case 'navigate': return this.navigate(request.requestId, payload as unknown as NavigatePayload);
+        case 'play': return this.play(request.requestId, payload as unknown as PlayPayload);
+        case 'loadSgf': return this.loadSgf(request.requestId, payload as unknown as LoadSgfPayload);
+        case 'setName': return this.setName(request.requestId, payload as unknown as SetNamePayload);
+        case 'deleteNode': return this.deleteNode(request.requestId, payload as unknown as DeleteNodePayload);
+        case 'exportSgf': return ok(request.requestId, { sgf: this.game.toSgf() } satisfies ExportSgfPayload);
+        case 'analyze': return await this.analyze(request.requestId, payload as unknown as AnalyzePayload);
+        case 'cancel': return this.cancel(payload as unknown as CancelPayload);
+        case 'review': return await this.review(request.requestId, payload as unknown as ReviewPayload);
+        case 'engineStatus': return ok(request.requestId, await this.statusFresh());
+        case 'engineStart': return await this.engineAction(request.requestId, 'start');
+        case 'engineStop': return await this.engineAction(request.requestId, 'stop');
+        case 'engineRestart': return await this.engineAction(request.requestId, 'restart');
+        case 'setInfo': return this.setInfo(request.requestId, payload as unknown as SetInfoPayload);
+        case 'requestAnalysis': return this.requestAnalysis(request.requestId, payload as unknown as RequestAnalysisPayload);
+        case 'cancelAnalysis': return this.cancelAnalysis(request.requestId);
+        case 'setAutoAnalyze': return this.setAutoAnalyze(request.requestId, payload as unknown as SetAutoAnalyzePayload);
+        case 'setLiveOptions': return this.setLiveOptions(request.requestId, payload as unknown as SetLiveOptionsPayload);
+        default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
+      }
+    } catch (error) {
+      return fail(request.requestId, 'INTERNAL', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  close(): void {
+    this.unsubscribeGame();
+    this.engine.off('state', this.onState);
+    this.engine.off('log', this.onLog);
+    for (const controller of this.controllers.values()) controller.abort();
+    this.controllers.clear();
+    for (const waiter of this.waiters) { clearTimeout(waiter.timer); waiter.resolve(null); }
+    this.waiters.clear();
+    this.listeners.clear();
+  }
+
+  // ── 内部 ──────────────────────────────────────────────────────────────
+
+  private remember(requestId: string): void {
+    this.seen.add(requestId);
+    this.seenOrder.push(requestId);
+    if (this.seenOrder.length > this.maxSeenRequests) {
+      const old = this.seenOrder.shift()!;
+      this.seen.delete(old);
+    }
+  }
+
+  private pushLog(level: 'info' | 'warn' | 'error', text: string): void {
+    this.logs.push({ ts: Date.now(), level, text });
+    if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
+  }
+
+  private snapshotPayload(): SnapshotPayload {
+    return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision };
+  }
+
+  private async syncPayload(sinceSeq: number): Promise<SyncPayload> {
+    const evaluations = [...this.game.evalCache.entries()].map(([nodeId, evaluation]) => ({
+      nodeId, evaluation, analysisRevision: this.game.analysisRevision,
+    }));
+    return {
+      ...this.snapshotPayload(),
+      sgf: this.game.toSgf(),
+      seq: this.seq,
+      evaluations,
+      sourceInfo: this.game.sourceInfo,
+      engine: await this.statusFresh(),
+    };
+  }
+
+  /** 同步视图：只用缓存信息，不调用引擎（事件推送里用） */
+  private statusView(): EngineStatusPayload {
+    return {
+      state: this.engine.state,
+      ...(this.engine.pid !== undefined ? { pid: this.engine.pid } : {}),
+      ...(this.lastError !== undefined ? { error: this.lastError } : {}),
+      queue: this.engine.queue,
+      ...(this.modelLabel ? { model: this.modelLabel } : {}),
+      ...(this.backendLabel ? { backend: this.backendLabel } : {}),
+      ...(this.engineVersion ? { version: this.engineVersion } : {}),
+      recentLogs: [...this.logs],
+      autoAnalyze: this.autoAnalyze,
+      live: { ...this.liveOptions },
+    };
+  }
+
+  /** 新鲜视图：ready 时顺便查一次真实版本；失败不伪造 */
+  private async statusFresh(): Promise<EngineStatusPayload> {
+    if (this.engine.state === 'ready' && this.engineVersion === '') {
+      try {
+        const health = await this.engine.health(2000);
+        this.engineVersion = health.version;
+      } catch { /* 版本查询失败时保持未知 */ }
+    }
+    return this.statusView();
+  }
+
+  private async engineAction(requestId: string, action: 'start' | 'stop' | 'restart'): Promise<GoRpcResponse> {
+    const state = this.engine.state;
+    if (action === 'start' && (state === 'starting' || state === 'stopping' || state === 'restarting' || state === 'ready')) {
+      return fail(requestId, 'ENGINE_BUSY', `引擎当前是 ${state}，不能重复启动`);
+    }
+    if (action === 'stop' && (state === 'stopping' || state === 'stopped')) {
+      return fail(requestId, 'ENGINE_BUSY', `引擎当前是 ${state}，不能重复停止`);
+    }
+    try {
+      if (action === 'start') await this.engine.start();
+      else if (action === 'stop') await this.engine.stop();
+      else await this.engine.restart();
+      if (action !== 'stop') this.lastError = undefined;
+      return ok(requestId, await this.statusFresh());
+    } catch (error) {
+      return fail(requestId, 'ENGINE_ERROR', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private navigate(requestId: string, payload: NavigatePayload): GoRpcResponse {
+    if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
+    if (!this.game.getNode(payload.nodeId)) return fail(requestId, 'NOT_FOUND', `节点 ${payload.nodeId} 不存在`);
+    this.game.selectNode(payload.nodeId);
+    return ok(requestId, this.snapshotPayload());
+  }
+
+  private play(requestId: string, payload: PlayPayload): GoRpcResponse {
+    if (!payload || !('point' in payload)) return fail(requestId, 'BAD_REQUEST', 'point 必填（pass 用 null）');
+    const point = payload.point;
+    if (point !== null && (!isObj(point) || typeof point.x !== 'number' || typeof point.y !== 'number')) {
+      return fail(requestId, 'BAD_REQUEST', 'point 必须是 {x,y} 或 null');
+    }
+    const result = this.game.play(point, payload.color);
+    if (!result.ok) return fail(requestId, 'INVALID_MOVE', `落子非法: ${result.reason}`, { reason: result.reason });
+    return ok(requestId, { ...this.snapshotPayload(), created: result.created, nodeId: result.node.id });
+  }
+
+  private loadSgf(requestId: string, payload: LoadSgfPayload): GoRpcResponse {
+    if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必填');
+    try {
+      this.live?.cancelAnalysis();
+      this.game.loadSgf(payload.sgf, { mode: payload.mode ?? 'lenient' });
+      return ok(requestId, this.snapshotPayload());
+    } catch (error) {
+      return fail(requestId, 'INVALID_SGF', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private setName(requestId: string, payload: SetNamePayload): GoRpcResponse {
+    if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
+    if (!this.game.getNode(payload.nodeId)) return fail(requestId, 'NOT_FOUND', `节点 ${payload.nodeId} 不存在`);
+    this.game.setName(payload.nodeId, typeof payload.name === 'string' ? payload.name : '');
+    return ok(requestId, this.snapshotPayload());
+  }
+
+  private deleteNode(requestId: string, payload: DeleteNodePayload): GoRpcResponse {
+    if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
+    if (!this.game.getNode(payload.nodeId)) return fail(requestId, 'NOT_FOUND', `节点 ${payload.nodeId} 不存在`);
+    if (!this.game.deleteNode(payload.nodeId)) return fail(requestId, 'MAINLINE', '不能删除当前主线上的节点');
+    return ok(requestId, this.snapshotPayload());
+  }
+
+  private async analyze(requestId: string, payload: AnalyzePayload): Promise<GoRpcResponse> {
+    const nodeId = typeof payload?.nodeId === 'string' ? payload.nodeId : this.game.current.id;
+    const node = this.game.getNode(nodeId);
+    if (!node) return fail(requestId, 'NOT_FOUND', `节点 ${nodeId} 不存在`);
+
+    const revision = this.game.analysisRevision;
+    const controller = new AbortController();
+    this.controllers.set(requestId, controller);
+    try {
+      const spec = this.game.exportPosition(node); // 不可信棋谱会抛错，由外层转成 INTERNAL
+      const evaluation = await this.engine.analyze(spec, {
+        maxVisits: typeof payload?.maxVisits === 'number' ? payload.maxVisits : undefined,
+        includeOwnership: payload?.includeOwnership === true,
+        topN: typeof payload?.topN === 'number' ? payload.topN : undefined,
+        analysisPVLen: typeof payload?.pvLength === 'number' ? payload.pvLength : undefined,
+        signal: controller.signal,
+      });
+      const stillValid = revision === this.game.analysisRevision && this.game.getNode(nodeId) !== undefined;
+      if (stillValid) {
+        this.game.evalCache.setIf(nodeId, evaluation, () => revision === this.game.analysisRevision && this.game.getNode(nodeId) !== undefined);
+      }
+      const eventPayload: EvaluationEventPayload = { nodeId, analysisRevision: revision, evaluation, persisted: stillValid };
+      this.emit('evaluation', eventPayload);
+      const result: AnalyzeResult = { nodeId, analysisRevision: revision, evaluation };
+      return ok(requestId, result);
+    } catch (error) {
+      if (isCancelled(error)) return fail(requestId, 'CANCELLED', '分析已取消');
+      return fail(requestId, 'ENGINE_ERROR', error instanceof Error ? error.message : String(error));
+    } finally {
+      this.controllers.delete(requestId);
+    }
+  }
+
+  private cancel(payload: CancelPayload): GoRpcResponse {
+    if (!payload || typeof payload.targetRequestId !== 'string') return fail('', 'BAD_REQUEST', 'targetRequestId 必填');
+    const controller = this.controllers.get(payload.targetRequestId);
+    if (!controller) return ok(payload.targetRequestId, { cancelled: false });
+    controller.abort();
+    this.emit('cancelled', { targetRequestId: payload.targetRequestId });
+    return ok(payload.targetRequestId, { cancelled: true });
+  }
+
+  private setInfo(requestId: string, payload: SetInfoPayload): GoRpcResponse {
+    if (!payload || typeof payload !== 'object') return fail(requestId, 'BAD_REQUEST', '设置内容必填');
+    const patch: { komi?: number; rules?: string } = {};
+    if (payload.komi !== undefined) {
+      const komi = payload.komi;
+      if (typeof komi !== 'number' || !Number.isFinite(komi) || komi < -100 || komi > 100) {
+        return fail(requestId, 'INVALID_KOMI', '贴目必须是 -100 到 100 之间的有限数字');
+      }
+      patch.komi = komi;
+    }
+    if (payload.rules !== undefined) {
+      if (typeof payload.rules !== 'string' || payload.rules.trim() === '') {
+        return fail(requestId, 'BAD_REQUEST', '规则名必须是非空字符串');
+      }
+      try {
+        patch.rules = normalizeRules(payload.rules);
+      } catch (error) {
+        return fail(requestId, 'RULES_UNSUPPORTED', error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (patch.komi === undefined && patch.rules === undefined) {
+      return fail(requestId, 'BAD_REQUEST', '没有要应用的棋局设置');
+    }
+    this.live?.cancelAnalysis();
+    this.game.setInfo(patch);
+    const result: SetInfoResult = {
+      ...this.snapshotPayload(), info: this.game.info, sourceInfo: this.game.sourceInfo,
+    };
+    return ok(requestId, result);
+  }
+
+  private requestAnalysis(requestId: string, payload: RequestAnalysisPayload): GoRpcResponse {
+    const nodeId = typeof payload?.nodeId === 'string' ? payload.nodeId : this.game.current.id;
+    if (!this.game.getNode(nodeId)) return fail(requestId, 'NOT_FOUND', `节点 ${nodeId} 不存在`);
+    const reason = payload?.reason ?? 'manual';
+    if (payload?.mode === 'kifu' && reason !== 'settings') {
+      return ok(requestId, { queued: false, skipped: 'kifu-mode' } satisfies RequestAnalysisResult);
+    }
+    if (this.engine.state !== 'ready') {
+      if (reason === 'navigate' || reason === 'research-move') {
+        return ok(requestId, { queued: false, skipped: 'engine-not-ready' } satisfies RequestAnalysisResult);
+      }
+      return fail(requestId, 'ENGINE_NOT_READY', '请先启动引擎');
+    }
+    if (!this.autoAnalyze && (reason === 'navigate' || reason === 'research-move')) {
+      return ok(requestId, { queued: false, skipped: 'auto-off' } satisfies RequestAnalysisResult);
+    }
+    if (!this.live) return fail(requestId, 'UNAVAILABLE', '实时分析控制器未启用');
+    if (!this.game.getSnapshot().trusted) {
+      return ok(requestId, { queued: false, skipped: 'untrusted' } satisfies RequestAnalysisResult);
+    }
+    this.live.requestAnalysis({ nodeId, reason, mode: (payload?.mode ?? 'review') as Mode });
+    return ok(requestId, { queued: true } satisfies RequestAnalysisResult);
+  }
+
+  private cancelAnalysis(requestId: string): GoRpcResponse {
+    this.live?.cancelAnalysis();
+    return ok(requestId, { cancelled: true });
+  }
+
+  private setAutoAnalyze(requestId: string, payload: SetAutoAnalyzePayload): GoRpcResponse {
+    if (typeof payload?.enabled !== 'boolean') return fail(requestId, 'BAD_REQUEST', 'enabled 必须是布尔值');
+    this.autoAnalyze = payload.enabled;
+    this.emit('engineStatus', this.statusView());
+    return ok(requestId, { enabled: this.autoAnalyze });
+  }
+
+  private setLiveOptions(requestId: string, payload: SetLiveOptionsPayload): GoRpcResponse {
+    const next: Partial<LiveOptionsView> = {};
+    if (payload?.maxVisits !== undefined) {
+      if (!Number.isFinite(payload.maxVisits) || payload.maxVisits < 1) return fail(requestId, 'BAD_REQUEST', 'maxVisits 必须是正整数');
+      next.maxVisits = Math.round(payload.maxVisits);
+    }
+    if (payload?.topN !== undefined) {
+      if (!Number.isFinite(payload.topN) || payload.topN < 1) return fail(requestId, 'BAD_REQUEST', 'topN 必须是正整数');
+      next.topN = Math.round(payload.topN);
+    }
+    if (payload?.includeOwnership !== undefined) next.includeOwnership = payload.includeOwnership === true;
+    if (payload?.partialEverySec !== undefined) {
+      if (!Number.isFinite(payload.partialEverySec) || payload.partialEverySec < 0) return fail(requestId, 'BAD_REQUEST', 'partialEverySec 必须 >= 0');
+      next.partialEverySec = payload.partialEverySec;
+    }
+    if (payload?.debounceMs !== undefined) {
+      if (!Number.isFinite(payload.debounceMs) || payload.debounceMs < 0) return fail(requestId, 'BAD_REQUEST', 'debounceMs 必须 >= 0');
+      next.debounceMs = payload.debounceMs;
+    }
+    this.liveOptions = { ...this.liveOptions, ...next };
+    this.live?.setOptions?.(this.liveOptions);
+    this.emit('engineStatus', this.statusView());
+    return ok(requestId, { ...this.liveOptions });
+  }
+
+  private async review(requestId: string, payload: ReviewPayload): Promise<GoRpcResponse> {
+    const controller = new AbortController();
+    this.controllers.set(requestId, controller);
+    try {
+      const result = await this.coach.call('batch_review_game', (payload ?? {}) as unknown as Record<string, unknown>, {
+        signal: controller.signal,
+        onProgress: (progress: unknown) => this.emit('reviewProgress', progress),
+      });
+      if (!result.ok) return fail(requestId, result.error.code, result.error.message, result.error.details);
+      this.emit('reviewDone', result.data);
+      return ok(requestId, result.data);
+    } catch (error) {
+      if (isCancelled(error)) return fail(requestId, 'CANCELLED', '复盘已取消');
+      return fail(requestId, 'ENGINE_ERROR', error instanceof Error ? error.message : String(error));
+    } finally {
+      this.controllers.delete(requestId);
+    }
+  }
+
+  private emit(type: string, payload: unknown): void {
+    const event: GoRpcEvent = { seq: ++this.seq, type, payload, analysisRevision: this.game.analysisRevision };
+    this.events.push(event);
+    if (this.events.length > this.maxEvents) this.events.splice(0, this.events.length - this.maxEvents);
+    for (const waiter of [...this.waiters]) {
+      if (event.seq > waiter.afterSeq) {
+        clearTimeout(waiter.timer);
+        this.waiters.delete(waiter);
+        waiter.resolve(event);
+      }
+    }
+    for (const listener of [...this.listeners]) {
+      try { listener(event); } catch { /* 订阅方异常不影响其他订阅 */ }
+    }
+  }
+}
+
+export function createGoRpcHost(options: GoRpcHostOptions): GoRpcHost {
+  return new GoRpcHost(options);
+}

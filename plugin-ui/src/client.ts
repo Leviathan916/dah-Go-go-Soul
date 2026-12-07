@@ -14,7 +14,7 @@ declare global {
 
 if (typeof window !== 'undefined' && window.__ModuleLoader__) {
   window.__ModuleLoader__.load({
-    id: 'dsh-go-katago-ui',
+    id: 'dsh-gosoul-ui',
     factory() {
       return {
         inject: ['slots'],

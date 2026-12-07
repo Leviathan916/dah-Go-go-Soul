@@ -10,8 +10,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 
-import { KataGoEngine } from '@dsh-go/katago-service';
-import { createNodeHttpHandler } from '@dsh-go/dsh-adapter';
+import { KataGoEngine } from '@gosoul/engine';
+import { createNodeHttpHandler } from '@gosoul/dsh-adapter';
 import { GoGameService } from '@gosoul/game-service';
 import { DEFAULT_HOST, DEFAULT_PORT, validateConfig, type ServerConfig } from './config';
 

@@ -7,13 +7,13 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { Game } from '@dsh-go/go-core';
-import { createHttpTransport } from '@dsh-go/dsh-adapter';
-import { createGoCoachTools } from '@dsh-go/go-coach-bridge';
-import { KataGoEngine } from '@dsh-go/katago-service';
+import { Game } from '@gosoul/core';
+import { createHttpTransport } from '@gosoul/dsh-adapter';
+import { createGoCoachTools } from '@gosoul/coach';
+import { KataGoEngine } from '@gosoul/engine';
 import {
   GoRpcClient, LiveAnalysisController, createGoRpcHost, mountGoRpcBridge,
-} from '../packages/go-suite/src/index';
+} from '../packages/suite/src/index';
 
 const BIN = process.env.KATAGO_BIN ?? '/root/katago/katago';
 const MODEL = process.env.KATAGO_MODEL ?? '/sdcard/katago/g170-b6c96.bin.gz';

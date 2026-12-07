@@ -5,8 +5,8 @@
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 
-import { Game, opposite, pointToGtp, type Evaluation, type PositionSpec } from '@dsh-go/go-core';
-import { createNodeHttpHandler } from '@dsh-go/dsh-adapter';
+import { Game, opposite, pointToGtp, type Evaluation, type PositionSpec } from '@gosoul/core';
+import { createNodeHttpHandler } from '@gosoul/dsh-adapter';
 import { GoGameService } from '@gosoul/game-service';
 
 const PORT = Number(process.env.GOSOUL_MOCK_PORT ?? 34100);

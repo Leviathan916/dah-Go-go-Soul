@@ -14,8 +14,8 @@ import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-import { buildQuery, normalizeAnalysis } from '../packages/katago-service/src/protocol';
-import type { Evaluation, PositionSpec } from '../packages/go-core/src/types';
+import { buildQuery, normalizeAnalysis } from '../packages/engine/src/protocol';
+import type { Evaluation, PositionSpec } from '../packages/core/src/types';
 
 const { KATAGO_BIN, KATAGO_MODEL, KATAGO_CFG } = process.env;
 if (!KATAGO_BIN || !KATAGO_MODEL || !KATAGO_CFG) {

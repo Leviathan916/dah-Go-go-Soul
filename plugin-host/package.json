@@ -1,9 +1,9 @@
 {
-  "name": "dsh-go-katago",
-  "version": "0.2.0",
+  "name": "dsh-gosoul",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "GoSoul DSH 宿主插件：KataGo 工具 + RPC + 引擎生命周期（不含前端）",
+  "description": "GoSoul DSH 宿主插件：基于本地 KataGo 的围棋分析、复盘与变化工具（不含前端）",
   "main": "index.js",
   "dsh": {
     "bundle": {
@@ -12,9 +12,28 @@
   },
   "files": [
     "index.js",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "docs"
   ],
   "exports": {
-    ".": "./index.js"
-  }
+    ".": "./index.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "keywords": [
+    "gosoul",
+    "go",
+    "baduk",
+    "katago",
+    "dsh",
+    "deepseek-harness",
+    "围棋"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DeepSeekHorseshoes/gosoul.git"
+  },
+  "homepage": "https://github.com/DeepSeekHorseshoes/gosoul"
 }

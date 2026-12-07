@@ -1,9 +1,9 @@
 {
-  "name": "dsh-go-katago",
-  "version": "0.2.0",
+  "name": "gosoul",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "KataGo (Analysis Engine) plugin suite for DeepSeek Harness / Cordis: review, research, kifu study.",
+  "description": "棋魂 GoSoul：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeekHorseshoes 生态）",
   "workspaces": [
     "packages/*"
   ],
@@ -31,5 +31,10 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DeepSeekHorseshoes/gosoul.git"
+  },
+  "homepage": "https://github.com/DeepSeekHorseshoes/gosoul"
 }

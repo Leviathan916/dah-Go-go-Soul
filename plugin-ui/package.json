@@ -1,6 +1,6 @@
 {
-  "name": "dsh-go-katago-ui",
-  "version": "0.2.0",
+  "name": "dsh-gosoul-ui",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "GoSoul Web UI 插件（独立于宿主；由 Claude 实现）",

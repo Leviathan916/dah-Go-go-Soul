@@ -5,7 +5,7 @@
 
 ## 背景
 
-原 `dsh-go-katago` 把宿主工具、引擎、RPC 与 Web 前端塞进同一个 bundle；UI 故障会拖累工具，且核心服务无法脱离 DSH 运行。
+原 `dsh-gosoul` 把宿主工具、引擎、RPC 与 Web 前端塞进同一个 bundle；UI 故障会拖累工具，且核心服务无法脱离 DSH 运行。
 
 ## 决策
 

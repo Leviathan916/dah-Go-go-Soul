@@ -7,8 +7,8 @@
  * 可选：KATAGO_PREFIX_ARGS='["--wsl"]'（包装启动）、KATAGO_VISITS=100。
  * 它会：启动引擎 → 健康检查 → 分析开局与一手之后 → 取消一个长查询 → 优雅退出，并检查字段口径。
  */
-import { Game, SUPPORTED_GO_RULES, pointToGtp, toKataGoRules } from '@dsh-go/go-core';
-import { KataGoEngine, isCancelled } from '@dsh-go/katago-service';
+import { Game, SUPPORTED_GO_RULES, pointToGtp, toKataGoRules } from '@gosoul/core';
+import { KataGoEngine, isCancelled } from '@gosoul/engine';
 
 const { KATAGO_BIN, KATAGO_MODEL, KATAGO_CFG } = process.env;
 if (!KATAGO_BIN || !KATAGO_MODEL || !KATAGO_CFG) {

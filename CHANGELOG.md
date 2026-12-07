@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0] — 2026-12-07
+
+### Changed（破坏性重命名）
+
+- 仓库与 npm 作用域整体改为 **GoSoul**：`@dsh-go/*` → `@gosoul/*`；目录 `packages/{go-core,katago-service,go-coach-bridge,go-board-ui,go-suite}` → `{core,engine,coach,board-ui,suite}`。
+- DSH 插件改名：宿主 `dsh-go-katago` → **`dsh-gosoul`**；UI `dsh-go-katago-ui` → **`dsh-gosoul-ui`**；Loader 行 `go-katago-suite` → `gosoul-suite`。
+- 独立服务/客户端/契约包统一到 `@gosoul/*`。
+
+### Added
+
+- 插件文档：`docs/plugin.md`、插件详情页 `plugin-host/locale/*.json` + `docs/DETAIL*.md` + 预览图。
+- 插件图标：`plugin-host/icon.svg`（棋盘/棋子/魂光主题）。
+- 根仓库元数据（repository/homepage）与 README CI 徽章。
+
 本项目遵循语义化版本；契约另有 `CONTRACT_VERSION`。
 
 ## [0.2.0] — 2026-12-07

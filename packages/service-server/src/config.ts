@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import type { KataGoConfig } from '@dsh-go/katago-service';
-import type { LiveOptions } from '@dsh-go/go-suite';
+import type { KataGoConfig } from '@gosoul/engine';
+import type { LiveOptions } from '@gosoul/suite';
 
 export interface ServerConfig {
   host?: string;

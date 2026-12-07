@@ -1,4 +1,4 @@
-import { validateArgs, type Schema } from '@dsh-go/go-coach-bridge';
+import { validateArgs, type Schema } from '@gosoul/coach';
 
 export interface ContractValidation {
   ok: boolean;

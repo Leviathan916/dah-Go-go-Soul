@@ -3,7 +3,7 @@
 ## 四层与单所有者
 
 ```
-UI (dsh-go-katago-ui / 未来桌面端)
+UI (dsh-gosoul-ui / 未来桌面端)
         │  HTTP RPC v1（/api/gosoul/rpc + 事件流）
         ▼
 GameService（@gosoul/game-service）—— 唯一持有 Game + KataGoEngine + LiveAnalysis
@@ -13,7 +13,7 @@ GameService（@gosoul/game-service）—— 唯一持有 Game + KataGoEngine + L
         └─ go-coach-bridge（工具接口，调用 GameService）
         ▲
         │
-DSH 宿主插件（dsh-go-katago）：注册工具 + 在 DSH webServer 挂路由
+DSH 宿主插件（dsh-gosoul）：注册工具 + 在 DSH webServer 挂路由
 standalone（@gosoul/service-server）：同一 GameService 的独立进程 + token
 ```
 
@@ -27,13 +27,13 @@ standalone（@gosoul/service-server）：同一 GameService 的独立进程 + to
 | 目录 | 职责 |
 | --- | --- |
 | `packages/contracts` | v1 契约 TS 类型 + JSON Schema + 版本握手 |
-| `packages/go-core` | 棋盘、规则、SGF、GameTree、Game、EvalCache |
-| `packages/katago-service` | KataGo 进程与协议、队列、取消、重启 |
+| `packages/core` | 棋盘、规则、SGF、GameTree、Game、EvalCache |
+| `packages/engine` | KataGo 进程与协议、队列、取消、重启 |
 | `packages/game-service` | 单所有者门面：Game + Engine + Live + RPC host |
 | `packages/service-server` | 独立 HTTP/事件服务（token、健康检查、SIGTERM） |
 | `packages/rpc-client` | 浏览器/Node 通用 RPC 客户端 |
-| `packages/go-coach-bridge` | Agent 工具与证据约束 |
-| `packages/go-board-ui` | 棋盘/曲线/工作台（Claude 可重构） |
+| `packages/coach` | Agent 工具与证据约束 |
+| `packages/board-ui` | 棋盘/曲线/工作台（Claude 可重构） |
 | `packages/dsh-adapter` | Cordis 生命周期薄适配 |
 | `plugin-host` | DSH 宿主 bundle（无 client） |
 | `plugin-ui` | DSH UI bundle（当前空壳，Claude 实现） |

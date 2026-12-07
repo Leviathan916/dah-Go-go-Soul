@@ -1,6 +1,6 @@
 {
   "name": "@gosoul/game-service",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "GoSoul 单所有者服务：棋局 + 引擎 + 实时分析 + RPC 宿主",
   "main": "src/index.ts",
@@ -9,10 +9,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@dsh-go/go-core": "*",
-    "@dsh-go/katago-service": "*",
-    "@dsh-go/go-coach-bridge": "*",
-    "@dsh-go/go-suite": "*",
-    "@dsh-go/dsh-adapter": "*"
+    "@gosoul/core": "*",
+    "@gosoul/engine": "*",
+    "@gosoul/coach": "*",
+    "@gosoul/suite": "*",
+    "@gosoul/dsh-adapter": "*"
   }
 }

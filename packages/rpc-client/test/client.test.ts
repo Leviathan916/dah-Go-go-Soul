@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mkEngine } from '../../katago-service/test/helpers';
+import { mkEngine } from '../../engine/test/helpers';
 import { startGosoulServer } from '../../service-server/src/server';
 import { GosoulRpcError, createGosoulClient } from '../src/index';
 

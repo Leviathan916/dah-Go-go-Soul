@@ -8,12 +8,12 @@
  * React 由 DSH 的模块表提供：只能在 factory(require) 里取，不能静态 import，
  * 否则会打进第二份 React。
  */
-import { GoWorkbench, RemoteGame } from '@dsh-go/go-board-ui';
+import { GoWorkbench, RemoteGame } from '@gosoul/board-ui';
 import type {
   EngineStatusView, WorkbenchGame, WorkbenchHost, WorkbenchSettings,
-} from '@dsh-go/go-board-ui';
-import { createHttpTransport } from '@dsh-go/dsh-adapter';
-import type { GoRpcEvent } from '@dsh-go/dsh-adapter';
+} from '@gosoul/board-ui';
+import { createHttpTransport } from '@gosoul/dsh-adapter';
+import type { GoRpcEvent } from '@gosoul/dsh-adapter';
 
 const API = '/api/go-katago/rpc';
 const DIAG = '/api/go-katago/diag';
@@ -349,7 +349,7 @@ declare global {
 beacon('module');
 if (typeof window !== 'undefined' && window.__ModuleLoader__) {
   window.__ModuleLoader__.load({
-    id: 'dsh-go-katago',
+    id: 'dsh-gosoul',
   factory(require) {
     beacon('factory');
     const React = require('react') as AnyReact;

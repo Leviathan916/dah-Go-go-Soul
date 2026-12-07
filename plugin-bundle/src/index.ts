@@ -1,6 +1,6 @@
 /** DSH bundle 入口：转出 go-suite 插件，并把教练工具注册进 DSH 工具系统。 */
 import fs from 'node:fs';
-import * as suite from '@dsh-go/go-suite';
+import * as suite from '@gosoul/suite';
 
 export const name = suite.name;
 export const inject = Array.from(new Set([...suite.inject, 'tools']));
