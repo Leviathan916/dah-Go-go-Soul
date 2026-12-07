@@ -6,8 +6,6 @@ DeepSeekHorseshoes 生态的长期围棋 AI 工程：以 KataGo 为计算引擎�
 
 > 棋魂 GoSoul：让 AI 成为你的围棋研究伙伴。
 
-> 普世惠民，群星共济。
-
 ## 当前状态（v0.2 · M0 收口）
 
 - **宿主与 UI 已拆成两个包**：`plugin-host`（工具 + RPC + 引擎，无前端）/ `plugin-ui`（空壳，交给 Claude）。
