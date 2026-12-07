@@ -4,6 +4,8 @@
 
 ## 它做什么
 
+棋魂 GoSoul：让 AI 成为你的围棋研究伙伴。
+
 `dsh-gosoul` 是 GoSoul 的 **DSH 宿主插件**，把本地 KataGo 的能力接进对话 Agent：
 
 | 工具 | 用途 |

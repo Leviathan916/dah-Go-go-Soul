@@ -1,6 +1,6 @@
 {
   "name": "@gosoul/contracts",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "GoSoul v1 数据契约：棋盘状态、棋谱、棋树、分析请求/结果、引擎状态",
   "main": "src/index.ts",

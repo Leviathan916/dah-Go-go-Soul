@@ -1,1 +1,1 @@
-![A Go board with black and white stones beside a win-rate curve and candidate markers, linked by a glowing highlight](preview.svg)
+![The GoSoul analysis workbench: a Go board with black and white stones on the left, player cards, a score-lead curve, candidate moves and variations on the right](preview.svg)

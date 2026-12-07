@@ -1,9 +1,9 @@
 {
   "name": "dsh-gosoul",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
-  "description": "GoSoul DSH 宿主插件：基于本地 KataGo 的围棋分析、复盘与变化工具（不含前端）",
+  "description": "棋魂 GoSoul：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",
   "main": "index.js",
   "dsh": {
     "bundle": {

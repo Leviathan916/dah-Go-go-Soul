@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "GoSoul — KataGo analysis for DSH",
-    "description": "Adds four Go tools to the agent, backed by a local KataGo engine: read the current board, analyze a position, review a whole game, and save a variation branch. The agent calls them in chat; ask for an analysis or a review in plain language. A local KataGo process is started when the plugin loads and analysis data stays on this device — no network requests are made by the plugin. Disable the plugin to stop the engine and remove the tools; the separate UI plugin is optional and does not affect these tools.",
+    "title": "GoSoul",
+    "description": "Let AI become your Go study partner. GoSoul is a Go analysis plugin for DeepSeek Harness, powered by a local KataGo engine: read the current board and stones, analyze a position and its candidates, review a whole game to find turning points, and save or compare variation branches. After installing, ask in chat: \"analyze the current position\", \"review this game\", or \"save this variation as a branch\". A local KataGo process starts with the plugin; analysis data stays on this device and no remote Go service is used. Disabling the plugin stops the engine and removes the tools. The visual workbench is a separate optional plugin and does not affect these tools.",
     "detail": "docs/DETAIL.md"
   }
 }

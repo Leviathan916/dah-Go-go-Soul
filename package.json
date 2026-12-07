@@ -1,6 +1,6 @@
 {
   "name": "gosoul",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "棋魂 GoSoul：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeekHorseshoes 生态）",

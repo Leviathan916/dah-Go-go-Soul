@@ -1,58 +1,124 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b1a2a"/>
-      <stop offset="1" stop-color="#13293d"/>
+      <stop offset="0" stop-color="#0d141c"/>
+      <stop offset="1" stop-color="#16232f"/>
     </linearGradient>
     <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#e6c17a"/>
-      <stop offset="1" stop-color="#c99b45"/>
+      <stop offset="0" stop-color="#e7c67f"/>
+      <stop offset="1" stop-color="#c99a45"/>
     </linearGradient>
-    <radialGradient id="stoneB" cx="35%" cy="30%" r="75%">
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f0cf7a"/>
+      <stop offset="1" stop-color="#d9a441"/>
+    </linearGradient>
+    <radialGradient id="blackStone" cx="35%" cy="30%" r="75%">
       <stop offset="0" stop-color="#4a5160"/>
       <stop offset="1" stop-color="#08090c"/>
     </radialGradient>
-    <radialGradient id="stoneW" cx="35%" cy="30%" r="80%">
+    <radialGradient id="whiteStone" cx="35%" cy="30%" r="80%">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset="1" stop-color="#cfd2d8"/>
     </radialGradient>
-    <linearGradient id="win" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#e8c479"/>
-      <stop offset="1" stop-color="#7fd3ff"/>
-    </linearGradient>
   </defs>
   <rect width="640" height="300" rx="18" fill="url(#bg)"/>
-  <rect x="32" y="32" width="250" height="236" rx="12" fill="url(#wood)"/>
-  <g stroke="#6b4f1d" stroke-width="0.9" opacity="0.85">
-    <path d="M52 52H262M52 82H262M52 112H262M52 142H262M52 172H262M52 202H262M52 232H262"/>
-    <path d="M52 52V232M82 52V232M112 52V232M142 52V232M172 52V232M202 52V232M232 52V232"/>
+
+  <!-- left rail -->
+  <g fill="#31485c">
+    <rect x="14" y="24" width="18" height="18" rx="5"/>
+    <rect x="14" y="52" width="18" height="18" rx="5"/>
+    <rect x="14" y="80" width="18" height="18" rx="5"/>
+    <rect x="14" y="108" width="18" height="18" rx="5"/>
   </g>
-  <circle cx="202" cy="82" r="10" fill="url(#stoneB)"/>
-  <circle cx="172" cy="112" r="10" fill="url(#stoneW)" stroke="#9aa0aa" stroke-width="1"/>
-  <circle cx="142" cy="82" r="10" fill="url(#stoneB)"/>
-  <circle cx="112" cy="142" r="10" fill="url(#stoneW)" stroke="#9aa0aa" stroke-width="1"/>
-  <circle cx="172" cy="172" r="10" fill="url(#stoneB)"/>
-  <g opacity="0.55">
-    <circle cx="232" cy="112" r="4.5" fill="#7fd3ff"/>
-    <circle cx="202" cy="142" r="3.5" fill="#7fd3ff"/>
-    <circle cx="82" cy="172" r="3" fill="#e8c479"/>
-    <circle cx="52" cy="202" r="3" fill="#e8c479"/>
+  <rect x="14" y="24" width="18" height="18" rx="5" fill="#e8c479"/>
+
+  <!-- board -->
+  <rect x="42" y="32" width="258" height="236" rx="10" fill="url(#wood)"/>
+  <g stroke="#6b4f1d" stroke-width="0.85" opacity="0.8">
+    <path d="M62 52H280M62 78H280M62 104H280M62 130H280M62 156H280M62 182H280M62 208H280M62 234H280"/>
+    <path d="M62 52V234M88 52V234M114 52V234M140 52V234M166 52V234M192 52V234M218 52V234M244 52V234M270 52V234"/>
   </g>
-  <rect x="318" y="52" width="290" height="150" rx="12" fill="#0e2233" stroke="#24445c" stroke-width="1"/>
+  <!-- stones (no numbers) -->
+  <g>
+    <circle cx="140" cy="78" r="9" fill="url(#blackStone)"/>
+    <circle cx="166" cy="78" r="9" fill="url(#blackStone)"/>
+    <circle cx="192" cy="78" r="9" fill="url(#blackStone)"/>
+    <circle cx="218" cy="78" r="9" fill="url(#blackStone)"/>
+    <circle cx="244" cy="78" r="9" fill="url(#blackStone)"/>
+    <circle cx="166" cy="104" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="192" cy="104" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="218" cy="104" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="114" cy="104" r="9" fill="url(#blackStone)"/>
+    <circle cx="88" cy="130" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="114" cy="130" r="9" fill="url(#blackStone)"/>
+    <circle cx="140" cy="130" r="9" fill="url(#blackStone)"/>
+    <circle cx="166" cy="130" r="9" fill="url(#blackStone)"/>
+    <circle cx="192" cy="130" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="218" cy="130" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="244" cy="130" r="9" fill="url(#blackStone)"/>
+    <circle cx="88" cy="156" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="140" cy="156" r="9" fill="url(#blackStone)"/>
+    <circle cx="166" cy="156" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="192" cy="156" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="218" cy="156" r="9" fill="url(#blackStone)"/>
+    <circle cx="244" cy="156" r="9" fill="url(#blackStone)"/>
+    <circle cx="270" cy="156" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="114" cy="182" r="9" fill="url(#blackStone)"/>
+    <circle cx="140" cy="182" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="166" cy="182" r="9" fill="url(#blackStone)"/>
+    <circle cx="192" cy="182" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="218" cy="182" r="9" fill="url(#blackStone)"/>
+    <circle cx="244" cy="182" r="9" fill="url(#blackStone)"/>
+    <circle cx="270" cy="182" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="88" cy="208" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="114" cy="208" r="9" fill="url(#blackStone)"/>
+    <circle cx="140" cy="208" r="9" fill="url(#blackStone)"/>
+    <circle cx="166" cy="208" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="192" cy="208" r="9" fill="url(#blackStone)"/>
+    <circle cx="218" cy="208" r="9" fill="url(#blackStone)"/>
+    <circle cx="244" cy="208" r="9" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+    <circle cx="270" cy="208" r="9" fill="url(#blackStone)"/>
+  </g>
+  <!-- evaluation markers -->
+  <g>
+    <circle cx="114" cy="234" r="4" fill="#22a06b" opacity="0.9"/>
+    <circle cx="140" cy="234" r="4" fill="#7fd3ff" opacity="0.9"/>
+    <circle cx="166" cy="234" r="4" fill="#e05d5d" opacity="0.85"/>
+    <circle cx="192" cy="234" r="4" fill="#e8c479" opacity="0.9"/>
+  </g>
+
+  <!-- right console -->
+  <!-- player cards -->
+  <rect x="318" y="30" width="292" height="50" rx="10" fill="#0e1b27" stroke="#24445c"/>
+  <circle cx="342" cy="55" r="13" fill="url(#blackStone)"/>
+  <rect x="364" y="46" width="92" height="7" rx="3.5" fill="#3c5a72"/>
+  <rect x="364" y="59" width="58" height="5" rx="2.5" fill="#274055"/>
+  <rect x="552" y="46" width="40" height="16" rx="8" fill="#1b3346"/>
+  <rect x="318" y="86" width="292" height="50" rx="10" fill="#0e1b27" stroke="#1d3a50"/>
+  <circle cx="342" cy="111" r="13" fill="url(#whiteStone)" stroke="#9aa0aa" stroke-width="0.8"/>
+  <rect x="364" y="102" width="78" height="7" rx="3.5" fill="#3c5a72"/>
+  <rect x="364" y="115" width="50" height="5" rx="2.5" fill="#274055"/>
+  <rect x="552" y="102" width="40" height="16" rx="8" fill="#1b3346"/>
+
+  <!-- score lead panel -->
+  <rect x="318" y="146" width="292" height="88" rx="10" fill="#0e1b27" stroke="#24445c"/>
   <g stroke="#1d3a50" stroke-width="1">
-    <path d="M338 172H588M338 142H588M338 112H588M338 82H588"/>
+    <path d="M334 170H596M334 188H596M334 206H596M334 224H596"/>
+    <path d="M334 164V224M400 164V224M466 164V224M532 164V224M596 164V224"/>
   </g>
-  <path d="M338 150C378 150 398 108 438 112C478 116 498 78 538 84C558 87 572 76 588 72" fill="none" stroke="url(#win)" stroke-width="3" stroke-linecap="round"/>
-  <path d="M338 160C378 158 398 170 438 166C478 162 498 150 538 146C558 144 572 148 588 144" fill="none" stroke="#7fd3ff" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.8"/>
-  <circle cx="588" cy="72" r="4" fill="#e8c479"/>
-  <path d="M282 140C300 120 306 108 300 92C295 79 304 66 318 64" fill="none" stroke="#7fd3ff" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
-  <circle cx="318" cy="64" r="2.6" fill="#bfefff"/>
-  <rect x="318" y="220" width="290" height="48" rx="10" fill="#0e2233" stroke="#24445c" stroke-width="1"/>
-  <g fill="#2b4b63">
-    <rect x="336" y="236" width="56" height="8" rx="4"/>
-    <rect x="404" y="236" width="40" height="8" rx="4"/>
-    <rect x="456" y="236" width="48" height="8" rx="4"/>
-    <rect x="516" y="236" width="34" height="8" rx="4"/>
+  <path d="M338 206C360 204 372 190 394 192C416 194 428 200 450 198C472 196 484 178 506 182C528 186 542 190 560 188C574 187 586 182 594 180" fill="none" stroke="url(#gold)" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M338 214C360 212 372 210 394 212C416 214 428 210 450 208C472 206 484 204 506 202C528 200 542 204 560 202C574 201 586 198 594 197" fill="none" stroke="#7fd3ff" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.8"/>
+  <circle cx="594" cy="180" r="2.6" fill="#e8c479"/>
+
+  <!-- candidates -->
+  <rect x="318" y="242" width="292" height="38" rx="10" fill="#0e1b27" stroke="#24445c"/>
+  <g>
+    <circle cx="334" cy="261" r="4" fill="#e05d5d"/>
+    <rect x="346" y="257" width="44" height="8" rx="4" fill="#28495f"/>
+    <circle cx="414" cy="261" r="4" fill="#22a06b"/>
+    <rect x="426" y="257" width="34" height="8" rx="4" fill="#28495f"/>
+    <circle cx="484" cy="261" r="4" fill="#7fd3ff"/>
+    <rect x="496" y="257" width="52" height="8" rx="4" fill="#28495f"/>
+    <rect x="562" y="257" width="30" height="8" rx="4" fill="#1d3a50"/>
   </g>
-  <rect x="336" y="252" width="90" height="6" rx="3" fill="#1d3a50"/>
 </svg>
