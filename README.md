@@ -1,6 +1,6 @@
 # 棋魂 GoSoul
 
-[![CI](https://github.com/DeepSeekHorseshoes/gosoul/actions/workflows/ci.yml/badge.svg)](https://github.com/DeepSeekHorseshoes/gosoul/actions/workflows/ci.yml)
+[![CI](https://github.com/Leviathan916/dsh-katago-Go-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/dsh-katago-Go-coach/actions/workflows/ci.yml)
 
 DeepSeekHorseshoes 生态的长期围棋 AI 工程：以 KataGo 为计算引擎，提供可独立运行的围棋核心服务与 DSH 插件集成。
 
