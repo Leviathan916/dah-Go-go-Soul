@@ -1,6 +1,6 @@
 {
   "name": "gosoul",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "棋魂 GoSoul：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeekHorseshoes 生态）",
@@ -15,7 +15,9 @@
     "build:host": "node scripts/build-bundles.mjs --host-only",
     "build:ui": "node scripts/build-bundles.mjs --ui-only",
     "build:bundles": "node scripts/build-bundles.mjs",
-    "mock:service": "node --import tsx scripts/mock-service.ts"
+    "mock:service": "node --import tsx scripts/mock-service.ts",
+    "deploy:detect": "node --import tsx packages/deploy/src/cli.ts detect",
+    "deploy:install-local": "sh scripts/install-katago-local.sh"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",

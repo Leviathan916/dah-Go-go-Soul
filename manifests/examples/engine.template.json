@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "kind": "engine",
+  "id": "katago",
+  "version": "REPLACE_WITH_REAL_VERSION",
+  "platform": { "os": "linux", "arch": "arm64", "abi": "gnu" },
+  "backend": "cpu",
+  "compatibility": "unverified",
+  "filename": "katago",
+  "size": 1,
+  "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+  "source": { "kind": "https", "url": "OFFICIAL_RELEASE_URL" },
+  "license": "MPL-2.0",
+  "provenance": {
+    "project": "KataGo",
+    "upstream": "https://github.com/lightvector/KataGo"
+  }
+}

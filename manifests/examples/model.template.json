@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "kind": "model",
+  "id": "REPLACE_MODEL_ID",
+  "version": "REPLACE_MODEL_VERSION",
+  "filename": "model.bin.gz",
+  "size": 1,
+  "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+  "source": { "kind": "https", "url": "MODEL_DOWNLOAD_URL" },
+  "license": "SEE_UPSTREAM",
+  "compatibility": "unverified",
+  "provenance": {
+    "project": "KataGo models",
+    "upstream": "https://katagotraining.org/"
+  }
+}

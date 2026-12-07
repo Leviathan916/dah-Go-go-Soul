@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0] — 2026-12-08
+
+### Added
+
+- `@gosoul/deploy`：KataGo Runtime Installer（平台检测 / Manifest / 下载校验 / 状态机 / 配置生成 / Analysis+GTP 自检 / 记录 / 注册表 / CLI）。
+- 本机一键安装脚本 `scripts/install-katago-local.sh`。
+- `docs/deploy/` 全套文档与 `THIRD_PARTY_NOTICES.md`；Manifest 模板。
+- 真实设备（Android 内核 + proot Linux 容器）ARM64 CPU 端到端安装验证。
+
+### Changed
+
+- README 增加 Runtime Installer 章节；部署链路仍不自动下载未经验证的公网资源。
+
 ## [0.3.2] — 2026-12-08
 
 ### Added

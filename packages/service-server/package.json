@@ -1,6 +1,6 @@
 {
   "name": "@gosoul/service-server",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "type": "module",
   "description": "GoSoul 独立服务进程：HTTP RPC + 事件流 + token 鉴权，不依赖 DSH",
   "main": "src/index.ts",

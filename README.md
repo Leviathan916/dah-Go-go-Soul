@@ -119,8 +119,29 @@ scripts/gosoul-service.sh status
 
 ```bash
 curl -s http://127.0.0.1:34102/health
-# {"ok":true,"state":"ready","version":"0.3.1"}
+# {"ok":true,"state":"ready","version":"0.4.0"}
 ```
+
+## 一键部署 KataGo（Runtime Installer）
+
+本仓库包含独立的 KataGo 部署系统（`@gosoul/deploy`），负责平台检测、Manifest、下载/校验、安装、配置生成、自检与注册。
+
+### 本机资产一键安装（当前已验证路径）
+
+```bash
+# 默认读取 /root/katago/katago 与 /sdcard/katago/g170-b6c96.bin.gz
+./scripts/install-katago-local.sh
+
+# 或指定资产
+KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
+  ./scripts/install-katago-local.sh
+```
+
+脚本会生成真实 SHA-256 Manifest、安装到 `~/.gosoul/runtime/`、启动真实引擎做分析 + GTP 握手，并打印可直接粘贴的 profile 配置。
+
+> 安装器**不会**从互联网自动下载 KataGo/模型：公网资源必须先在 Manifest 中登记真实 URL、大小、SHA-256 与许可证，并经实测标记为 verified。当前仓库只提供本地资源路径与模板，不编造下载源。
+
+详见 [docs/deploy/INSTALLATION.md](docs/deploy/INSTALLATION.md) 与 [docs/deploy/REPORT.md](docs/deploy/REPORT.md)。
 
 ## 配置说明
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-gosoul",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "棋魂 GoSoul：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",

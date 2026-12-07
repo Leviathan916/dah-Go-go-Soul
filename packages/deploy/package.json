@@ -1,0 +1,18 @@
+{
+  "name": "@gosoul/deploy",
+  "version": "0.4.0",
+  "type": "module",
+  "description": "KataGo Runtime Installer：平台检测、Manifest、下载校验、安装回滚、配置生成、自检与注册",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "gosoul-deploy": "src/cli.ts"
+  },
+  "dependencies": {
+    "@gosoul/core": "*",
+    "@gosoul/engine": "*"
+  }
+}

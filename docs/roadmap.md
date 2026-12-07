@@ -14,6 +14,13 @@
 - [x] git 仓库初始化
 - [x] LICENSE 定稿（MIT）
 
+## M0.5 KataGo Runtime Installer（本轮新增）
+
+- [x] 平台检测、Manifest、下载/校验、状态机、配置生成、自检、注册
+- [x] Android（proot Linux 容器）ARM64 CPU 端到端实测
+- [x] 失败清理、重复安装复用、离线缓存
+- [ ] 公网已验证 Manifest、原生 Android、Windows/macOS、GPU 后端
+
 ## M1 引擎接入（已完成）
 
 - 真实 KataGo 1.18.2：启动、分析、取消、重启、优雅退出

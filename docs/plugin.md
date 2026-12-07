@@ -29,6 +29,10 @@
 
 不需要打开任何界面。前端插件只影响可视化工作台，与工具无关。
 
+## 一键部署
+
+可使用 `./scripts/install-katago-local.sh` 安装本机 KataGo 并生成配置，详见 [deploy/INSTALLATION.md](deploy/INSTALLATION.md)。
+
 ## 配置
 
 插件配置在 profile 的 `cordis.patch.yml`（bundle 自带默认值可覆盖）：
