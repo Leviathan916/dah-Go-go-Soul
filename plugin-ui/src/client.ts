@@ -123,7 +123,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             fontFamily: 'var(--dsw-font-family, system-ui, sans-serif)',
           },
         },
-        h('style', null, '.gosoul-main .gosoul-board svg{width:100%;height:auto;display:block;border-radius:6px}.gosoul-main .gb-num{font-size:9px;font-weight:600;fill:#111;text-anchor:middle;dominant-baseline:central}.gosoul-main .on-b{fill:#f5f0e6}.gosoul-main .on-w{fill:#111}'),
+        h('style', null, '.gosoul-main .gosoul-board svg{width:100%;height:auto;display:block;border-radius:6px}.gosoul-main .gb-wood{fill:#dcb35c}.gosoul-main .gb-grid{stroke:#6b4f1d;stroke-width:1;fill:none}.gosoul-main .gb-star{fill:#6b4f1d}.gosoul-main .gb-coords text{font:11px system-ui,sans-serif;fill:#6b4f1d;text-anchor:middle;dominant-baseline:central}.gosoul-main .gb-stone{filter:drop-shadow(0 1px 1.3px rgba(0,0,0,.45))}.gosoul-main .gb-w{stroke:#9aa0aa;stroke-width:.6}.gosoul-main .gb-num{font:600 13px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;pointer-events:none}.gosoul-main .gb-num.on-b{fill:#fff}.gosoul-main .gb-num.on-w{fill:#111}.gosoul-main .gb-last{fill:none;stroke-width:2;pointer-events:none}.gosoul-main .gb-last.on-b{stroke:#fff}.gosoul-main .gb-last.on-w{stroke:#111}.gosoul-main .gb-ko{fill:none;stroke:#d23b2f;stroke-width:2;pointer-events:none}.gosoul-main .gb-mk{fill:none;stroke-width:2;pointer-events:none;stroke-linecap:round}.gosoul-main .gb-mk.on-b{stroke:#fff}.gosoul-main .gb-mk.on-w,.gosoul-main .gb-mk.on-empty{stroke:#111}'),
         h('div', { style: { maxWidth: 760, margin: '0 auto' } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 } },
             h('span', { style: { width: 28, height: 28, display: 'inline-flex', color: '#e8c479' } }, h(SidebarIcon, { size: 28 })),
@@ -163,11 +163,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       } as const;
 
       return {
-        inject: ['slots'],
+        inject: ['slots', 'layout'],
         apply(ctx: any): void {
           diag('apply', { hasSlots: !!ctx?.slots });
           const close = (): void => {
-            try { ctx.layout?.selectPanel?.('conversation'); } catch { /* 由侧栏「对话」关闭 */ }
+            try { ctx.layout?.selectPanel?.(null); } catch { /* 由侧栏「对话」关闭 */ }
           };
           try {
             ctx.slots.inject('main', () => {
