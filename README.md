@@ -30,6 +30,11 @@ npm run mock:service          # http://127.0.0.1:34100/api/gosoul/rpc
 # 纯前端 demo
 npm run build:demo
 
+# 可选：独立服务常驻（按需；容器没有 systemd）
+cp configs/gosoul.example.json ~/.gosoul/gosoul.json  # 改成你的路径
+GOSOUL_CONFIG=~/.gosoul/gosoul.json scripts/gosoul-service.sh start
+scripts/gosoul-service.sh status
+
 # 真实引擎冒烟
 KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz KATAGO_CFG=/path/analysis.cfg \
   node --import tsx scripts/smoke-katago.ts
@@ -65,6 +70,7 @@ docs/                架构、契约、UI API
 - [CHANGELOG.md](CHANGELOG.md)
 - [docs/architecture.md](docs/architecture.md)
 - [docs/contracts.md](docs/contracts.md)
+- [configs/gosoul.example.json](configs/gosoul.example.json)（独立服务配置模板）
 - [docs/ui-api.md](docs/ui-api.md)（Claude 的 UI 接口）
 - [UI_HANDOFF.md](UI_HANDOFF.md)（上一版 UI 交接与踩坑记录）
 
