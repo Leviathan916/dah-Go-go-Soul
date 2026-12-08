@@ -38,8 +38,10 @@ try {
   await engine.start();
   const files = (await fs.readdir(SGF_CORPUS_DIR)).filter((f) => f.endsWith('.sgf'));
   const samples: CalibrationSample[] = [];
+  let skipped = 0;
 
   for (const file of files) {
+    try {
     const raw = await fs.readFile(path.join(SGF_CORPUS_DIR, file), 'utf8');
     const game = Game.fromSgf(raw, { mode: 'lenient' });
     const spec = game.exportLine();
@@ -75,7 +77,12 @@ try {
         effectiveMoves: report.strength.white.effectiveMoves,
       });
     }
+    } catch (error) {
+      skipped++;
+      console.warn(`跳过 ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  if (skipped) console.warn(`共跳过 ${skipped} 个无效/不可信棋谱`);
 
   const minSamples = Number(process.env.MIN_CALIBRATION_SAMPLES ?? 30);
   const profile = calibrateStrengthProfile(path.basename(SGF_CORPUS_DIR), samples, Date.now(), minSamples);

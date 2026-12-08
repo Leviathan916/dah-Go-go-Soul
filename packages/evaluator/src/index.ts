@@ -7,6 +7,7 @@ export { extractBlunders } from './blunder-filter';
 export {
   calibrateStrengthProfile,
   estimateStrength,
+  rankOrdinal,
   MIN_EFFECTIVE_MOVES_FOR_STRENGTH,
 } from './strength-estimator';
 export { evaluateGame } from './pipeline';

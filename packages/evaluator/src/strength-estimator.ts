@@ -10,6 +10,14 @@ import type {
 export const MIN_EFFECTIVE_MOVES_FOR_STRENGTH = 30;
 export const MIN_CALIBRATION_SAMPLES = 30;
 
+/** 段位字符串 → 有序数值（18k=0 … 1k=17，1d=19 … 9d=27，Pro=30）；无法识别返回 0。 */
+export function rankOrdinal(rank: string): number {
+  const m = /(\d+)\s*([kd])/i.exec(rank);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return m[2].toLowerCase() === 'd' ? 18 + n : 18 - n;
+}
+
 const DEFAULT_EXPERIMENTAL_BUCKETS: StrengthCalibrationBucket[] = [
   { rankRange: '业余 6段 – 职业初段', maxAvgScoreLoss: 0.7, minGoodRate: 0.75, sampleCount: 0 },
   { rankRange: '业余 5段 – 6段', maxAvgScoreLoss: 1.2, minGoodRate: 0.65, sampleCount: 0 },
@@ -55,7 +63,14 @@ export function calibrateStrengthProfile(
     });
   }
 
-  buckets.sort((a, b) => a.maxAvgScoreLoss - b.maxAvgScoreLoss);
+  // 先按弱→强排序并做单调化，避免小样本噪声出现“5d 比 8d 更强”的分桶。
+  buckets.sort((a, b) => rankOrdinal(a.rankRange) - rankOrdinal(b.rankRange));
+  for (let i = 1; i < buckets.length; i++) {
+    const prev = buckets[i - 1]!;
+    const cur = buckets[i]!;
+    if (cur.maxAvgScoreLoss > prev.maxAvgScoreLoss) cur.maxAvgScoreLoss = prev.maxAvgScoreLoss;
+    if (cur.minGoodRate < prev.minGoodRate) cur.minGoodRate = prev.minGoodRate;
+  }
 
   return {
     calibrated: true,
@@ -105,7 +120,9 @@ export function estimateStrength(
   const top1Rate = effective.filter((p) => p.isTop1).length / effectiveMoves;
   const goodRate = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
 
-  const buckets = isCalibrated ? calibrationProfile.buckets : DEFAULT_EXPERIMENTAL_BUCKETS;
+  const buckets = isCalibrated
+    ? [...calibrationProfile.buckets].sort((a, b) => rankOrdinal(b.rankRange) - rankOrdinal(a.rankRange))
+    : DEFAULT_EXPERIMENTAL_BUCKETS;
   let matched = buckets[buckets.length - 1]!;
   for (const b of buckets) {
     if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {

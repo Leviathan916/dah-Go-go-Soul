@@ -5,6 +5,7 @@ import {
   analyzeHumanSlLikeness,
   calibrateStrengthProfile,
   computeHumanSlLogLikelihood,
+  rankOrdinal,
   createNodeKataGoHumanSlBackend,
   type HumanSlAnalyzeEngine,
   type StartableStoppableEngine,
@@ -110,5 +111,29 @@ describe('calibration guard', () => {
       () => calibrateStrengthProfile('toy', [{ actualRank: '5d', avgScoreLoss: 1, goodRate: 0.5, effectiveMoves: 40 }], Date.now(), 30),
       /低于最低要求 30/,
     );
+  });
+});
+
+
+describe('rank ordering for calibrated buckets', () => {
+  it('orders d/k ranks from strongest to weakest', () => {
+    assert.ok(rankOrdinal('8d') > rankOrdinal('5d'));
+    assert.ok(rankOrdinal('1d') > rankOrdinal('1k'));
+    assert.ok(rankOrdinal('1k') > rankOrdinal('5k'));
+    assert.ok(rankOrdinal('5k') > rankOrdinal('18k'));
+  });
+});
+
+
+describe('monotonic calibration', () => {
+  it('clamps noisy higher-rank buckets to the weaker threshold', () => {
+    const samples = [
+      ...Array.from({ length: 15 }, () => ({ actualRank: '5d', avgScoreLoss: 3, goodRate: 0.4, effectiveMoves: 50 })),
+      ...Array.from({ length: 15 }, () => ({ actualRank: '8d', avgScoreLoss: 4, goodRate: 0.6, effectiveMoves: 50 })),
+    ];
+    const profile = calibrateStrengthProfile('synthetic', samples, Date.now(), 30);
+    const five = profile.buckets.find((b) => b.rankRange === '5d')!;
+    const eight = profile.buckets.find((b) => b.rankRange === '8d')!;
+    assert.ok(eight.maxAvgScoreLoss <= five.maxAvgScoreLoss, 'higher rank must not require a larger loss threshold');
   });
 });
