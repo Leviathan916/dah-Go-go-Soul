@@ -11,6 +11,7 @@ export interface SettingsPageDeps {
 }
 
 const UI_MODE_KEY = 'gosoul.uiMode';
+const PENDING_SGF_KEY = 'gosoul.pendingSgf';
 
 function diag(stage: string, detail: unknown = ''): void {
   try {
@@ -96,7 +97,11 @@ export function createSettingsPage(deps: SettingsPageDeps) {
 
     const openWorkbench = (): void => {
       try { owner?.close?.(); } catch { /* 设置外壳已关闭 */ }
-      deps.onOpenWorkbench();
+      // 设置弹窗关闭和主面板切换在同一个 tick 会抢导航，延后一拍。
+      setTimeout(() => {
+        try { deps.onOpenWorkbench(); diag('open-workbench', 'ok'); }
+        catch (e) { diag('open-workbench-fail', e instanceof Error ? e.message : String(e)); }
+      }, 80);
     };
 
     const loadEntry = async (id: string): Promise<void> => {
@@ -105,8 +110,11 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       try {
         const loaded = await call<{ sgf: string }>('libraryLoad', { id });
         if (loaded) {
+          // 先写入接力槽：即使设置页里的 loadSgf 失败/面板尚未挂载，工作台挂载时也会再取一次。
+          try { localStorage.setItem(PENDING_SGF_KEY, loaded.sgf); } catch { /* 容量不足时仍走 RPC */ }
           const result = await call('loadSgf', { sgf: loaded.sgf });
-          if (result) openWorkbench();
+          diag('library-load', { ok: !!result, bytes: loaded.sgf.length });
+          openWorkbench();
         }
       } finally { setBusy(''); }
     };

@@ -179,6 +179,27 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               });
               void rpc.call<EngineStatusView>('engineStatus').then(setEngine).catch(() => { /* 首屏失败显示未连接 */ });
               diag('panel-sync-ok');
+              // 棋谱库接力：设置页已经 loadSgf 时这里通常为空；没有就再载一次。
+              void (async () => {
+                let pending: string | null = null;
+                try { pending = localStorage.getItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
+                if (!pending) return;
+                try {
+                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf: pending });
+                  try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
+                  if (loaded?.snapshot) {
+                    setSnap(loaded.snapshot);
+                    setAnalysisRevision(loaded.analysisRevision);
+                    setEvaluation(loaded.snapshot.evaluation ?? null);
+                    setKomiDraft(String(loaded.snapshot.info.komi));
+                    setRulesDraft(loaded.snapshot.info.rules);
+                    diag('pending-load', 'ok');
+                  }
+                } catch (e) {
+                  diag('pending-load-fail', e instanceof Error ? e.message : String(e));
+                  setError(e instanceof Error ? e.message : String(e));
+                }
+              })();
             })
             .catch((e: unknown) => {
               const text = e instanceof Error ? e.message : String(e);
