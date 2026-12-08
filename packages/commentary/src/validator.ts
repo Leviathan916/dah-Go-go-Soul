@@ -45,6 +45,9 @@ export function validateEvidence(evidence: AnalysisEvidence, expected: EvidenceE
   if (evidence.player !== expected.player) {
     violations.push(v('PLAYER_MISMATCH', `player ${evidence.player} 与实际行棋方 ${expected.player} 不一致`));
   }
+  if (evidence.boardSize.w !== expected.boardSize.w || evidence.boardSize.h !== expected.boardSize.h) {
+    violations.push(v('BOARD_SIZE_MISMATCH', `boardSize ${evidence.boardSize.w}x${evidence.boardSize.h} 与目标 ${expected.boardSize.w}x${expected.boardSize.h} 不一致`));
+  }
 
   const actual = gtpToPoint(evidence.actualMoveGtp, expected.boardSize);
   if (actual === undefined) {
@@ -118,6 +121,48 @@ export function validateCommentaryResult(
   if (!result.limitations.some((x) => x.includes('仅供参考'))) {
     violations.push(v('MISSING_DISCLAIMER', `limitations 缺少固定免责提示：${STANDARD_DISCLAIMER}`, false));
   }
+  if (result.analysisRevision !== evidence.analysisRevision) {
+    violations.push(v('RESULT_STALE_ANALYSIS_REVISION', '结果 analysisRevision 与证据不一致'));
+  }
+  if (result.docEpoch !== undefined && evidence.docEpoch !== undefined && result.docEpoch !== evidence.docEpoch) {
+    violations.push(v('RESULT_STALE_DOC_EPOCH', '结果 docEpoch 与证据不一致'));
+  }
+  if (!result.evidenceRef || typeof result.evidenceRef !== 'object') {
+    violations.push(v('RESULT_EVIDENCE_REF_MISSING', '结果缺少 evidenceRef'));
+  } else if (result.evidenceRef.visits !== (evidence.before?.visits ?? 0)) {
+    violations.push(v('RESULT_VISITS_MISMATCH', '结果 evidenceRef.visits 与 before 评估不一致'));
+  }
+
+  // 自由文本中的数字/坐标白名单：只允许 evidence 中出现过的数值与坐标。
+  const allowedNumbers = new Set<number>([0, 100, evidence.moveNumber]);
+  const allowedCoords = new Set<string>(['PASS']);
+  const addNum = (x: number | undefined) => { if (x !== undefined && Number.isFinite(x)) allowedNumbers.add(Math.round(x * 10) / 10); };
+  const addCoord = (x: string | null | undefined) => { if (x) allowedCoords.add(x.toUpperCase()); };
+  addCoord(evidence.actualMoveGtp); addCoord(evidence.recommendedMoveGtp);
+  for (const snap of [evidence.before, evidence.after]) {
+    if (!snap) continue;
+    addNum(snap.winrateBlack * 100); addNum(snap.scoreLeadBlack); addNum(snap.visits);
+    for (const c of snap.candidates) { addCoord(c.gtp); addNum(c.winrateBlack * 100); addNum(c.scoreLeadBlack); addNum(c.visits); c.pv.forEach(addCoord); }
+  }
+  for (const c of evidence.candidates) {
+    addCoord(c.gtp); addNum(c.winrateBlack * 100); addNum(c.scoreLeadBlack); addNum(c.visits); c.pv.forEach(addCoord);
+    if (evidence.before?.candidates[0]) addNum(Math.abs(evidence.before.candidates[0].scoreLeadBlack - c.scoreLeadBlack));
+    if (evidence.before?.candidates[0]) addNum(Math.abs(evidence.before.candidates[0].winrateBlack * 100 - c.winrateBlack * 100));
+  }
+  const text = Object.values(result.explanation).join(' ');
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)) {
+    const n = Number(m[1]);
+    if (![...allowedNumbers].some((x) => Math.abs(x - n) <= 0.2)) violations.push(v('FABRICATED_NUMBER', `百分比 ${m[1]}% 不在证据白名单内`));
+  }
+  for (const m of text.matchAll(/([+-]?\d+(?:\.\d+)?)\s*目/g)) {
+    const n = Number(m[1]);
+    if (![...allowedNumbers].some((x) => Math.abs(x - n) <= 0.2)) violations.push(v('FABRICATED_NUMBER', `目数 ${m[1]} 不在证据白名单内`));
+  }
+  for (const m of text.toUpperCase().matchAll(/\b([A-HJ-T](?:1\d|[1-9]))\b/g)) {
+    const c = m[1]!;
+    if (!allowedCoords.has(c)) violations.push(v('FABRICATED_COORD', `坐标 ${c} 不在实际手/候选/PV 白名单内`));
+  }
+
   if (result.recommendedMove !== evidence.recommendedMoveGtp) {
     violations.push(v('RESULT_RECOMMENDED_MISMATCH', '结果推荐着法与证据不一致'));
   }

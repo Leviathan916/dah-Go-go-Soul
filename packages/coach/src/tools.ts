@@ -2,6 +2,7 @@ import {
   fromKataGoRules, gtpToPoint, opposite, playMove, pointToGtp, pointToSgf, toKataGoRules, SgfUntrustedPositionError,
   type BoardSize, type Color, type Evaluation, type Game, type Move, type Point,
 } from '@gosoul/core';
+import type { EvaluationReport } from '@gosoul/evaluator';
 import { KataGoError, isCancelled, type AnalysisEngine } from '@gosoul/engine';
 import { boardAscii, ownershipAscii, stonesIn, summarizeOwnership } from './ascii';
 import { computeLoss, computeLosses, pickKeyMoves, summarizeSides, type KeyMove, type MoveLoss, type Severity } from './review';
@@ -13,7 +14,11 @@ import { validateArgs } from './validate';
 export interface CoachDefaults {
   analyzeVisits: number; quickVisits: number; deepVisits: number; topN: number; keyMoves: number; pvLength: number;
 }
-export interface CoachDeps { game: Game; engine: AnalysisEngine; defaults?: Partial<CoachDefaults> }
+export interface CommentaryServiceLike {
+  explainMove(args: { nodeId?: string; docEpoch?: number; fillMissing?: boolean; minVisits?: number }): Promise<unknown>;
+  explainGame(args: { report?: EvaluationReport; docEpoch?: number; maxKeyMoves?: number }): Promise<unknown>;
+}
+export interface CoachDeps { game: Game; engine: AnalysisEngine; defaults?: Partial<CoachDefaults>; commentary?: CommentaryServiceLike }
 export interface ReviewProgress { phase: 'scan' | 'deepen'; done: number; total: number }
 export interface ToolContext { signal?: AbortSignal; onProgress?: (p: ReviewProgress) => void }
 export type ToolResult =
@@ -90,7 +95,7 @@ function mapError(e: unknown): ToolResult {
 }
 
 export function createGoCoachTools(deps: CoachDeps): GoCoachTools {
-  const { game, engine } = deps;
+  const { game, engine, commentary } = deps;
   const d: CoachDefaults = { ...DEFAULTS, ...deps.defaults };
 
   /* ───────── get_current_board_state ───────── */
@@ -421,12 +426,36 @@ export function createGoCoachTools(deps: CoachDeps): GoCoachTools {
     };
   }
 
+  async function explainMoveWithEvidence(a: { nodeId?: string; docEpoch?: number; fillMissing?: boolean; minVisits?: number }): Promise<ToolResult> {
+    if (!commentary) return fail('COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+    const data = await commentary.explainMove({
+      ...(a.nodeId ? { nodeId: a.nodeId } : {}),
+      ...(a.docEpoch !== undefined ? { docEpoch: a.docEpoch } : {}),
+      ...(a.fillMissing !== undefined ? { fillMissing: a.fillMissing } : {}),
+      ...(a.minVisits !== undefined ? { minVisits: a.minVisits } : {}),
+    });
+    return { ok: true, data: data as Record<string, unknown> };
+  }
+
+  async function explainGameCommentary(a: { report: unknown; docEpoch?: number; maxKeyMoves?: number }): Promise<ToolResult> {
+    if (!commentary) return fail('COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+    if (!isValidEvaluationReport(a.report)) return fail('INVALID_ARGUMENTS', 'report 不是合法的 EvaluationReport');
+    const data = await commentary.explainGame({
+      report: a.report,
+      ...(a.docEpoch !== undefined ? { docEpoch: a.docEpoch } : {}),
+      ...(a.maxKeyMoves !== undefined ? { maxKeyMoves: a.maxKeyMoves } : {}),
+    });
+    return { ok: true, data: data as Record<string, unknown> };
+  }
+
   const handlers: Record<string, (args: never, ctx: ToolContext) => Promise<ToolResult>> = {
     get_current_board_state: getBoardState as never,
     analyze_position: analyzePosition as never,
     batch_review_game: batchReview as never,
     apply_variation_branch: applyBranch as never,
     review_evaluation_report: reviewEvaluationReport as never,
+    explain_move_with_evidence: explainMoveWithEvidence as never,
+    explain_game_commentary: explainGameCommentary as never,
   };
 
   return {

@@ -24,7 +24,7 @@ async function setup(n: number, atMove?: number) {
 
 test('definitions: five tools, OpenAI-compatible export, argument validation never throws', async () => {
   const { engine, tools } = await setup(3);
-  assert.deepEqual(tools.definitions.map((t) => t.name), ['get_current_board_state', 'analyze_position', 'batch_review_game', 'apply_variation_branch', 'review_evaluation_report']);
+  assert.deepEqual(tools.definitions.map((t) => t.name), ['get_current_board_state', 'analyze_position', 'batch_review_game', 'apply_variation_branch', 'review_evaluation_report', 'explain_move_with_evidence', 'explain_game_commentary']);
   const oa = tools.asOpenAITools();
   assert.equal(oa[0]!.type, 'function');
   assert.equal((oa[3]!.function.parameters as { required: string[] }).required[0], 'moves');

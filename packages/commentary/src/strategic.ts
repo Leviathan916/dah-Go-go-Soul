@@ -33,9 +33,7 @@ export function analyzeStrategicContext(evidence: AnalysisEvidence): StrategicAn
   }
 
   // 绝不能仅凭 ownership 或目差判断死活。
-  const actual = gtpToPoint(evidence.actualMoveGtp, evidence.before
-    ? { w: Math.round(Math.sqrt(evidence.before.ownership?.length ?? 0)), h: Math.round(Math.sqrt(evidence.before.ownership?.length ?? 0)) }
-    : { w: 19, h: 19 });
+  const actual = gtpToPoint(evidence.actualMoveGtp, evidence.boardSize);
   if (actual === undefined) limitations.push('实战着法坐标无法解析，战略对照仅限候选数据。');
 
   return {

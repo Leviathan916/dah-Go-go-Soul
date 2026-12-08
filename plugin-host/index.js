@@ -157,8 +157,8 @@ function gtpToPoint(s, size) {
 }
 function expandPointList(values, size) {
   const out = [];
-  for (const v of values) {
-    const [a, b] = v.split(":");
+  for (const v2 of values) {
+    const [a, b] = v2.split(":");
     const p1 = sgfToPoint(a ?? "", size);
     if (!p1) continue;
     const p2 = b === void 0 ? void 0 : sgfToPoint(b, size);
@@ -262,10 +262,10 @@ function playMove(pos, move, opts = {}) {
 }
 function applySetup(pos, setup) {
   const next = clonePosition(pos);
-  const put = (pts, v) => {
+  const put = (pts, v2) => {
     for (const p of pts) {
       if (p.x < 0 || p.y < 0 || p.x >= pos.w || p.y >= pos.h) continue;
-      next.cells[p.y * pos.w + p.x] = v;
+      next.cells[p.y * pos.w + p.x] = v2;
       next.order[p.y * pos.w + p.x] = 0;
     }
   };
@@ -421,7 +421,7 @@ function parseSgfCollection(text) {
           while (k < n && isSpace(src[k])) k++;
           if (src[k] !== "[") break;
           i = k + 1;
-          let v = "";
+          let v2 = "";
           for (; ; ) {
             if (i >= n) throw new SgfParseError("unterminated property value", i);
             const d = src[i];
@@ -431,7 +431,7 @@ function parseSgfCollection(text) {
               if (e === "\n") i += 2;
               else if (e === "\r") i += src[i + 2] === "\n" ? 3 : 2;
               else {
-                v += e;
+                v2 += e;
                 i += 2;
               }
               continue;
@@ -440,10 +440,10 @@ function parseSgfCollection(text) {
               i++;
               break;
             }
-            v += d;
+            v2 += d;
             i++;
           }
-          values.push(v);
+          values.push(v2);
         }
         if (id) (node.props[id] ??= []).push(...values);
       }
@@ -458,11 +458,11 @@ function parseSgfCollection(text) {
   if (roots.length === 0) throw new SgfParseError("no game tree found", 0);
   return roots;
 }
-var escapeValue = (v) => v.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
+var escapeValue = (v2) => v2.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
 function propsToString(props) {
   let s = "";
   for (const [k, vs] of Object.entries(props)) {
-    if (vs.length) s += k + vs.map((v) => `[${escapeValue(v)}]`).join("");
+    if (vs.length) s += k + vs.map((v2) => `[${escapeValue(v2)}]`).join("");
   }
   return s;
 }
@@ -568,8 +568,8 @@ function parseInfo(props, warnings) {
   info.date = first("DT");
   info.event = first("EV");
   info.name = first("GN");
-  for (const [k, v] of Object.entries(props)) {
-    if (!ROOT_KEYS.has(k) && !NODE_KEYS.has(k)) info.extra[k] = v;
+  for (const [k, v2] of Object.entries(props)) {
+    if (!ROOT_KEYS.has(k) && !NODE_KEYS.has(k)) info.extra[k] = v2;
   }
   if (km !== "" && !Number.isFinite(Number(km))) warnings.push(`ignored invalid KM[${km}]`);
   return info;
@@ -577,13 +577,13 @@ function parseInfo(props, warnings) {
 function fillNode(node, props, info, warnings, isRoot) {
   const size = info.size;
   for (const color of ["B", "W"]) {
-    const v = props[color]?.[0];
-    if (v === void 0 || node.move) continue;
-    const point = sgfToPoint(v, size);
+    const v2 = props[color]?.[0];
+    if (v2 === void 0 || node.move) continue;
+    const point = sgfToPoint(v2, size);
     if (point === void 0) {
-      node.invalidMove = { color, raw: v, reason: "invalid-coordinate", message: `\u5750\u6807 ${v} \u8D85\u51FA ${size.w}x${size.h} \u68CB\u76D8` };
-      node.extra[color] = [v];
-      warnings.push(`invalid ${color}[${v}]: kept as-is and marked untrusted`);
+      node.invalidMove = { color, raw: v2, reason: "invalid-coordinate", message: `\u5750\u6807 ${v2} \u8D85\u51FA ${size.w}x${size.h} \u68CB\u76D8` };
+      node.extra[color] = [v2];
+      warnings.push(`invalid ${color}[${v2}]: kept as-is and marked untrusted`);
     } else {
       node.move = { color, point };
     }
@@ -606,10 +606,10 @@ function fillNode(node, props, info, warnings, isRoot) {
     const point = sgfToPoint(lb.slice(0, at), size);
     if (point) node.markers.push({ kind: "LB", point, label: lb.slice(at + 1) });
   }
-  for (const [k, v] of Object.entries(props)) {
+  for (const [k, v2] of Object.entries(props)) {
     if (NODE_KEYS.has(k) || isRoot && ROOT_KEYS.has(k)) continue;
     if (isRoot && k in info.extra) continue;
-    node.extra[k] = v;
+    node.extra[k] = v2;
   }
   if (props.B && props.W) node.extra.W = props.W;
 }
@@ -670,7 +670,7 @@ function nodeProps(node, info) {
   }
   const lbs = node.markers.filter((m) => m.kind === "LB");
   if (lbs.length) p.LB = lbs.map((m) => `${pointToSgf(m.point)}:${m.label ?? ""}`);
-  for (const [k, v] of Object.entries(node.extra)) p[k] = v;
+  for (const [k, v2] of Object.entries(node.extra)) p[k] = v2;
   return p;
 }
 function toRaw(root, info) {
@@ -694,7 +694,7 @@ function toRaw(root, info) {
     ["GN", info.name],
     ["RE", info.result]
   ];
-  for (const [k, v] of text) if (v) rootProps[k] = [v];
+  for (const [k, v2] of text) if (v2) rootProps[k] = [v2];
   Object.assign(rootProps, info.extra, nodeProps(root, info));
   const rawRoot = { props: rootProps, children: [] };
   const stack = [[root, rawRoot]];
@@ -915,9 +915,9 @@ function validateOwnership(value, size) {
   const expected = size.w * size.h;
   if (value.length !== expected) fail("ownership", `\u957F\u5EA6\u5FC5\u987B\u662F ${expected}\uFF08${size.w}x${size.h}\uFF09\uFF0C\u5B9E\u9645 ${value.length}`);
   return value.map((n, i) => {
-    const v = num(n, `ownership[${i}]`);
-    if (v < -1 || v > 1) fail(`ownership[${i}]`, "\u5FC5\u987B\u5728 -1..1 \u4E4B\u95F4");
-    return v;
+    const v2 = num(n, `ownership[${i}]`);
+    if (v2 < -1 || v2 > 1) fail(`ownership[${i}]`, "\u5FC5\u987B\u5728 -1..1 \u4E4B\u95F4");
+    return v2;
   });
 }
 function optionalNonEmptyString(value, path11) {
@@ -1434,10 +1434,10 @@ var Game = class _Game {
     const rootView = make(this._root);
     const stack = [[this._root, rootView]];
     while (stack.length) {
-      const [n, v] = stack.pop();
+      const [n, v2] = stack.pop();
       for (const c of n.children) {
         const cv = make(c);
-        v.children.push(cv);
+        v2.children.push(cv);
         stack.push([c, cv]);
       }
     }
@@ -1448,8 +1448,8 @@ var Game = class _Game {
 
 // packages/kifu-adapter/src/converters.ts
 var SGF_COLS = "abcdefghijklmnopqrs";
-function esc(v) {
-  return v.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
+function esc(v2) {
+  return v2.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
 }
 function toSgfCoord(x, y, size = 19) {
   if (x < 0 || x >= size || y < 0 || y >= size) return "";
@@ -2135,6 +2135,34 @@ var TOOL_DEFINITIONS = [
       required: ["report"],
       additionalProperties: false
     }
+  },
+  {
+    name: "explain_move_with_evidence",
+    description: "\u5BF9\u6307\u5B9A\u8282\u70B9/\u5F53\u524D\u624B\u8C03\u7528 Commentary Engine\uFF1A\u5148\u7528\u672C\u5C40\u771F\u5B9E EvalCache \u53D6\u8BC1\uFF0C\u8F93\u51FA CommentaryTask\uFF08\u4E8B\u5B9E/\u63A8\u8BBA\u5206\u79BB\uFF09\uFF0C\u82E5\u5BBF\u4E3B\u914D\u7F6E\u4E86 LLM\uFF0C\u518D\u8FD4\u56DE\u7ECF\u8BC1\u636E\u6821\u9A8C\u7684 CommentaryResult\uFF1B\u65E0 LLM \u65F6\u53EA\u8FD4\u56DE\u786E\u5B9A\u6027 task\u3002\u4E0D\u91CD\u65B0\u8DD1\u6574\u76D8\uFF0C\u4E0D\u7F16\u9020\u80DC\u7387\u3001\u76EE\u5DEE\u3001\u63A8\u8350\u70B9\u6216 PV\u3002",
+    inputSchema: {
+      type: "object",
+      properties: {
+        nodeId: { type: "string", description: "\u76EE\u6807\u8282\u70B9 id\uFF1B\u7F3A\u7701\u5F53\u524D\u8282\u70B9" },
+        docEpoch: { type: "integer", minimum: 0, description: "\u5BBF\u4E3B\u5FEB\u7167\u4E16\u4EE3\uFF1B\u5EFA\u8BAE\u4F20\u5F53\u524D\u503C" },
+        fillMissing: { type: "boolean", description: "\u7F3A\u5C11 before/after \u65F6\u662F\u5426\u5141\u8BB8\u6309\u9700\u8865\u7B97\uFF0C\u9ED8\u8BA4 false" },
+        minVisits: { type: "integer", minimum: 1, maximum: 1e5, description: "\u8BC1\u636E\u6700\u4F4E\u8BBF\u95EE\u6570\uFF0C\u9ED8\u8BA4 10" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "explain_game_commentary",
+    description: "\u6D88\u8D39\u5DF2\u751F\u6210\u7684 EvaluationReport\uFF0C\u5BF9\u5176\u4E2D\u5173\u952E\u624B\u9010\u624B\u751F\u6210 CommentaryTask/Result \u6982\u89C8\u3002\u4E0D\u4F1A\u81EA\u52A8\u91CD\u7B97\u6574\u76D8\uFF1B\u5355\u70B9\u5931\u8D25\u4E0D\u5F71\u54CD\u5176\u4ED6\u624B\u3002\u65E0 LLM \u65F6\u8FD4\u56DE\u786E\u5B9A\u6027 facts/PV\u3002",
+    inputSchema: {
+      type: "object",
+      properties: {
+        report: { type: "object", description: "EvaluationReport \u5BF9\u8C61" },
+        docEpoch: { type: "integer", minimum: 0, description: "\u5BBF\u4E3B\u5FEB\u7167\u4E16\u4EE3" },
+        maxKeyMoves: { type: "integer", minimum: 1, maximum: 20, description: "\u6700\u591A\u8BB2\u89E3\u5173\u952E\u624B\u6570\u91CF\uFF0C\u9ED8\u8BA4 8" }
+      },
+      required: ["report"],
+      additionalProperties: false
+    }
   }
 ];
 
@@ -2158,15 +2186,15 @@ function validateArgs(schema, value, path11 = "$") {
     if (!Array.isArray(value)) return [`${path11}: \u5E94\u4E3A\u6570\u7EC4`];
     if (schema.minItems !== void 0 && value.length < schema.minItems) fail4(`\u81F3\u5C11 ${schema.minItems} \u9879`);
     if (schema.maxItems !== void 0 && value.length > schema.maxItems) fail4(`\u81F3\u591A ${schema.maxItems} \u9879`);
-    if (schema.items) value.forEach((v, i) => errs.push(...validateArgs(schema.items, v, `${path11}[${i}]`)));
+    if (schema.items) value.forEach((v2, i) => errs.push(...validateArgs(schema.items, v2, `${path11}[${i}]`)));
   } else if (t === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return [`${path11}: \u5E94\u4E3A\u5BF9\u8C61`];
     const obj = value;
     for (const k of schema.required ?? []) if (obj[k] === void 0) fail4(`\u7F3A\u5C11\u5FC5\u586B\u5B57\u6BB5 ${k}`);
-    for (const [k, v] of Object.entries(obj)) {
+    for (const [k, v2] of Object.entries(obj)) {
       const sub = schema.properties?.[k];
-      if (v === void 0) continue;
-      if (sub) errs.push(...validateArgs(sub, v, `${path11}.${k}`));
+      if (v2 === void 0) continue;
+      if (sub) errs.push(...validateArgs(sub, v2, `${path11}.${k}`));
       else if (schema.additionalProperties === false) fail4(`\u672A\u77E5\u5B57\u6BB5 ${k}`);
     }
   }
@@ -2305,7 +2333,7 @@ function provideService(ctx, name5, service, dispose) {
 }
 function mergeConfig(defaults, patch) {
   const out = { ...defaults };
-  for (const [k, v] of Object.entries(patch ?? {})) if (k in defaults && v !== void 0) out[k] = v;
+  for (const [k, v2] of Object.entries(patch ?? {})) if (k in defaults && v2 !== void 0) out[k] = v2;
   return out;
 }
 
@@ -2340,7 +2368,7 @@ function resolveConfig(patch) {
 }
 function buildArgs(cfg) {
   const overrides = { ...cfg.overrides, reportAnalysisWinratesAs: cfg.reportAs };
-  const o = Object.entries(overrides).map(([k, v]) => `${k}=${v}`).join(",");
+  const o = Object.entries(overrides).map(([k, v2]) => `${k}=${v2}`).join(",");
   return [...cfg.prefixArgs, "analysis", "-config", cfg.configPath, "-model", cfg.modelPath, "-override-config", o, ...cfg.extraArgs];
 }
 async function validateConfig(cfg) {
@@ -2586,7 +2614,7 @@ function buildQuery(id, spec, turns, p) {
     ["reportDuringSearchEvery", p.reportDuringSearchEvery],
     ["overrideSettings", p.overrideSettings]
   ];
-  for (const [k, v] of opt) if (v !== void 0) body[k] = v;
+  for (const [k, v2] of opt) if (v2 !== void 0) body[k] = v2;
   if (p.allowMoves && p.allowMoves.length > 0) {
     const seen2 = /* @__PURE__ */ new Set();
     body.allowMoves = p.allowMoves.map((a) => {
@@ -2605,7 +2633,7 @@ function buildQuery(id, spec, turns, p) {
   }
   return body;
 }
-var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isObj2 = (v2) => typeof v2 === "object" && v2 !== null && !Array.isArray(v2);
 function parseLine(line) {
   let obj;
   try {
@@ -2621,9 +2649,9 @@ function parseLine(line) {
   if (id !== void 0 && typeof obj.action === "string") return { kind: "action", id, action: obj.action, payload: obj };
   return { kind: "invalid", line };
 }
-function num2(v, what) {
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new KataGoError("PROTOCOL", `field ${what} is not a finite number`, v);
-  return v;
+function num2(v2, what) {
+  if (typeof v2 !== "number" || !Number.isFinite(v2)) throw new KataGoError("PROTOCOL", `field ${what} is not a finite number`, v2);
+  return v2;
 }
 function normalizeAnalysis(raw, spec, reportAs, topN, source = {}) {
   const root = raw.rootInfo;
@@ -3065,14 +3093,14 @@ ${proc.stderrTail(10).join("\n")}`);
       rec.attempts++;
       this.inflight.set(rec.id, rec);
       this.stats.sent++;
-      let ok2 = false;
+      let ok3 = false;
       try {
-        ok2 = this.proc.write(JSON.stringify(buildQuery(rec.id, rec.spec, rec.turns, rec.params)));
+        ok3 = this.proc.write(JSON.stringify(buildQuery(rec.id, rec.spec, rec.turns, rec.params)));
       } catch (e) {
         this.finish(rec, e);
         continue;
       }
-      if (!ok2) {
+      if (!ok3) {
         this.inflight.delete(rec.id);
         rec.state = "pending";
         rec.attempts--;
@@ -3280,7 +3308,7 @@ function summarizeOwnership(own, size) {
     z.n++;
     if (Math.abs(o) < 0.3) z.contested++;
   }
-  const r13 = (v) => Math.round(v * 10) / 10;
+  const r13 = (v2) => Math.round(v2 * 10) / 10;
   return {
     blackPoints: b,
     whitePoints: w,
@@ -3313,8 +3341,8 @@ var QUALITY_RULES = {
 };
 var sgn = (c) => c === "B" ? 1 : -1;
 var moverWr = (c, blackWr) => c === "B" ? blackWr : 1 - blackWr;
-var r1 = (v) => Math.round(v * 10) / 10;
-var pct = (v) => Math.round(v * 1e3) / 10;
+var r1 = (v2) => Math.round(v2 * 10) / 10;
+var pct = (v2) => Math.round(v2 * 1e3) / 10;
 function candidateSignals(before, move, color) {
   const total = before.candidates.length;
   if (total === 0) return { total };
@@ -3486,7 +3514,7 @@ var EvidenceCollector = class {
 };
 
 // packages/coach/src/report-evidence.ts
-var isObj3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isObj3 = (v2) => typeof v2 === "object" && v2 !== null && !Array.isArray(v2);
 function isValidEvaluationReport(raw) {
   if (!isObj3(raw)) return false;
   if (typeof raw.gameId !== "string" || !raw.gameId) return false;
@@ -3743,7 +3771,7 @@ function mapError(e) {
   return fail3("INTERNAL", e instanceof Error ? e.message : String(e));
 }
 function createGoCoachTools(deps) {
-  const { game, engine } = deps;
+  const { game, engine, commentary } = deps;
   const d = { ...DEFAULTS, ...deps.defaults };
   async function getBoardState(a) {
     const snap = game.getSnapshot();
@@ -3788,7 +3816,7 @@ function createGoCoachTools(deps) {
         result: snap.info.result || void 0,
         comment: snap.comment ? snap.comment.slice(0, 600) : void 0,
         isMainLine,
-        variations: snap.variations.map((v) => ({ nodeId: v.id, move: v.move ? `${v.move.color}:${gtp(v.move.point, size)}` : null })),
+        variations: snap.variations.map((v2) => ({ nodeId: v2.id, move: v2.move ? `${v2.move.color}:${gtp(v2.move.point, size)}` : null })),
         legend: "X=\u9ED1 O=\u767D .=\u7A7A +=\u661F\u4F4D [X]=\u6700\u540E\u4E00\u624B\uFF1B\u5217\u5B57\u6BCD\u65E0 I\uFF0C\u884C\u53F7 1 \u5728\u5E95\u90E8",
         scope: full ? "full" : `local(center=${gtp(center, size)}, radius=${radius})`,
         ascii: full ? boardAscii(snap.board, size, snap.lastMove) : boardAscii(snap.board, size, snap.lastMove, { center, radius }),
@@ -4078,12 +4106,34 @@ ${text}` : text);
       }
     };
   }
+  async function explainMoveWithEvidence(a) {
+    if (!commentary) return fail3("COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+    const data = await commentary.explainMove({
+      ...a.nodeId ? { nodeId: a.nodeId } : {},
+      ...a.docEpoch !== void 0 ? { docEpoch: a.docEpoch } : {},
+      ...a.fillMissing !== void 0 ? { fillMissing: a.fillMissing } : {},
+      ...a.minVisits !== void 0 ? { minVisits: a.minVisits } : {}
+    });
+    return { ok: true, data };
+  }
+  async function explainGameCommentary(a) {
+    if (!commentary) return fail3("COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+    if (!isValidEvaluationReport(a.report)) return fail3("INVALID_ARGUMENTS", "report \u4E0D\u662F\u5408\u6CD5\u7684 EvaluationReport");
+    const data = await commentary.explainGame({
+      report: a.report,
+      ...a.docEpoch !== void 0 ? { docEpoch: a.docEpoch } : {},
+      ...a.maxKeyMoves !== void 0 ? { maxKeyMoves: a.maxKeyMoves } : {}
+    });
+    return { ok: true, data };
+  }
   const handlers = {
     get_current_board_state: getBoardState,
     analyze_position: analyzePosition,
     batch_review_game: batchReview,
     apply_variation_branch: applyBranch,
-    review_evaluation_report: reviewEvaluationReport
+    review_evaluation_report: reviewEvaluationReport,
+    explain_move_with_evidence: explainMoveWithEvidence,
+    explain_game_commentary: explainGameCommentary
   };
   return {
     definitions: TOOL_DEFINITIONS,
@@ -5369,9 +5419,9 @@ function computeAgreementMetrics(points, color) {
 }
 
 // packages/evaluator/src/difficulty-model.ts
-function clamp01(v) {
-  if (!Number.isFinite(v)) return 0;
-  return Math.max(0, Math.min(1, v));
+function clamp01(v2) {
+  if (!Number.isFinite(v2)) return 0;
+  return Math.max(0, Math.min(1, v2));
 }
 function computeDifficultyMetrics(rootEval) {
   if (!rootEval || rootEval.candidates.length === 0) {
@@ -5567,8 +5617,8 @@ function estimateStrength(timeline, color, garbageTimeThreshold = 0.98, calibrat
     });
     const safePredicted = Math.max(0, Math.min(30, predicted));
     matched = buckets.reduce((best, b) => Math.abs(rankOrdinal(b.rankRange) - safePredicted) < Math.abs(rankOrdinal(best.rankRange) - safePredicted) ? b : best, buckets[buckets.length - 1]);
-    const v = calibrationProfile.model.validation;
-    modelText = `\uFF0C\u56DE\u5F52\u9884\u6D4B\u5E8F\u4F4D ${safePredicted.toFixed(1)}\uFF085-fold MAE ${v.mae.toFixed(2)} \u7EA7\uFF0C\xB11\u7EA7 ${(v.withinOne * 100).toFixed(0)}%\uFF09`;
+    const v2 = calibrationProfile.model.validation;
+    modelText = `\uFF0C\u56DE\u5F52\u9884\u6D4B\u5E8F\u4F4D ${safePredicted.toFixed(1)}\uFF085-fold MAE ${v2.mae.toFixed(2)} \u7EA7\uFF0C\xB11\u7EA7 ${(v2.withinOne * 100).toFixed(0)}%\uFF09`;
   } else {
     for (const b of buckets) {
       if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
@@ -5942,6 +5992,7 @@ var GoRpcHost = class {
   backendLabel;
   library;
   deploy;
+  commentary;
   bootId = randomUUID();
   docEpoch = 0;
   replacing = false;
@@ -5972,6 +6023,8 @@ var GoRpcHost = class {
     this.backendLabel = options.backendLabel;
     this.library = options.library;
     this.deploy = options.deploy;
+    this.commentary = options.commentary;
+    this.commentary?.setDocEpochProvider(() => this.docEpoch);
     this.maxEvents = options.maxEvents ?? 500;
     this.maxSeenRequests = options.maxSeenRequests ?? 2e3;
     this.reviewReportService = new ReviewReportService({
@@ -6102,6 +6155,22 @@ var GoRpcHost = class {
           return await this.tsumegoPackInstall(request2.requestId, payload);
         case "tsumegoPackLoad":
           return await this.tsumegoPackLoad(request2.requestId, payload);
+        case "commentaryExplainMove": {
+          if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+          return ok(request2.requestId, await this.commentary.explainMove(payload));
+        }
+        case "commentaryExplainGame": {
+          if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+          return ok(request2.requestId, await this.commentary.explainGame(payload));
+        }
+        case "commentaryFollowUp": {
+          if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+          return ok(request2.requestId, await this.commentary.followUp(payload));
+        }
+        case "commentaryApplyPv": {
+          if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+          return ok(request2.requestId, await this.commentary.applyPv(payload));
+        }
         default:
           return fail2(request2.requestId, "BAD_REQUEST", `\u672A\u77E5 RPC type: ${request2.type}`);
       }
@@ -6151,7 +6220,7 @@ var GoRpcHost = class {
   }
   replaceGameLocked(sgf, mode = "lenient", restore = "start") {
     const old = this.game.getSnapshot();
-    const hasMoves = old.line.some((entry) => !!entry.move) || old.variations.some((v) => !!v.move);
+    const hasMoves = old.line.some((entry) => !!entry.move) || old.variations.some((v2) => !!v2.move);
     if (this.library && this.game.version > this.savedRev && hasMoves) {
       try {
         this.library.autosave(this.game.toSgf());
@@ -6648,18 +6717,923 @@ function createGoRpcHost(options) {
   return new GoRpcHost(options);
 }
 
+// packages/commentary/src/types.ts
+var STANDARD_DISCLAIMER = "\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002";
+
+// packages/commentary/src/extractor.ts
+var EvidenceExtractionError = class extends Error {
+  code;
+  constructor(code2, message) {
+    super(message);
+    this.name = "EvidenceExtractionError";
+    this.code = code2;
+  }
+};
+var toSnapshot = (ev) => ({
+  winrateBlack: ev.winrate,
+  scoreLeadBlack: ev.scoreLead,
+  visits: ev.visits,
+  rules: ev.metadata.rules,
+  komi: ev.metadata.komi,
+  ...ev.metadata.engineVersion ? { engineVersion: ev.metadata.engineVersion } : {},
+  ...ev.metadata.modelId ? { modelId: ev.metadata.modelId } : {},
+  candidates: ev.candidates.map((c) => ({
+    gtp: c.gtp,
+    winrateBlack: c.winrate,
+    scoreLeadBlack: c.scoreLead,
+    visits: c.visits,
+    pv: c.pv.map((p) => pointToGtp(p, ev.size))
+  })),
+  ...ev.ownership ? { ownership: [...ev.ownership] } : {}
+});
+var meanOwnership = (arr) => {
+  if (!arr || arr.length === 0) return void 0;
+  return arr.reduce((a, b) => a + b, 0) / arr.length;
+};
+var localShift = (before, after, node, size) => {
+  if (!before?.ownership || !after?.ownership || !node.move?.point) return void 0;
+  const { x: cx, y: cy } = node.move.point;
+  let b = 0, a = 0, n = 0;
+  for (let y = Math.max(0, cy - 4); y <= Math.min(size.h - 1, cy + 4); y++) {
+    for (let x = Math.max(0, cx - 4); x <= Math.min(size.w - 1, cx + 4); x++) {
+      const i = y * size.w + x;
+      b += before.ownership[i] ?? 0;
+      a += after.ownership[i] ?? 0;
+      n++;
+    }
+  }
+  return n ? a / n - b / n : void 0;
+};
+async function extractAnalysisEvidence(options) {
+  const { game, nodeId, docEpoch, engine, fillMissing = false } = options;
+  const target = nodeId ? game.getNode(nodeId) : game.current;
+  if (!target) throw new EvidenceExtractionError("NODE_NOT_FOUND", `\u8282\u70B9 ${nodeId ?? "(current)"} \u4E0D\u5B58\u5728`);
+  if (target.untrustedReason) {
+    throw new EvidenceExtractionError("UNTRUSTED_NODE", `\u8282\u70B9 ${target.id} \u6240\u5728\u5206\u652F\u4E0D\u53EF\u4FE1\uFF1A${target.untrustedReason}`);
+  }
+  const line = game.lineThrough(target);
+  const moveNumber = game.moveNumberOf(target);
+  const afterNode = line[moveNumber];
+  const beforeNode = line[moveNumber - 1];
+  if (!afterNode?.move || !beforeNode) {
+    throw new EvidenceExtractionError("NO_ACTUAL_MOVE", "\u8BE5\u8282\u70B9\u6CA1\u6709\u53EF\u8BB2\u89E3\u7684\u5B9E\u9645\u7740\u6CD5\uFF08\u5F00\u5C40/\u975E\u6CD5\u8282\u70B9\uFF09");
+  }
+  let before = game.evalCache.get(beforeNode.id);
+  let after = game.evalCache.get(afterNode.id);
+  const minVisits = options.minVisits ?? 10;
+  const needsBefore = !before || options.requireOwnership === true && !before.ownership;
+  const needsAfter = !after || options.requireOwnership === true && !after.ownership;
+  if (fillMissing && engine) {
+    const fill = async (node) => {
+      const startRevision = game.analysisRevision;
+      const ev = await engine.analyze(game.exportPosition(node), {
+        maxVisits: options.maxVisits ?? 200,
+        topN: options.topN ?? 5,
+        includeOwnership: true,
+        analysisPVLen: 8
+      });
+      if (game.analysisRevision !== startRevision || !game.getNode(node.id)) {
+        throw new EvidenceExtractionError("STALE_REVISION", "\u8865\u7B97\u671F\u95F4\u68CB\u5C40\u5206\u6790\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u62D2\u7EDD\u91C7\u4FE1\u65E7\u7ED3\u679C");
+      }
+      game.evalCache.setIf(node.id, ev, () => game.analysisRevision === startRevision);
+      return ev;
+    };
+    if (needsBefore) before = await fill(beforeNode);
+    if (needsAfter) after = await fill(afterNode);
+  }
+  const limitations = [];
+  if (!before) limitations.push("\u7F3A\u5C11\u843D\u5B50\u524D\u8BC4\u4F30\uFF08before\uFF09\uFF0C\u65E0\u6CD5\u8BA1\u7B97\u540C\u6839\u5019\u9009\u635F\u5931\u3002");
+  if (!after) limitations.push("\u7F3A\u5C11\u843D\u5B50\u540E\u8BC4\u4F30\uFF08after\uFF09\uFF0C\u65E0\u6CD5\u7ED9\u51FA\u5C40\u9762\u53D8\u5316\u3002");
+  if (before && before.visits < minVisits) limitations.push(`\u843D\u5B50\u524D\u8BBF\u95EE\u6570 ${before.visits} \u4F4E\u4E8E ${minVisits}\u3002`);
+  if (after && after.visits < minVisits) limitations.push(`\u843D\u5B50\u540E\u8BBF\u95EE\u6570 ${after.visits} \u4F4E\u4E8E ${minVisits}\u3002`);
+  if (!before?.ownership || !after?.ownership) limitations.push("\u672A\u542B\u53CC\u65B9 ownership\uFF1B\u4E0D\u80FD\u505A\u9886\u5730/\u539A\u8584\u63A8\u65AD\u3002");
+  if (before && !before.candidates.some((c) => c.gtp === pointToGtp(afterNode.move.point, game.info.size))) {
+    limitations.push("\u5B9E\u6218\u7740\u6CD5\u672A\u8FDB\u5165\u843D\u5B50\u524D\u6839\u5C40\u9762\u5019\u9009\uFF1B\u5019\u9009\u5BF9\u6BD4\u4E0E\u63A8\u8350\u53EF\u80FD\u4E0D\u5B8C\u6574\u3002");
+  }
+  const candidates = before ? before.candidates.map((c) => ({
+    gtp: c.gtp,
+    winrateBlack: c.winrate,
+    scoreLeadBlack: c.scoreLead,
+    visits: c.visits,
+    pv: c.pv.map((p) => pointToGtp(p, before.size))
+  })) : [];
+  const actualMoveGtp = pointToGtp(afterNode.move.point, game.info.size);
+  const recommendedMoveGtp = candidates[0]?.gtp ?? null;
+  const globalBefore = meanOwnership(before?.ownership);
+  const globalAfter = meanOwnership(after?.ownership);
+  const local = localShift(before, after, afterNode, game.info.size);
+  const ownershipSummary = local !== void 0 && globalBefore !== void 0 && globalAfter !== void 0 ? { localShift: local, globalBalance: globalAfter - globalBefore } : void 0;
+  return {
+    schemaVersion: 1,
+    gameId: game.info.extra?.GN?.[0] || game.info.name || "local",
+    nodeId: afterNode.id,
+    boardSize: { ...game.info.size },
+    gameRevision: game.version,
+    analysisRevision: game.analysisRevision,
+    ...docEpoch !== void 0 ? { docEpoch } : {},
+    ...options.stamp ? { stamp: options.stamp } : {},
+    moveNumber,
+    player: afterNode.move.color,
+    actualMoveGtp,
+    recommendedMoveGtp,
+    ...before ? { before: toSnapshot(before) } : {},
+    ...after ? { after: toSnapshot(after) } : {},
+    candidates,
+    ...ownershipSummary ? { ownershipSummary } : {},
+    limitations
+  };
+}
+
+// packages/commentary/src/classifier.ts
+var tierSeverity = (tier) => {
+  switch (tier) {
+    case "best":
+      return "BEST";
+    case "good":
+      return "BEST";
+    case "normal":
+      return "INFO";
+    case "inaccuracy":
+      return "INACCURACY";
+    case "mistake":
+      return "MISTAKE";
+    case "blunder":
+      return "BLUNDER";
+    case "uncertain":
+      return "INFO";
+  }
+};
+var phaseOf = (moveNumber, phase) => {
+  if (phase) return phase;
+  if (moveNumber <= 40) return "opening";
+  if (moveNumber >= 150) return "endgame";
+  return "middlegame";
+};
+function computeEvidenceLoss(evidence) {
+  const before = evidence.before;
+  if (!before || before.candidates.length === 0) {
+    return { scoreLoss: 0, winrateLoss: 0, reliable: false, reason: "missing-before-candidates" };
+  }
+  const best = before.candidates[0];
+  const actual = before.candidates.find((c) => c.gtp === evidence.actualMoveGtp);
+  if (!actual) {
+    return { scoreLoss: 0, winrateLoss: 0, reliable: false, reason: "actual-move-not-in-candidates" };
+  }
+  const sign = evidence.player === "B" ? 1 : -1;
+  const scoreLoss = Math.max(0, sign * (best.scoreLeadBlack - actual.scoreLeadBlack));
+  const bestWr = evidence.player === "B" ? best.winrateBlack : 1 - best.winrateBlack;
+  const actualWr = evidence.player === "B" ? actual.winrateBlack : 1 - actual.winrateBlack;
+  const winrateLoss = Math.max(0, bestWr - actualWr);
+  const minVisits = 10;
+  const reliable = before.visits >= minVisits && actual.visits >= minVisits;
+  return { scoreLoss, winrateLoss, reliable, ...reliable ? {} : { reason: "low-visits" } };
+}
+function classifyMoveIssue(input) {
+  const { evidence } = input;
+  const loss = input.scoreLoss !== void 0 && input.winrateLoss !== void 0 ? { scoreLoss: input.scoreLoss, winrateLoss: input.winrateLoss, reliable: input.reliable ?? true } : computeEvidenceLoss(evidence);
+  const tier = loss.reliable ? classifyMoveQuality({ scoreLoss: loss.scoreLoss, winrateLoss: loss.winrateLoss, reliable: true }) : "unknown";
+  const severity = tier === "unknown" ? "INFO" : tierSeverity(tier);
+  const phase = phaseOf(evidence.moveNumber, input.phase);
+  const limitations = [...evidence.limitations];
+  if (!loss.reliable) {
+    limitations.push(`\u5019\u9009\u635F\u5931\u4E0D\u53EF\u9760\uFF1A${loss.reason ?? "unknown"}`);
+    return {
+      topic: "UNKNOWN",
+      severity: "INFO",
+      confidence: "INSUFFICIENT_EVIDENCE",
+      scoreLoss: null,
+      winrateLoss: null,
+      tier: "unknown",
+      reasons: ["\u7F3A\u5C11\u540C\u6839\u5019\u9009\u6216\u8BBF\u95EE\u6570\u4E0D\u8DB3\uFF0C\u4E0D\u80FD\u53EF\u9760\u5206\u7C7B\u3002"],
+      limitations
+    };
+  }
+  const topic = tier === "blunder" || tier === "mistake" ? "MISTAKE" : phase === "opening" ? "OPENING" : phase === "endgame" ? "ENDGAME" : "UNKNOWN";
+  const beforeVisits = evidence.before?.visits ?? 0;
+  const afterVisits = evidence.after?.visits ?? 0;
+  const confidence = beforeVisits >= 100 && afterVisits >= 100 ? "HIGH" : beforeVisits >= 30 ? "MEDIUM" : "LOW";
+  const reasons = [
+    `\u540C\u6839\u5019\u9009\u635F\u5931\u7EA6 ${loss.scoreLoss.toFixed(1)} \u76EE\u3001\u80DC\u7387 ${(loss.winrateLoss * 100).toFixed(1)}%\u3002`
+  ];
+  if (tier === "blunder" || tier === "mistake") reasons.push("\u635F\u5931\u8D85\u8FC7\u5931\u8BEF\u9608\u503C\uFF0C\u4F46\u8FD9\u53EA\u8BF4\u660E\u91CF\u7EA7\uFF0C\u4E0D\u81EA\u52A8\u7B49\u540C\u4E8E\u68CB\u5F62/\u6218\u672F\u7ED3\u8BBA\u3002");
+  return {
+    topic,
+    severity,
+    confidence,
+    scoreLoss: loss.scoreLoss,
+    winrateLoss: loss.winrateLoss,
+    tier,
+    reasons,
+    limitations
+  };
+}
+
+// packages/commentary/src/strategic.ts
+function analyzeStrategicContext(evidence) {
+  const notes = [];
+  const limitations = [...evidence.limitations];
+  if (evidence.ownershipSummary) {
+    const { localShift: localShift2, globalBalance } = evidence.ownershipSummary;
+    notes.push(`\u5C40\u90E8\u5F52\u5C5E\u53D8\u5316 ${localShift2 >= 0 ? "+" : ""}${localShift2.toFixed(3)}\uFF08\u6B63=\u66F4\u504F\u9ED1\uFF09\u3002`);
+    notes.push(`\u5168\u5C40\u5F52\u5C5E\u5747\u503C\u53D8\u5316 ${globalBalance >= 0 ? "+" : ""}${globalBalance.toFixed(3)}\uFF08\u6B63=\u66F4\u504F\u9ED1\uFF09\u3002`);
+    notes.push("\u4EE5\u4E0A\u662F ownership \u6570\u503C\u53D8\u5316\uFF0C\u4E0D\u7B49\u4E8E\u201C\u5B9E\u5730/\u5916\u52BF\u201D\u6216\u201C\u539A\u8584\u201D\u7ED3\u8BBA\u3002");
+  } else {
+    limitations.push("\u672A\u542B ownership\uFF0C\u65E0\u6CD5\u8BA1\u7B97\u5C40\u90E8/\u5168\u5C40\u9886\u5730\u53D8\u5316\uFF1B\u53EA\u4FDD\u7559\u5019\u9009\u5BF9\u6BD4\u3002");
+  }
+  const before = evidence.before;
+  if (before && before.candidates.length >= 2) {
+    const a = before.candidates[0];
+    const b = before.candidates[1];
+    const gap = Math.abs(a.scoreLeadBlack - b.scoreLeadBlack);
+    notes.push(`\u524D\u4E8C\u5019\u9009\u76EE\u5DEE\u5DEE ${gap.toFixed(1)} \u76EE\uFF08${a.gtp} / ${b.gtp}\uFF09\u3002`);
+  }
+  const actual = gtpToPoint(evidence.actualMoveGtp, evidence.boardSize);
+  if (actual === void 0) limitations.push("\u5B9E\u6218\u7740\u6CD5\u5750\u6807\u65E0\u6CD5\u89E3\u6790\uFF0C\u6218\u7565\u5BF9\u7167\u4EC5\u9650\u5019\u9009\u6570\u636E\u3002");
+  return {
+    notes,
+    limitations,
+    confidence: evidence.ownershipSummary ? "MEDIUM" : "LOW"
+  };
+}
+
+// packages/commentary/src/generator.ts
+var unique = (xs) => [...new Set(xs.filter(Boolean))];
+var joinCandidates = (evidence) => {
+  if (evidence.candidates.length === 0) return "\u65E0\u5019\u9009\u6570\u636E";
+  return evidence.candidates.slice(0, 3).map((c) => {
+    const pv = c.pv.length > 1 ? `\uFF0CPV ${c.pv.slice(1, 4).join(" \u2192 ")}` : "";
+    return `${c.gtp}\uFF08\u9ED1\u80DC\u7387 ${(c.winrateBlack * 100).toFixed(1)}%\uFF0C\u76EE\u5DEE ${c.scoreLeadBlack.toFixed(1)}\uFF0C${c.visits} visits${pv}\uFF09`;
+  }).join("\uFF1B");
+};
+function buildCommentaryTask(evidence, issue, strategic) {
+  const facts = [
+    `\u7B2C ${evidence.moveNumber} \u624B\uFF0C${evidence.player === "B" ? "\u9ED1" : "\u767D"}\u65B9\u5B9E\u6218 ${evidence.actualMoveGtp}\u3002`
+  ];
+  if (evidence.before) {
+    facts.push(`\u843D\u5B50\u524D\u8BC4\u4F30\uFF1A\u9ED1\u80DC\u7387 ${(evidence.before.winrateBlack * 100).toFixed(1)}%\u3001\u76EE\u5DEE ${evidence.before.scoreLeadBlack.toFixed(1)}\u3001${evidence.before.visits} visits\u3002`);
+    facts.push(`\u843D\u5B50\u524D\u5019\u9009\uFF1A${joinCandidates(evidence)}\u3002`);
+  } else {
+    facts.push("\u7F3A\u5C11\u843D\u5B50\u524D\u8BC4\u4F30\uFF0C\u4E0D\u80FD\u7ED9\u51FA\u540C\u6839\u5019\u9009\u5BF9\u6BD4\u3002");
+  }
+  if (evidence.after) {
+    facts.push(`\u843D\u5B50\u540E\u8BC4\u4F30\uFF1A\u9ED1\u80DC\u7387 ${(evidence.after.winrateBlack * 100).toFixed(1)}%\u3001\u76EE\u5DEE ${evidence.after.scoreLeadBlack.toFixed(1)}\u3001${evidence.after.visits} visits\u3002`);
+  }
+  if (evidence.recommendedMoveGtp) facts.push(`\u4E00\u9009\u63A8\u8350\uFF1A${evidence.recommendedMoveGtp}\u3002`);
+  const limitations = unique([
+    ...evidence.limitations,
+    ...issue.limitations,
+    ...strategic.limitations,
+    STANDARD_DISCLAIMER
+  ]);
+  let confidence = issue.confidence;
+  if (!evidence.before || !evidence.after) confidence = "INSUFFICIENT_EVIDENCE";
+  if (limitations.some((x) => x.includes("\u7F3A\u5C11\u843D\u5B50\u524D") || x.includes("\u7F3A\u5C11\u843D\u5B50\u540E")) && confidence === "HIGH") {
+    confidence = "MEDIUM";
+  }
+  const inferences = [];
+  if (confidence !== "INSUFFICIENT_EVIDENCE" && issue.scoreLoss !== null && issue.winrateLoss !== null) {
+    inferences.push(`\u6309\u540C\u4E00\u843D\u5B50\u524D\u6839\u5C40\u9762\u7684\u5019\u9009\u5BF9\u6BD4\uFF0C\u5B9E\u6218\u7740\u6CD5\u76EE\u5DEE\u635F\u5931\u7EA6 ${issue.scoreLoss.toFixed(1)} \u76EE\u3001\u80DC\u7387\u635F\u5931\u7EA6 ${(issue.winrateLoss * 100).toFixed(1)}%\u3002`);
+  }
+  if (confidence !== "INSUFFICIENT_EVIDENCE" && (issue.severity === "MISTAKE" || issue.severity === "BLUNDER")) {
+    inferences.push("\u635F\u5931\u91CF\u7EA7\u8FBE\u5230\u5931\u8BEF\u6863\uFF1B\u5177\u4F53\u662F\u68CB\u5F62\u3001\u6218\u672F\u8FD8\u662F\u6218\u7565\u539F\u56E0\uFF0C\u9700\u8981\u7ED3\u5408\u5019\u9009\u4E0E PV \u624D\u80FD\u8FDB\u4E00\u6B65\u5224\u65AD\u3002");
+  }
+  if (confidence !== "INSUFFICIENT_EVIDENCE" && evidence.before && !evidence.candidates.some((c) => c.gtp === evidence.actualMoveGtp)) {
+    inferences.push("\u5B9E\u6218\u7740\u6CD5\u6CA1\u6709\u8FDB\u5165\u843D\u5B50\u524D\u5019\u9009\u5217\u8868\uFF0C\u4E0D\u80FD\u628A\u5B83\u5F53\u4F5C\u201C\u6B63\u5E38\u635F\u5931 0\u201D\u5904\u7406\u3002");
+  }
+  const openQuestions = [];
+  if (!evidence.ownershipSummary) openQuestions.push("\u8FD9\u624B\u68CB\u5728\u9886\u5730/\u539A\u8584\u4E0A\u7684\u5BA2\u89C2\u53D8\u5316\u662F\u591A\u5C11\uFF1F\u9700\u8981 ownership \u624D\u80FD\u56DE\u7B54\u3002");
+  if (!evidence.before) openQuestions.push("\u843D\u5B50\u524D\u7684\u6839\u5C40\u9762\u8BC4\u4F30\u7F3A\u5931\uFF0C\u662F\u5426\u9700\u8981\u5B9A\u5411\u8865\u7B97\uFF1F");
+  if (evidence.actualMoveGtp !== evidence.recommendedMoveGtp && evidence.recommendedMoveGtp) {
+    openQuestions.push(`\u4E00\u9009 ${evidence.recommendedMoveGtp} \u7684\u540E\u7EED\u53D8\u5316\u662F\u5426\u4F18\u4E8E\u5B9E\u6218\uFF1F`);
+  }
+  return {
+    schemaVersion: 1,
+    evidence,
+    topic: issue.topic,
+    severity: issue.severity,
+    facts: unique(facts),
+    inferences: unique(inferences),
+    strategicNotes: unique(strategic.notes),
+    confidence,
+    limitations,
+    openQuestions
+  };
+}
+
+// packages/commentary/src/validator.ts
+var ok2 = (violations) => ({
+  valid: violations.every((v2) => !v2.fatal),
+  violations
+});
+var v = (code2, message, fatal = true) => ({ code: code2, message, fatal });
+function validateEvidence(evidence, expected) {
+  const violations = [];
+  if (expected.gameId !== void 0 && evidence.gameId !== expected.gameId) {
+    violations.push(v("GAME_MISMATCH", `gameId ${evidence.gameId} \u4E0E\u671F\u671B ${expected.gameId} \u4E0D\u4E00\u81F4`));
+  }
+  if (evidence.nodeId !== expected.nodeId) {
+    violations.push(v("NODE_MISMATCH", `nodeId ${evidence.nodeId} \u4E0E\u76EE\u6807 ${expected.nodeId} \u4E0D\u4E00\u81F4`));
+  }
+  if (evidence.moveNumber !== expected.moveNumber) {
+    violations.push(v("MOVE_NUMBER_MISMATCH", `moveNumber ${evidence.moveNumber} \u4E0E\u76EE\u6807 ${expected.moveNumber} \u4E0D\u4E00\u81F4`));
+  }
+  if (evidence.player !== expected.player) {
+    violations.push(v("PLAYER_MISMATCH", `player ${evidence.player} \u4E0E\u5B9E\u9645\u884C\u68CB\u65B9 ${expected.player} \u4E0D\u4E00\u81F4`));
+  }
+  if (evidence.boardSize.w !== expected.boardSize.w || evidence.boardSize.h !== expected.boardSize.h) {
+    violations.push(v("BOARD_SIZE_MISMATCH", `boardSize ${evidence.boardSize.w}x${evidence.boardSize.h} \u4E0E\u76EE\u6807 ${expected.boardSize.w}x${expected.boardSize.h} \u4E0D\u4E00\u81F4`));
+  }
+  const actual = gtpToPoint(evidence.actualMoveGtp, expected.boardSize);
+  if (actual === void 0) {
+    violations.push(v("ILLEGAL_ACTUAL_MOVE", `actualMoveGtp "${evidence.actualMoveGtp}" \u4E0D\u662F\u5408\u6CD5 GTP \u5750\u6807`));
+  }
+  if (evidence.recommendedMoveGtp !== null) {
+    const recommended = gtpToPoint(evidence.recommendedMoveGtp, expected.boardSize);
+    if (recommended === void 0) {
+      violations.push(v("ILLEGAL_RECOMMENDED_MOVE", `recommendedMoveGtp "${evidence.recommendedMoveGtp}" \u4E0D\u662F\u5408\u6CD5 GTP \u5750\u6807`));
+    }
+    if (!evidence.candidates.some((c) => c.gtp === evidence.recommendedMoveGtp)) {
+      violations.push(v("RECOMMENDED_NOT_IN_CANDIDATES", `\u63A8\u8350\u7740\u6CD5 ${evidence.recommendedMoveGtp} \u4E0D\u5728\u5019\u9009\u5217\u8868\u4E2D`));
+    }
+  } else if (evidence.candidates.length > 0) {
+    violations.push(v("MISSING_RECOMMENDED_MOVE", "\u6709\u5019\u9009\u70B9\u4F46 recommendedMoveGtp \u4E3A null"));
+  }
+  for (const cand of evidence.candidates) {
+    if (cand.pv.length > 0 && cand.pv[0] !== cand.gtp) {
+      violations.push(v("PV_NOT_OWNED_BY_CANDIDATE", `\u5019\u9009 ${cand.gtp} \u7684 PV \u9996\u9879\u662F ${cand.pv[0]}\uFF0C\u4E0D\u5C5E\u4E8E\u8BE5\u5019\u9009`, true));
+    }
+    for (const move of cand.pv) {
+      if (gtpToPoint(move, expected.boardSize) === void 0) {
+        violations.push(v("ILLEGAL_PV_MOVE", `\u5019\u9009 ${cand.gtp} \u7684 PV \u542B\u975E\u6CD5\u5750\u6807 ${move}`, true));
+        break;
+      }
+    }
+  }
+  if (expected.evalCache) {
+    const cached = expected.evalCache.get(evidence.nodeId);
+    if (!cached && evidence.after) {
+      violations.push(v("EVAL_CACHE_MISSING", `\u76EE\u6807\u8282\u70B9 ${evidence.nodeId} \u5728 EvalCache \u4E2D\u6CA1\u6709\u6709\u6548\u8BC4\u4F30`));
+    } else if (cached && evidence.after && (cached.metadata.rules !== evidence.after.rules || cached.metadata.komi !== evidence.after.komi)) {
+      violations.push(v("EVAL_CACHE_CONFIG_MISMATCH", "EvalCache \u8BC4\u4F30\u7684\u89C4\u5219/\u8D34\u76EE\u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+    }
+  }
+  if (evidence.analysisRevision !== expected.analysisRevision) {
+    violations.push(v("STALE_ANALYSIS_REVISION", `analysisRevision ${evidence.analysisRevision} \u5DF2\u8FC7\u671F\uFF08\u5F53\u524D ${expected.analysisRevision}\uFF09`));
+  }
+  if (expected.docEpoch !== void 0 && evidence.docEpoch !== void 0 && evidence.docEpoch !== expected.docEpoch) {
+    violations.push(v("STALE_DOC_EPOCH", `docEpoch ${evidence.docEpoch} \u4E0E\u5F53\u524D ${expected.docEpoch} \u4E0D\u4E00\u81F4\uFF0C\u53EF\u80FD\u5DF2\u6362\u76D8/\u91CD\u8F7D`));
+  }
+  const minVisits = expected.minVisits ?? 10;
+  const visits = evidence.before?.visits ?? 0;
+  if (visits < minVisits) {
+    violations.push(v("LOW_VISITS", `\u8BBF\u95EE\u6570 ${visits} \u4F4E\u4E8E\u6700\u4F4E\u8981\u6C42 ${minVisits}\uFF0C\u53EA\u80FD\u964D\u7EA7\u4E3A INSUFFICIENT_EVIDENCE`, false));
+  }
+  return ok2(violations);
+}
+function validateCommentaryResult(result, evidence, expected) {
+  const base = validateEvidence(evidence, expected);
+  const violations = [...base.violations];
+  if (result.gameId !== evidence.gameId) violations.push(v("RESULT_GAME_MISMATCH", "\u7ED3\u679C gameId \u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  if (result.nodeId !== evidence.nodeId) violations.push(v("RESULT_NODE_MISMATCH", "\u7ED3\u679C nodeId \u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  if (result.moveNumber !== evidence.moveNumber) violations.push(v("RESULT_MOVE_NUMBER_MISMATCH", "\u7ED3\u679C moveNumber \u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  if (result.scope !== "local" && result.scope !== "global") violations.push(v("INVALID_SCOPE", "scope \u5FC5\u987B\u662F local \u6216 global"));
+  if (!Array.isArray(result.limitations)) violations.push(v("MISSING_LIMITATIONS", "limitations \u5FC5\u987B\u662F\u6570\u7EC4"));
+  if (!result.limitations.some((x) => x.includes("\u4EC5\u4F9B\u53C2\u8003"))) {
+    violations.push(v("MISSING_DISCLAIMER", `limitations \u7F3A\u5C11\u56FA\u5B9A\u514D\u8D23\u63D0\u793A\uFF1A${STANDARD_DISCLAIMER}`, false));
+  }
+  if (result.analysisRevision !== evidence.analysisRevision) {
+    violations.push(v("RESULT_STALE_ANALYSIS_REVISION", "\u7ED3\u679C analysisRevision \u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  }
+  if (result.docEpoch !== void 0 && evidence.docEpoch !== void 0 && result.docEpoch !== evidence.docEpoch) {
+    violations.push(v("RESULT_STALE_DOC_EPOCH", "\u7ED3\u679C docEpoch \u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  }
+  if (!result.evidenceRef || typeof result.evidenceRef !== "object") {
+    violations.push(v("RESULT_EVIDENCE_REF_MISSING", "\u7ED3\u679C\u7F3A\u5C11 evidenceRef"));
+  } else if (result.evidenceRef.visits !== (evidence.before?.visits ?? 0)) {
+    violations.push(v("RESULT_VISITS_MISMATCH", "\u7ED3\u679C evidenceRef.visits \u4E0E before \u8BC4\u4F30\u4E0D\u4E00\u81F4"));
+  }
+  const allowedNumbers = /* @__PURE__ */ new Set([0, 100, evidence.moveNumber]);
+  const allowedCoords = /* @__PURE__ */ new Set(["PASS"]);
+  const addNum = (x) => {
+    if (x !== void 0 && Number.isFinite(x)) allowedNumbers.add(Math.round(x * 10) / 10);
+  };
+  const addCoord = (x) => {
+    if (x) allowedCoords.add(x.toUpperCase());
+  };
+  addCoord(evidence.actualMoveGtp);
+  addCoord(evidence.recommendedMoveGtp);
+  for (const snap of [evidence.before, evidence.after]) {
+    if (!snap) continue;
+    addNum(snap.winrateBlack * 100);
+    addNum(snap.scoreLeadBlack);
+    addNum(snap.visits);
+    for (const c of snap.candidates) {
+      addCoord(c.gtp);
+      addNum(c.winrateBlack * 100);
+      addNum(c.scoreLeadBlack);
+      addNum(c.visits);
+      c.pv.forEach(addCoord);
+    }
+  }
+  for (const c of evidence.candidates) {
+    addCoord(c.gtp);
+    addNum(c.winrateBlack * 100);
+    addNum(c.scoreLeadBlack);
+    addNum(c.visits);
+    c.pv.forEach(addCoord);
+    if (evidence.before?.candidates[0]) addNum(Math.abs(evidence.before.candidates[0].scoreLeadBlack - c.scoreLeadBlack));
+    if (evidence.before?.candidates[0]) addNum(Math.abs(evidence.before.candidates[0].winrateBlack * 100 - c.winrateBlack * 100));
+  }
+  const text = Object.values(result.explanation).join(" ");
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)) {
+    const n = Number(m[1]);
+    if (![...allowedNumbers].some((x) => Math.abs(x - n) <= 0.2)) violations.push(v("FABRICATED_NUMBER", `\u767E\u5206\u6BD4 ${m[1]}% \u4E0D\u5728\u8BC1\u636E\u767D\u540D\u5355\u5185`));
+  }
+  for (const m of text.matchAll(/([+-]?\d+(?:\.\d+)?)\s*目/g)) {
+    const n = Number(m[1]);
+    if (![...allowedNumbers].some((x) => Math.abs(x - n) <= 0.2)) violations.push(v("FABRICATED_NUMBER", `\u76EE\u6570 ${m[1]} \u4E0D\u5728\u8BC1\u636E\u767D\u540D\u5355\u5185`));
+  }
+  for (const m of text.toUpperCase().matchAll(/\b([A-HJ-T](?:1\d|[1-9]))\b/g)) {
+    const c = m[1];
+    if (!allowedCoords.has(c)) violations.push(v("FABRICATED_COORD", `\u5750\u6807 ${c} \u4E0D\u5728\u5B9E\u9645\u624B/\u5019\u9009/PV \u767D\u540D\u5355\u5185`));
+  }
+  if (result.recommendedMove !== evidence.recommendedMoveGtp) {
+    violations.push(v("RESULT_RECOMMENDED_MISMATCH", "\u7ED3\u679C\u63A8\u8350\u7740\u6CD5\u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  }
+  if (result.actualMove !== evidence.actualMoveGtp) {
+    violations.push(v("RESULT_ACTUAL_MISMATCH", "\u7ED3\u679C\u5B9E\u6218\u7740\u6CD5\u4E0E\u8BC1\u636E\u4E0D\u4E00\u81F4"));
+  }
+  return { valid: violations.every((x) => !x.fatal), violations };
+}
+function validateTask(task, expected) {
+  const base = validateEvidence(task.evidence, expected);
+  const violations = [...base.violations];
+  if (!Array.isArray(task.facts) || !Array.isArray(task.inferences)) {
+    violations.push(v("INVALID_TASK_ARRAYS", "facts/inferences \u5FC5\u987B\u662F\u6570\u7EC4"));
+  }
+  if (task.confidence === "INSUFFICIENT_EVIDENCE" && task.inferences.length > 0) {
+    violations.push(v("INFERENCE_WITH_INSUFFICIENT_EVIDENCE", "\u8BC1\u636E\u4E0D\u8DB3\u65F6\u4E0D\u80FD\u8F93\u51FA\u53EF\u8FFD\u6EAF\u63A8\u8BBA"));
+  }
+  return { valid: violations.every((x) => !x.fatal), violations };
+}
+
+// packages/commentary/src/service.ts
+var CommentaryEngine = class {
+  constructor(game, engine) {
+    this.game = game;
+    this.engine = engine;
+  }
+  async buildTask(options = {}) {
+    const nodeId = options.nodeId ?? this.game.current.id;
+    const evidence = await extractAnalysisEvidence({
+      game: this.game,
+      nodeId,
+      ...options.docEpoch !== void 0 ? { docEpoch: options.docEpoch } : {},
+      ...options.minVisits !== void 0 ? { minVisits: options.minVisits } : {},
+      ...this.engine ? { engine: this.engine } : {},
+      ...options.fillMissing !== void 0 ? { fillMissing: options.fillMissing } : {},
+      ...options.maxVisits !== void 0 ? { maxVisits: options.maxVisits } : {},
+      ...options.topN !== void 0 ? { topN: options.topN } : {},
+      ...options.requireOwnership !== void 0 ? { requireOwnership: options.requireOwnership } : {}
+    });
+    const target = this.game.getNode(nodeId);
+    const moveNumber = this.game.moveNumberOf(target);
+    const player = target.move?.color ?? "B";
+    const expectation = {
+      gameId: evidence.gameId,
+      nodeId: evidence.nodeId,
+      moveNumber,
+      player,
+      boardSize: this.game.info.size,
+      analysisRevision: this.game.analysisRevision,
+      ...options.docEpoch !== void 0 ? { docEpoch: options.docEpoch } : {},
+      minVisits: options.minVisits ?? 10,
+      evalCache: this.game.evalCache
+    };
+    const issue = classifyMoveIssue({ evidence, ...options.phase ? { phase: options.phase } : {} });
+    const strategic = analyzeStrategicContext(evidence);
+    const task = buildCommentaryTask(evidence, issue, strategic);
+    return { task, evidence, validation: validateTask(task, expectation) };
+  }
+};
+
+// packages/llm-adapter/src/types.ts
+var LlmError = class extends Error {
+  code;
+  attempts;
+  constructor(code2, message, attempts = 0) {
+    super(message);
+    this.name = "LlmError";
+    this.code = code2;
+    this.attempts = attempts;
+  }
+};
+
+// packages/llm-adapter/src/mock.ts
+var MockProvider = class {
+  name = "mock";
+  model;
+  calls = [];
+  handler;
+  constructor(handler = () => ({ ok: true }), model = "mock-model") {
+    this.handler = handler;
+    this.model = model;
+  }
+  setHandler(handler) {
+    this.handler = handler;
+  }
+  async completeStructured(request2, validate) {
+    this.calls.push(request2);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const raw = await this.handler(request2, attempt);
+        const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        return { value: validate(parsed), raw: text, provider: "mock", model: this.model, attempts: attempt + 1 };
+      } catch (e) {
+        if (attempt === 1) throw e instanceof LlmError ? e : new LlmError("MOCK_FAILED", e instanceof Error ? e.message : String(e), attempt + 1);
+      }
+    }
+    throw new LlmError("MOCK_FAILED", "unreachable");
+  }
+};
+
+// packages/llm-adapter/src/providers.ts
+var extractJson = (text) => {
+  let t = text.trim();
+  if (t.startsWith("```")) {
+    t = t.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  }
+  try {
+    return JSON.parse(t);
+  } catch {
+  }
+  const start = t.indexOf("{");
+  const end = t.lastIndexOf("}");
+  if (start >= 0 && end > start) return JSON.parse(t.slice(start, end + 1));
+  throw new Error("LLM \u8FD4\u56DE\u4E0D\u662F\u5408\u6CD5 JSON");
+};
+var withTimeout = async (fn, timeoutMs) => {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new LlmError("TIMEOUT", `LLM \u8BF7\u6C42\u8D85\u8FC7 ${timeoutMs}ms`, 0));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([fn(controller.signal), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+var redact = (text) => text.replace(/key=[^&\s]+/gi, "key=***").replace(/api[_-]?key["']?\s*[:=]\s*["']?[^\s,"']+/gi, "apiKey=***");
+var postJson = async (url, headers, body, signal) => {
+  let res;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal });
+  } catch (e) {
+    throw new LlmError("NETWORK_ERROR", redact(e instanceof Error ? e.message : String(e)), 0);
+  }
+  const text = await res.text();
+  if (!res.ok) throw new LlmError("HTTP_ERROR", redact(`LLM HTTP ${res.status}: ${text.slice(0, 300)}`), 0);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new LlmError("BAD_JSON_RESPONSE", "LLM \u54CD\u5E94\u4E0D\u662F JSON", 0);
+  }
+};
+var RetryingProvider = class {
+  model;
+  config;
+  constructor(config, fallbackModel) {
+    this.config = config;
+    this.model = config.model ?? fallbackModel;
+  }
+  /** 允许 Provider 在重试前调整请求形态（例如去掉不兼容的 response_format）。 */
+  beforeRetry(_error, _attempt) {
+  }
+  async completeStructured(request2, validate) {
+    const timeoutMs = this.config.timeoutMs ?? 2e4;
+    let last;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const text = await withTimeout((signal) => this.call(request2, signal), timeoutMs);
+        const value = validate(extractJson(text));
+        return { value, raw: text, provider: this.name, model: this.model, attempts: attempt + 1 };
+      } catch (e) {
+        last = e;
+        this.beforeRetry(e, attempt);
+        if (attempt === 1) break;
+      }
+    }
+    throw last instanceof LlmError ? last : new LlmError("LLM_FAILED", last instanceof Error ? last.message : String(last), 2);
+  }
+};
+var OpenAICompatibleProvider = class extends RetryingProvider {
+  name = "openai";
+  dropJsonMode = false;
+  constructor(config) {
+    super(config, "gpt-4o-mini");
+  }
+  beforeRetry(error, _attempt) {
+    if (this.config.jsonMode !== false && !this.dropJsonMode && error instanceof LlmError && error.code === "HTTP_ERROR" && /HTTP 400/.test(error.message)) {
+      this.dropJsonMode = true;
+    }
+  }
+  async call(request2, signal) {
+    if (!this.config.baseUrl) throw new LlmError("MISSING_BASE_URL", "OpenAI-compatible \u9700\u8981 baseUrl");
+    const url = `${this.config.baseUrl.replace(/\/$/, "")}/chat/completions`;
+    const body = {
+      model: this.model,
+      messages: [
+        ...request2.system ? [{ role: "system", content: request2.system }] : [],
+        { role: "user", content: request2.prompt }
+      ],
+      temperature: request2.temperature ?? 0.2,
+      max_tokens: request2.maxTokens ?? 1800
+    };
+    if (this.config.jsonMode !== false && !this.dropJsonMode) body.response_format = { type: "json_object" };
+    const json = await postJson(url, { authorization: `Bearer ${this.config.apiKey ?? ""}` }, body, signal);
+    const content = json.choices?.[0]?.message?.content;
+    if (typeof content !== "string") throw new LlmError("BAD_PROVIDER_RESPONSE", "OpenAI-compatible \u54CD\u5E94\u7F3A\u5C11 choices[0].message.content");
+    return content;
+  }
+};
+var AnthropicClaudeProvider = class extends RetryingProvider {
+  name = "anthropic";
+  constructor(config) {
+    super(config, "claude-3-5-sonnet-latest");
+  }
+  async call(request2, signal) {
+    const base = (this.config.baseUrl ?? "https://api.anthropic.com").replace(/\/$/, "");
+    const json = await postJson(`${base}/v1/messages`, {
+      "x-api-key": this.config.apiKey ?? "",
+      "anthropic-version": "2023-06-01"
+    }, {
+      model: this.model,
+      max_tokens: request2.maxTokens ?? 1800,
+      temperature: request2.temperature ?? 0.2,
+      ...request2.system ? { system: request2.system } : {},
+      messages: [{ role: "user", content: request2.prompt }]
+    }, signal);
+    const content = json.content?.[0]?.text;
+    if (typeof content !== "string") throw new LlmError("BAD_PROVIDER_RESPONSE", "Anthropic \u54CD\u5E94\u7F3A\u5C11 content[0].text");
+    return content;
+  }
+};
+var GoogleGeminiProvider = class extends RetryingProvider {
+  name = "gemini";
+  constructor(config) {
+    super(config, "gemini-2.0-flash");
+  }
+  async call(request2, signal) {
+    const base = (this.config.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
+    const url = `${base}/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.config.apiKey ?? "")}`;
+    const json = await postJson(url, {}, {
+      contents: [{ parts: [{ text: request2.prompt }] }],
+      ...request2.system ? { systemInstruction: { parts: [{ text: request2.system }] } } : {},
+      generationConfig: { temperature: request2.temperature ?? 0.2, maxOutputTokens: request2.maxTokens ?? 1800, responseMimeType: "application/json" }
+    }, signal);
+    const parts = json.candidates?.[0]?.content?.parts;
+    const content = parts?.map((p) => p.text ?? "").join("") ?? "";
+    if (!content) throw new LlmError("BAD_PROVIDER_RESPONSE", "Gemini \u54CD\u5E94\u7F3A\u5C11 candidates[0].content.parts");
+    return content;
+  }
+};
+
+// packages/llm-adapter/src/config.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+var DEFAULT_LLM_CONFIG_PATH = join(homedir(), ".gosoul", "llm.json");
+var isObj5 = (v2) => typeof v2 === "object" && v2 !== null && !Array.isArray(v2);
+function parseLlmConfig(raw) {
+  if (!isObj5(raw)) return null;
+  const provider = raw.provider;
+  if (provider !== "mock" && provider !== "openai" && provider !== "anthropic" && provider !== "gemini") return null;
+  const cfg = { provider };
+  if (typeof raw.baseUrl === "string" && raw.baseUrl) cfg.baseUrl = raw.baseUrl;
+  if (typeof raw.apiKey === "string" && raw.apiKey) cfg.apiKey = raw.apiKey;
+  if (typeof raw.model === "string" && raw.model) cfg.model = raw.model;
+  if (typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0) cfg.timeoutMs = raw.timeoutMs;
+  if (typeof raw.jsonMode === "boolean") cfg.jsonMode = raw.jsonMode;
+  return cfg;
+}
+var envConfig = () => {
+  const provider = process.env.GOSOUL_LLM_PROVIDER;
+  if (!provider) return null;
+  const raw = { provider };
+  if (process.env.GOSOUL_LLM_BASE_URL) raw.baseUrl = process.env.GOSOUL_LLM_BASE_URL;
+  if (process.env.GOSOUL_LLM_API_KEY) raw.apiKey = process.env.GOSOUL_LLM_API_KEY;
+  if (process.env.GOSOUL_LLM_MODEL) raw.model = process.env.GOSOUL_LLM_MODEL;
+  if (process.env.GOSOUL_LLM_TIMEOUT_MS) raw.timeoutMs = Number(process.env.GOSOUL_LLM_TIMEOUT_MS);
+  if (process.env.GOSOUL_LLM_JSON_MODE) raw.jsonMode = process.env.GOSOUL_LLM_JSON_MODE !== "0";
+  return parseLlmConfig(raw);
+};
+function loadLlmConfig(path11 = DEFAULT_LLM_CONFIG_PATH) {
+  let fileCfg = null;
+  try {
+    fileCfg = parseLlmConfig(JSON.parse(readFileSync3(path11, "utf8")));
+  } catch {
+  }
+  return envConfig() ?? fileCfg;
+}
+function createLlmProvider(config) {
+  if (!config) return null;
+  if (config.provider === "mock") return new MockProvider();
+  if (config.provider === "openai") {
+    if (!config.baseUrl) return null;
+    return new OpenAICompatibleProvider(config);
+  }
+  if (config.provider === "anthropic") {
+    if (!config.apiKey) return null;
+    return new AnthropicClaudeProvider(config);
+  }
+  if (config.provider === "gemini") {
+    if (!config.apiKey) return null;
+    return new GoogleGeminiProvider(config);
+  }
+  return null;
+}
+
+// packages/suite/src/commentary-service.ts
+var CommentaryServiceError = class extends Error {
+  code;
+  constructor(code2, message) {
+    super(message);
+    this.name = "CommentaryServiceError";
+    this.code = code2;
+  }
+};
+var resultShapeOk = (raw) => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const r = raw;
+  return typeof r.gameId === "string" && typeof r.nodeId === "string" && typeof r.moveNumber === "number" && typeof r.analysisRevision === "number" && typeof r.actualMove === "string" && typeof r.explanation === "object" && r.explanation !== null;
+};
+var CommentaryService = class {
+  constructor(game, katago, makeLlm = () => createLlmProvider(loadLlmConfig())) {
+    this.game = game;
+    this.katago = katago;
+    this.makeLlm = makeLlm;
+    this.engine = new CommentaryEngine(game, katago);
+  }
+  engine;
+  llm;
+  applyVariation;
+  docEpochProvider;
+  setVariationApplier(applier) {
+    this.applyVariation = applier;
+  }
+  setDocEpochProvider(provider) {
+    this.docEpochProvider = provider;
+  }
+  currentDocEpoch() {
+    return this.docEpochProvider?.();
+  }
+  getLlm() {
+    if (this.llm === void 0) {
+      try {
+        this.llm = this.makeLlm();
+      } catch {
+        this.llm = null;
+      }
+    }
+    return this.llm;
+  }
+  checkEpoch(expected) {
+    const current = this.currentDocEpoch();
+    if (expected !== void 0 && current !== void 0 && expected !== current) {
+      throw new CommentaryServiceError("STALE_DOC_EPOCH", `docEpoch ${expected} \u5DF2\u8FC7\u671F\uFF08\u5F53\u524D ${current}\uFF09`);
+    }
+  }
+  checkRevision(expected) {
+    if (this.game.analysisRevision !== expected) {
+      throw new CommentaryServiceError("STALE_ANALYSIS_REVISION", `analysisRevision ${expected} \u5DF2\u8FC7\u671F\uFF08\u5F53\u524D ${this.game.analysisRevision}\uFF09`);
+    }
+  }
+  promptForTask(task) {
+    return [
+      "\u4F60\u662F\u56F4\u68CB\u8BB2\u89E3\u5668\u3002\u53EA\u80FD\u4F7F\u7528 task \u4E2D\u5DF2\u6709\u7684 evidence/facts/inferences\uFF0C\u4E0D\u5F97\u65B0\u589E\u80DC\u7387\u3001\u76EE\u5DEE\u3001\u5750\u6807\u3001PV \u6216\u68CB\u624B\u4FE1\u606F\u3002",
+      "\u53EA\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 Markdown\u3002\u5B57\u6BB5\uFF1AschemaVersion, gameId, nodeId, moveNumber, analysisRevision, docEpoch, topic, severity, actualMove, recommendedMove, evidenceRef, explanation{observation,reasoning,alternative,teachingPoint}, scope, confidence, limitations\u3002",
+      "\u8BF4\u660E\uFF1Ascope \u53EA\u80FD\u662F local/global\uFF1Blimitations \u5FC5\u987B\u4FDD\u7559 task \u7684\u5C40\u9650\u5E76\u8FFD\u52A0\u201C\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002\u201D\u3002",
+      `TASK:
+${JSON.stringify(task)}`
+    ].join("\n");
+  }
+  expectedFor(evidence) {
+    return {
+      gameId: evidence.gameId,
+      nodeId: evidence.nodeId,
+      moveNumber: evidence.moveNumber,
+      player: evidence.player,
+      boardSize: evidence.boardSize,
+      analysisRevision: this.game.analysisRevision,
+      ...evidence.docEpoch !== void 0 ? { docEpoch: evidence.docEpoch } : {},
+      minVisits: 10,
+      evalCache: this.game.evalCache
+    };
+  }
+  async explainMove(payload = {}) {
+    this.checkEpoch(payload.docEpoch);
+    const built = await this.engine.buildTask({
+      ...payload.nodeId ? { nodeId: payload.nodeId } : {},
+      ...payload.docEpoch !== void 0 ? { docEpoch: payload.docEpoch } : {},
+      ...payload.fillMissing !== void 0 ? { fillMissing: payload.fillMissing } : {},
+      ...payload.minVisits !== void 0 ? { minVisits: payload.minVisits } : {}
+    });
+    const llm = this.getLlm();
+    if (!llm) return { task: built.task, validation: built.validation };
+    try {
+      const response = await llm.completeStructured({ prompt: this.promptForTask(built.task), temperature: 0.2, maxTokens: 1800 }, (raw) => {
+        if (!resultShapeOk(raw)) throw new Error("LLM \u8FD4\u56DE\u7ED3\u6784\u4E0D\u662F CommentaryResult");
+        return raw;
+      });
+      const validation = validateCommentaryResult(response.value, built.evidence, this.expectedFor(built.evidence));
+      if (!validation.valid) return { task: built.task, validation, error: "LLM \u7ED3\u679C\u672A\u901A\u8FC7\u8BC1\u636E\u6821\u9A8C\uFF0C\u5DF2\u964D\u7EA7\u8FD4\u56DE\u786E\u5B9A\u6027 task" };
+      return { task: built.task, result: response.value, validation };
+    } catch (e) {
+      return { task: built.task, validation: built.validation, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  async explainGame(payload = {}) {
+    if (!payload.report) throw new CommentaryServiceError("REPORT_REQUIRED", "explainGame \u9700\u8981 EvaluationReport");
+    const timeline = payload.report.timeline.filter((t) => t.color === "B" || t.color === "W").filter((t) => t.tier === "blunder" || t.tier === "mistake" || t.tier === "inaccuracy").slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
+    const moves = [];
+    for (const t of timeline) {
+      try {
+        moves.push(await this.explainMove({ nodeId: t.nodeId, ...payload.docEpoch !== void 0 ? { docEpoch: payload.docEpoch } : {}, fillMissing: false }));
+      } catch {
+      }
+    }
+    return { moves };
+  }
+  async followUp(payload) {
+    this.checkEpoch(payload.docEpoch);
+    this.checkRevision(payload.analysisRevision);
+    const node = this.game.getNode(payload.nodeId);
+    if (!node) throw new CommentaryServiceError("NODE_NOT_FOUND", `\u8282\u70B9 ${payload.nodeId} \u4E0D\u5B58\u5728`);
+    const evidence = await extractAnalysisEvidence({
+      game: this.game,
+      nodeId: payload.nodeId,
+      ...payload.docEpoch !== void 0 ? { docEpoch: payload.docEpoch } : {}
+    });
+    const issue = classifyMoveIssue({ evidence });
+    const strategic = analyzeStrategicContext(evidence);
+    const task = buildCommentaryTask(evidence, issue, strategic);
+    const fallback = [...task.facts, ...task.inferences, ...task.limitations].join("\n");
+    const llm = this.getLlm();
+    if (!llm) return { answer: fallback, task };
+    try {
+      const res = await llm.completeStructured({
+        prompt: `\u53EA\u57FA\u4E8E\u4EE5\u4E0B\u4E8B\u5B9E\u56DE\u7B54\u8FFD\u95EE\uFF0C\u4E0D\u5F97\u7F16\u9020\u3002
+\u95EE\u9898\uFF1A${payload.question}
+\u4E0A\u4E00\u8F6E\u6458\u8981\uFF1A${payload.priorSummary}
+\u4E8B\u5B9E\uFF1A
+${fallback}`,
+        temperature: 0.2,
+        maxTokens: 900
+      }, (raw) => {
+        if (typeof raw !== "object" || raw === null || typeof raw.answer !== "string") throw new Error("LLM \u672A\u8FD4\u56DE answer");
+        return raw;
+      });
+      return { answer: res.value.answer, task };
+    } catch {
+      return { answer: fallback, task };
+    }
+  }
+  async applyPv(payload) {
+    this.checkEpoch(payload.docEpoch);
+    this.checkRevision(payload.analysisRevision);
+    if (!this.applyVariation) throw new CommentaryServiceError("APPLY_UNAVAILABLE", "\u53D8\u5316\u5199\u5165\u5668\u672A\u914D\u7F6E");
+    const evidence = await extractAnalysisEvidence({
+      game: this.game,
+      nodeId: payload.nodeId,
+      ...payload.docEpoch !== void 0 ? { docEpoch: payload.docEpoch } : {}
+    });
+    const candidate = evidence.candidates.find((c) => c.gtp === payload.candidateGtp);
+    if (!candidate) throw new CommentaryServiceError("CANDIDATE_NOT_FOUND", `\u5019\u9009 ${payload.candidateGtp} \u4E0D\u5728\u8BC1\u636E\u4E2D`);
+    if (candidate.pv.length === 0) throw new CommentaryServiceError("PV_EMPTY", `\u5019\u9009 ${payload.candidateGtp} \u6CA1\u6709 PV`);
+    return this.applyVariation({ fromNodeId: evidence.nodeId, moves: candidate.pv, name: `AI \u8BB2\u89E3\uFF1A${payload.candidateGtp}` });
+  }
+};
+
 // packages/suite/src/game-service.ts
 var GoGameService = class {
   game;
   engine;
   coach;
+  commentary;
   live;
   rpc;
   constructor(options) {
     this.game = options.game ?? (options.sgf ? Game.fromSgf(options.sgf) : Game.create({ komi: options.komi ?? 7.5 }));
     this.engine = options.engine;
     const liveOptions = { ...DEFAULT_LIVE, ...options.live ?? {} };
-    this.coach = createGoCoachTools({ game: this.game, engine: this.engine, defaults: options.coach });
+    this.commentary = new CommentaryService(this.game, this.engine);
+    this.coach = createGoCoachTools({ game: this.game, engine: this.engine, defaults: options.coach, commentary: this.commentary });
+    this.commentary.setVariationApplier((input) => this.coach.call("apply_variation_branch", input));
     this.live = new LiveAnalysisController(this.game, this.engine, liveOptions, {
       onError: options.onError,
       onReview: options.onReview
@@ -6668,6 +7642,7 @@ var GoGameService = class {
       game: this.game,
       engine: this.engine,
       coach: this.coach,
+      commentary: this.commentary,
       live: this.live,
       liveOptions: { ...DEFAULT_LIVE_VIEW, ...liveOptions },
       autoAnalyze: options.autoAnalyze !== false,
@@ -6812,10 +7787,10 @@ function deadStoneShapes(s) {
 }
 function candidateShapes(s) {
   let out = "";
-  for (const v of candidateViews2(s.candidates, s.candidatesToPlay, s.size, s.perspective)) {
-    if (s.board[v.y][v.x]) continue;
-    const r = CELL * (0.3 + 0.18 * v.scale);
-    out += `<g class="gb-cand" data-cand="${v.index}" data-x="${v.x}" data-y="${v.y}"><circle cx="${px(v.x)}" cy="${px(v.y)}" r="${r.toFixed(1)}" fill="${v.fill}" ${v.isBest ? 'class="best"' : ""}/>` + (v.showLabel ? `<text class="gb-wr" x="${px(v.x)}" y="${px(v.y) - 3}" style="fill:#fff;font-size:11px;font-weight:700;text-anchor:middle">${v.winrateText}</text><text class="gb-sc" x="${px(v.x)}" y="${px(v.y) + 8}" style="fill:#fff;font-size:9px;font-weight:600;text-anchor:middle">${v.scoreText}</text>` : "") + `<title>${escapeXml(`${v.rankLabel} ${v.gtp}  \u80DC\u7387${v.winrateText}%  \u76EE\u5DEE${v.scoreText}  \u635F\u5931${v.loss.toFixed(1)}\u76EE`)}</title></g>`;
+  for (const v2 of candidateViews2(s.candidates, s.candidatesToPlay, s.size, s.perspective)) {
+    if (s.board[v2.y][v2.x]) continue;
+    const r = CELL * (0.3 + 0.18 * v2.scale);
+    out += `<g class="gb-cand" data-cand="${v2.index}" data-x="${v2.x}" data-y="${v2.y}"><circle cx="${px(v2.x)}" cy="${px(v2.y)}" r="${r.toFixed(1)}" fill="${v2.fill}" ${v2.isBest ? 'class="best"' : ""}/>` + (v2.showLabel ? `<text class="gb-wr" x="${px(v2.x)}" y="${px(v2.y) - 3}" style="fill:#fff;font-size:11px;font-weight:700;text-anchor:middle">${v2.winrateText}</text><text class="gb-sc" x="${px(v2.x)}" y="${px(v2.y) + 8}" style="fill:#fff;font-size:9px;font-weight:600;text-anchor:middle">${v2.scoreText}</text>` : "") + `<title>${escapeXml(`${v2.rankLabel} ${v2.gtp}  \u80DC\u7387${v2.winrateText}%  \u76EE\u5DEE${v2.scoreText}  \u635F\u5931${v2.loss.toFixed(1)}\u76EE`)}</title></g>`;
   }
   return out;
 }
@@ -6888,12 +7863,12 @@ function xToIndex(xView, n) {
 function pathOf(points, pick, y) {
   let d = "", pen = false;
   for (const p of points) {
-    const v = pick(p);
-    if (v === null) {
+    const v2 = pick(p);
+    if (v2 === null) {
       pen = false;
       continue;
     }
-    d += `${pen ? "L" : "M"}${xAt(p.index, points.length).toFixed(1)} ${y(v).toFixed(1)}`;
+    d += `${pen ? "L" : "M"}${xAt(p.index, points.length).toFixed(1)} ${y(v2).toFixed(1)}`;
     pen = true;
   }
   return d;
@@ -6903,7 +7878,7 @@ function renderChartSvg(m) {
   const S = m.scoreScale;
   const yc = yWin(0.5);
   const win = pathOf(m.points, (p) => p.winrate, yWin);
-  const score = pathOf(m.points, (p) => p.scoreLead, (v) => yScore(Math.max(-S, Math.min(S, v)), S));
+  const score = pathOf(m.points, (p) => p.scoreLead, (v2) => yScore(Math.max(-S, Math.min(S, v2)), S));
   let area = "";
   let run = [];
   const flush = () => {
@@ -7576,7 +8551,7 @@ var GoWorkbench = class {
     this.guess = new KifuGuessSession({
       get current() {
         const s = opts.game.getSnapshot();
-        return { id: s.currentId, children: s.variations.map((v) => ({ move: v.move })) };
+        return { id: s.currentId, children: s.variations.map((v2) => ({ move: v2.move })) };
       },
       next: (variation) => opts.game.next(variation),
       evaluation: () => opts.game.getSnapshot().evaluation
@@ -8255,10 +9230,10 @@ var GoWorkbench = class {
         if (selected.reasons?.length) html += `<div class="muted">${selected.reasons.map(escapeXml).join("\uFF1B")}</div>`;
       }
     }
-    const branches = s.variations.map((v) => ({
-      id: v.id,
-      label: v.move ? `${v.move.color === "B" ? "\u25CF" : "\u25CB"}${pointToGtp(v.move.point, size)}` : "\u2014",
-      ...v.name ? { name: v.name } : {}
+    const branches = s.variations.map((v2) => ({
+      id: v2.id,
+      label: v2.move ? `${v2.move.color === "B" ? "\u25CF" : "\u25CB"}${pointToGtp(v2.move.point, size)}` : "\u2014",
+      ...v2.name ? { name: v2.name } : {}
     }));
     if (branches.length > 1 || branches.length > 0 && MODE_BEHAVIOR[this.mode].allowBranchEdit) {
       html += variationListHtml(branches, MODE_BEHAVIOR[this.mode].allowBranchEdit);

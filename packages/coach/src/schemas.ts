@@ -111,4 +111,37 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'explain_move_with_evidence',
+    description:
+      '对指定节点/当前手调用 Commentary Engine：先用本局真实 EvalCache 取证，输出 CommentaryTask（事实/推论分离），' +
+      '若宿主配置了 LLM，再返回经证据校验的 CommentaryResult；无 LLM 时只返回确定性 task。' +
+      '不重新跑整盘，不编造胜率、目差、推荐点或 PV。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nodeId: { type: 'string', description: '目标节点 id；缺省当前节点' },
+        docEpoch: { type: 'integer', minimum: 0, description: '宿主快照世代；建议传当前值' },
+        fillMissing: { type: 'boolean', description: '缺少 before/after 时是否允许按需补算，默认 false' },
+        minVisits: { type: 'integer', minimum: 1, maximum: 100000, description: '证据最低访问数，默认 10' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'explain_game_commentary',
+    description:
+      '消费已生成的 EvaluationReport，对其中关键手逐手生成 CommentaryTask/Result 概览。' +
+      '不会自动重算整盘；单点失败不影响其他手。无 LLM 时返回确定性 facts/PV。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        report: { type: 'object', description: 'EvaluationReport 对象' },
+        docEpoch: { type: 'integer', minimum: 0, description: '宿主快照世代' },
+        maxKeyMoves: { type: 'integer', minimum: 1, maximum: 20, description: '最多讲解关键手数量，默认 8' },
+      },
+      required: ['report'],
+      additionalProperties: false,
+    },
+  },
 ];

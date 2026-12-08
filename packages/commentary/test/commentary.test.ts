@@ -67,7 +67,7 @@ test('extractor: missing before is marked, not fabricated', async () => {
 
 test('classifier: uses same-root candidate loss and low visits', () => {
   const evidence = {
-    schemaVersion: 1, gameId: 'g', nodeId: 'n', gameRevision: 1, analysisRevision: 1,
+    schemaVersion: 1, gameId: 'g', nodeId: 'n', gameRevision: 1, analysisRevision: 1, boardSize: { w: 19, h: 19 },
     moveNumber: 1, player: 'B', actualMoveGtp: 'D4', recommendedMoveGtp: 'Q16',
     before: { winrateBlack: 0.55, scoreLeadBlack: 1.5, visits: 100, rules: 'chinese', komi: 7.5, candidates: [
       { gtp: 'Q16', winrateBlack: 0.55, scoreLeadBlack: 1.5, visits: 100, pv: ['Q16'] },
@@ -174,4 +174,43 @@ test('extractor: explicit fillMissing uses engine without scanning whole game', 
   assert.equal(engine.calls, 2);
   assert.ok(ev.before);
   assert.ok(ev.after);
+});
+
+test('extractor: fillMissing refuses stale revision and does not write cache', async () => {
+  const game = Game.fromSgf('(;GM[1]FF[4]SZ[19]KM[7.5];B[qd])');
+  const line = game.lineThrough();
+  let release!: (ev: Evaluation) => void;
+  const engine = {
+    calls: 0,
+    analyze() {
+      this.calls++;
+      return new Promise<Evaluation>((resolve) => { release = resolve; });
+    },
+  };
+  const pending = extractAnalysisEvidence({ game, nodeId: line[1]!.id, engine, fillMissing: true });
+  await new Promise((r) => setTimeout(r, 0));
+  game.setInfo({ komi: 6.5 });
+  release(evalAt(0, { candidates: [['R16', 0.5, 0.5, 100, ['R16']]] }));
+  await assert.rejects(() => pending, /补算期间/);
+  assert.equal(game.evalCache.get(line[0]!.id), undefined);
+});
+
+test('validator: blocks fabricated percentage and coordinate in free text', async () => {
+  const { game, line } = gameWithEvidence();
+  const ev = await extractAnalysisEvidence({ game, nodeId: line[1]!.id });
+  const result: CommentaryResult = {
+    schemaVersion: 1, gameId: ev.gameId, nodeId: ev.nodeId, moveNumber: ev.moveNumber,
+    analysisRevision: ev.analysisRevision, topic: 'MISTAKE', severity: 'MISTAKE',
+    actualMove: ev.actualMoveGtp, recommendedMove: ev.recommendedMoveGtp,
+    evidenceRef: { source: 'KataGo', visits: ev.before!.visits, analysisRevision: ev.analysisRevision },
+    explanation: { observation: '黑胜率 82%，推荐 A1。', reasoning: '理由', alternative: '无', teachingPoint: '无' },
+    scope: 'local', confidence: 'MEDIUM', limitations: ['基于 KataGo 搜索估算，仅供参考，不代表绝对结论。'],
+  };
+  const r = validateCommentaryResult(result, ev, {
+    gameId: ev.gameId, nodeId: ev.nodeId, moveNumber: 1, player: 'B',
+    boardSize: { w: 19, h: 19 }, analysisRevision: ev.analysisRevision,
+  });
+  assert.equal(r.valid, false);
+  assert.ok(r.violations.some((x) => x.code === 'FABRICATED_NUMBER'));
+  assert.ok(r.violations.some((x) => x.code === 'FABRICATED_COORD'));
 });

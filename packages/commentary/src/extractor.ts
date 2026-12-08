@@ -27,6 +27,7 @@ export interface ExtractEvidenceOptions {
   game: Game;
   nodeId?: string;
   docEpoch?: number;
+  stamp?: { bootId: string; docEpoch: number; rev: number };
   minVisits?: number;
   /** 用于缺 before/after 或需要 ownership 时的按需补算；不传则只读缓存 */
   engine?: EvidenceEngine;
@@ -117,22 +118,22 @@ export async function extractAnalysisEvidence(options: ExtractEvidenceOptions): 
   const needsAfter = !after || (options.requireOwnership === true && !after.ownership);
 
   if (fillMissing && engine) {
-    if (needsBefore) {
-      before = await engine.analyze(game.exportPosition(beforeNode), {
+    const fill = async (node: GameNode): Promise<Evaluation> => {
+      const startRevision = game.analysisRevision;
+      const ev = await engine.analyze(game.exportPosition(node), {
         maxVisits: options.maxVisits ?? 200,
         topN: options.topN ?? 5,
         includeOwnership: true,
         analysisPVLen: 8,
       });
-    }
-    if (needsAfter) {
-      after = await engine.analyze(game.exportPosition(afterNode), {
-        maxVisits: options.maxVisits ?? 200,
-        topN: options.topN ?? 5,
-        includeOwnership: true,
-        analysisPVLen: 8,
-      });
-    }
+      if (game.analysisRevision !== startRevision || !game.getNode(node.id)) {
+        throw new EvidenceExtractionError('STALE_REVISION', '补算期间棋局分析版本已变化，拒绝采信旧结果');
+      }
+      game.evalCache.setIf(node.id, ev, () => game.analysisRevision === startRevision);
+      return ev;
+    };
+    if (needsBefore) before = await fill(beforeNode);
+    if (needsAfter) after = await fill(afterNode);
   }
 
   const limitations: string[] = [];
@@ -169,9 +170,11 @@ export async function extractAnalysisEvidence(options: ExtractEvidenceOptions): 
     schemaVersion: 1,
     gameId: game.info.extra?.GN?.[0] || game.info.name || 'local',
     nodeId: afterNode.id,
+    boardSize: { ...game.info.size },
     gameRevision: game.version,
     analysisRevision: game.analysisRevision,
     ...(docEpoch !== undefined ? { docEpoch } : {}),
+    ...(options.stamp ? { stamp: options.stamp } : {}),
     moveNumber,
     player: afterNode.move.color,
     actualMoveGtp,

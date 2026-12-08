@@ -9,6 +9,7 @@ import { DEFAULT_LIVE, LiveAnalysisController, type LiveOptions } from './live-a
 import { DEFAULT_LIVE_VIEW, createGoRpcHost, type GoRpcHost } from './rpc/host';
 import type { GameLibrary } from './library';
 import type { DeployService } from './deploy-service';
+import { CommentaryService } from './commentary-service';
 
 export interface GameServiceOptions {
   engine: KataGoEngine;
@@ -31,6 +32,7 @@ export class GoGameService {
   readonly game: Game;
   readonly engine: KataGoEngine;
   readonly coach: GoCoachTools;
+  readonly commentary: CommentaryService;
   readonly live: LiveAnalysisController;
   readonly rpc: GoRpcHost;
 
@@ -39,7 +41,9 @@ export class GoGameService {
       ?? (options.sgf ? Game.fromSgf(options.sgf) : Game.create({ komi: options.komi ?? 7.5 }));
     this.engine = options.engine;
     const liveOptions: LiveOptions = { ...DEFAULT_LIVE, ...(options.live ?? {}) };
-    this.coach = createGoCoachTools({ game: this.game, engine: this.engine, defaults: options.coach });
+    this.commentary = new CommentaryService(this.game, this.engine);
+    this.coach = createGoCoachTools({ game: this.game, engine: this.engine, defaults: options.coach, commentary: this.commentary });
+    this.commentary.setVariationApplier((input) => this.coach.call('apply_variation_branch', input));
     this.live = new LiveAnalysisController(this.game, this.engine, liveOptions, {
       onError: options.onError,
       onReview: options.onReview,
@@ -48,6 +52,7 @@ export class GoGameService {
       game: this.game,
       engine: this.engine,
       coach: this.coach,
+      commentary: this.commentary,
       live: this.live,
       liveOptions: { ...DEFAULT_LIVE_VIEW, ...liveOptions },
       autoAnalyze: options.autoAnalyze !== false,

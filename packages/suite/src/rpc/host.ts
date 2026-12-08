@@ -15,6 +15,7 @@ import type { GoCoachTools } from '@gosoul/coach';
 import type { GameLibrary } from '../library';
 import type { DeployService } from '../deploy-service';
 import { ReviewReportError, ReviewReportService } from '../review-report';
+import type { CommentaryService } from '../commentary-service';
 import {
   fail, ok, type GoRpcEvent, type GoRpcRequest, type GoRpcResponse, type RpcPollHostLike,
 } from '@gosoul/dsh-adapter';
@@ -25,6 +26,8 @@ import type {
   RequestAnalysisResult, ReviewPayload, SetAutoAnalyzePayload, SetInfoPayload, SetInfoResult,
   SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
   ReviewReportPayload, CancelReviewReportPayload, ReviewReportResult,
+  CommentaryExplainMovePayload, CommentaryExplainResultPayload, CommentaryExplainGamePayload, CommentaryExplainGameResultPayload,
+  CommentaryFollowUpPayload, CommentaryFollowUpResultPayload, CommentaryApplyPvPayload,
 } from './protocol';
 
 /** 宿主实时分析控制器的结构（LiveAnalysisController 实现它；单测可传假实现） */
@@ -58,6 +61,8 @@ export interface GoRpcHostOptions {
   library?: GameLibrary;
   /** 一键部署门面；不传时 deploy* 方法明确报不可用 */
   deploy?: DeployService;
+  /** Commentary 服务；不传时 commentary* 方法明确报不可用 */
+  commentary?: CommentaryService;
 }
 
 interface Waiter {
@@ -85,6 +90,7 @@ export class GoRpcHost implements RpcPollHostLike {
   private readonly backendLabel?: string;
   private readonly library?: GameLibrary;
   private readonly deploy?: DeployService;
+  private readonly commentary?: CommentaryService;
   private readonly bootId = randomUUID();
   private docEpoch = 0;
   private replacing = false;
@@ -116,6 +122,8 @@ export class GoRpcHost implements RpcPollHostLike {
     this.backendLabel = options.backendLabel;
     this.library = options.library;
     this.deploy = options.deploy;
+    this.commentary = options.commentary;
+    this.commentary?.setDocEpochProvider(() => this.docEpoch);
     this.maxEvents = options.maxEvents ?? 500;
     this.maxSeenRequests = options.maxSeenRequests ?? 2000;
     this.reviewReportService = new ReviewReportService({
@@ -210,6 +218,22 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'tsumegoPackList': return await this.tsumegoPackList(request.requestId);
         case 'tsumegoPackInstall': return await this.tsumegoPackInstall(request.requestId, payload as unknown as { manifestJson?: string; pack?: TsumegoPackManifest; allowUnverified?: boolean });
         case 'tsumegoPackLoad': return await this.tsumegoPackLoad(request.requestId, payload as unknown as { id: string });
+        case 'commentaryExplainMove': {
+          if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+          return ok(request.requestId, await this.commentary.explainMove(payload as unknown as CommentaryExplainMovePayload) satisfies CommentaryExplainResultPayload);
+        }
+        case 'commentaryExplainGame': {
+          if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+          return ok(request.requestId, await this.commentary.explainGame(payload as unknown as CommentaryExplainGamePayload) satisfies CommentaryExplainGameResultPayload);
+        }
+        case 'commentaryFollowUp': {
+          if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+          return ok(request.requestId, await this.commentary.followUp(payload as unknown as CommentaryFollowUpPayload) satisfies CommentaryFollowUpResultPayload);
+        }
+        case 'commentaryApplyPv': {
+          if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+          return ok(request.requestId, await this.commentary.applyPv(payload as unknown as CommentaryApplyPvPayload));
+        }
         default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
       }
     } catch (error) {

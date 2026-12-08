@@ -15,6 +15,8 @@
     "@gosoul/board-ui": "*",
     "@gosoul/dsh-adapter": "*",
     "@gosoul/deploy": "*",
-    "@gosoul/kifu-adapter": "*"
+    "@gosoul/kifu-adapter": "*",
+    "@gosoul/commentary": "*",
+    "@gosoul/llm-adapter": "*"
   }
 }

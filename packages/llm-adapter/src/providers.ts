@@ -25,10 +25,19 @@ const withTimeout = async <T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs
   finally { if (timer) clearTimeout(timer); }
 };
 
+const redact = (text: string): string => text
+  .replace(/key=[^&\s]+/gi, 'key=***')
+  .replace(/api[_-]?key["']?\s*[:=]\s*["']?[^\s,"']+/gi, 'apiKey=***');
+
 const postJson = async (url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): Promise<unknown> => {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+  let res: Response;
+  try {
+    res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+  } catch (e) {
+    throw new LlmError('NETWORK_ERROR', redact(e instanceof Error ? e.message : String(e)), 0);
+  }
   const text = await res.text();
-  if (!res.ok) throw new LlmError('HTTP_ERROR', `LLM HTTP ${res.status}: ${text.slice(0, 300)}`, 0);
+  if (!res.ok) throw new LlmError('HTTP_ERROR', redact(`LLM HTTP ${res.status}: ${text.slice(0, 300)}`), 0);
   try { return JSON.parse(text); } catch { throw new LlmError('BAD_JSON_RESPONSE', 'LLM 响应不是 JSON', 0); }
 };
 
@@ -43,6 +52,9 @@ abstract class RetryingProvider implements LlmProvider {
 
   protected abstract call(request: LlmRequest, signal: AbortSignal): Promise<string>;
 
+  /** 允许 Provider 在重试前调整请求形态（例如去掉不兼容的 response_format）。 */
+  protected beforeRetry(_error: unknown, _attempt: number): void {}
+
   async completeStructured<T>(request: LlmRequest, validate: (raw: unknown) => T): Promise<LlmResponse<T>> {
     const timeoutMs = this.config.timeoutMs ?? 20_000;
     let last: unknown;
@@ -53,6 +65,7 @@ abstract class RetryingProvider implements LlmProvider {
         return { value, raw: text, provider: this.name, model: this.model, attempts: attempt + 1 };
       } catch (e) {
         last = e;
+        this.beforeRetry(e, attempt);
         if (attempt === 1) break;
       }
     }
@@ -62,7 +75,14 @@ abstract class RetryingProvider implements LlmProvider {
 
 export class OpenAICompatibleProvider extends RetryingProvider {
   readonly name = 'openai' as const;
+  private dropJsonMode = false;
   constructor(config: LlmConfig) { super(config, 'gpt-4o-mini'); }
+
+  protected override beforeRetry(error: unknown, _attempt: number): void {
+    if (this.config.jsonMode !== false && !this.dropJsonMode && error instanceof LlmError && error.code === 'HTTP_ERROR' && /HTTP 400/.test(error.message)) {
+      this.dropJsonMode = true;
+    }
+  }
 
   protected async call(request: LlmRequest, signal: AbortSignal): Promise<string> {
     if (!this.config.baseUrl) throw new LlmError('MISSING_BASE_URL', 'OpenAI-compatible 需要 baseUrl');
@@ -76,7 +96,7 @@ export class OpenAICompatibleProvider extends RetryingProvider {
       temperature: request.temperature ?? 0.2,
       max_tokens: request.maxTokens ?? 1800,
     };
-    if (this.config.jsonMode !== false) body.response_format = { type: 'json_object' };
+    if (this.config.jsonMode !== false && !this.dropJsonMode) body.response_format = { type: 'json_object' };
     const json = await postJson(url, { authorization: `Bearer ${this.config.apiKey ?? ''}` }, body, signal);
     const content = (json as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content;
     if (typeof content !== 'string') throw new LlmError('BAD_PROVIDER_RESPONSE', 'OpenAI-compatible 响应缺少 choices[0].message.content');
@@ -116,7 +136,7 @@ export class GoogleGeminiProvider extends RetryingProvider {
     const json = await postJson(url, {}, {
       contents: [{ parts: [{ text: request.prompt }] }],
       ...(request.system ? { systemInstruction: { parts: [{ text: request.system }] } } : {}),
-      generationConfig: { temperature: request.temperature ?? 0.2, maxOutputTokens: request.maxTokens ?? 1800 },
+      generationConfig: { temperature: request.temperature ?? 0.2, maxOutputTokens: request.maxTokens ?? 1800, responseMimeType: 'application/json' },
     }, signal);
     const parts = (json as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates?.[0]?.content?.parts;
     const content = parts?.map((p) => p.text ?? '').join('') ?? '';

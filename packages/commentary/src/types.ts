@@ -48,6 +48,9 @@ export interface AnalysisEvidence {
   gameRevision: number;
   analysisRevision: number;
   docEpoch?: number;
+  boardSize: { w: number; h: number };
+  /** 宿主快照戳；Phase 3 的 RPC 应尽量填 */
+  stamp?: { bootId: string; docEpoch: number; rev: number };
   moveNumber: number;
   player: 'B' | 'W';
   actualMoveGtp: string;

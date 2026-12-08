@@ -8,6 +8,7 @@
 import type { Color, Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
 import type { EngineState } from '@gosoul/engine';
 import type { EvaluationReport, ReviewUiReportPayload } from '@gosoul/evaluator';
+import type { CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
 import type { GoRpcEvent, GoRpcRequest, GoRpcResponse } from '@gosoul/dsh-adapter';
 
 export type { GoRpcEvent, GoRpcRequest, GoRpcResponse };
@@ -49,7 +50,11 @@ export type GoRpcMethod =
   | 'deployInstall'
   | 'tsumegoPackList'
   | 'tsumegoPackInstall'
-  | 'tsumegoPackLoad';
+  | 'tsumegoPackLoad'
+  | 'commentaryExplainMove'
+  | 'commentaryExplainGame'
+  | 'commentaryFollowUp'
+  | 'commentaryApplyPv';
 
 export interface SnapshotStamp {
   bootId: string;
@@ -217,4 +222,49 @@ export interface ReviewProgressEventPayload {
   phase: 'analysis' | 'supplement' | 'done';
   done: number;
   total: number;
+}
+
+
+export interface CommentaryExplainMovePayload {
+  nodeId?: string;
+  docEpoch?: number;
+  fillMissing?: boolean;
+  minVisits?: number;
+}
+
+export interface CommentaryExplainResultPayload {
+  task: CommentaryTask;
+  result?: CommentaryResult;
+  validation: EvidenceValidationResult;
+  error?: string;
+}
+
+export interface CommentaryExplainGamePayload {
+  report?: EvaluationReport;
+  docEpoch?: number;
+  maxKeyMoves?: number;
+}
+
+export interface CommentaryExplainGameResultPayload {
+  moves: CommentaryExplainResultPayload[];
+}
+
+export interface CommentaryFollowUpPayload {
+  nodeId: string;
+  analysisRevision: number;
+  docEpoch?: number;
+  priorSummary: string;
+  question: string;
+}
+
+export interface CommentaryFollowUpResultPayload {
+  answer: string;
+  task: CommentaryTask;
+}
+
+export interface CommentaryApplyPvPayload {
+  nodeId: string;
+  candidateGtp: string;
+  analysisRevision: number;
+  docEpoch?: number;
 }

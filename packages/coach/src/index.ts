@@ -2,7 +2,7 @@ export { TOOL_DEFINITIONS, type ToolDefinition } from './schemas';
 export { validateArgs, type Schema } from './validate';
 export {
   createGoCoachTools, parseMoveTokens, toolResultToText,
-  type GoCoachTools, type CoachDeps, type CoachDefaults, type ToolContext, type ToolResult, type ReviewProgress,
+  type GoCoachTools, type CoachDeps, type CoachDefaults, type CommentaryServiceLike, type ToolContext, type ToolResult, type ReviewProgress,
 } from './tools';
 export {
   THRESHOLDS, QUALITY_RULES, SEVERITY_LABEL, classify, computeLoss, computeLosses, pickKeyMoves, keyMoveReasons, summarizeSides,
