@@ -58,6 +58,7 @@ export class CommentaryEngine {
       analysisRevision: this.game.analysisRevision,
       ...(options.docEpoch !== undefined ? { docEpoch: options.docEpoch } : {}),
       minVisits: options.minVisits ?? 10,
+      evalCache: this.game.evalCache,
     };
     const issue = classifyMoveIssue({ evidence, ...(options.phase ? { phase: options.phase } : {}) });
     const strategic = analyzeStrategicContext(evidence);

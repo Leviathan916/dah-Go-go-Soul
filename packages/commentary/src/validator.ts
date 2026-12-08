@@ -1,4 +1,4 @@
-import { gtpToPoint, type BoardSize, type Color } from '@gosoul/core';
+import { gtpToPoint, type BoardSize, type Color, type Evaluation } from '@gosoul/core';
 import {
   STANDARD_DISCLAIMER,
   type AnalysisEvidence,
@@ -18,6 +18,8 @@ export interface EvidenceExpectation {
   docEpoch?: number;
   /** 低于此访问数不阻断，但会标记 LOW_VISITS */
   minVisits?: number;
+  /** 宿主可直接传 Game.evalCache，独立验证目标节点确有有效评估 */
+  evalCache?: { get(nodeId: string): Evaluation | undefined };
 }
 
 const ok = (violations: EvidenceViolation[]): EvidenceValidationResult => ({
@@ -71,6 +73,15 @@ export function validateEvidence(evidence: AnalysisEvidence, expected: EvidenceE
         violations.push(v('ILLEGAL_PV_MOVE', `候选 ${cand.gtp} 的 PV 含非法坐标 ${move}`, true));
         break;
       }
+    }
+  }
+
+  if (expected.evalCache) {
+    const cached = expected.evalCache.get(evidence.nodeId);
+    if (!cached && evidence.after) {
+      violations.push(v('EVAL_CACHE_MISSING', `目标节点 ${evidence.nodeId} 在 EvalCache 中没有有效评估`));
+    } else if (cached && evidence.after && (cached.metadata.rules !== evidence.after.rules || cached.metadata.komi !== evidence.after.komi)) {
+      violations.push(v('EVAL_CACHE_CONFIG_MISMATCH', 'EvalCache 评估的规则/贴目与证据不一致'));
     }
   }
 
