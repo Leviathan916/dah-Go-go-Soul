@@ -1,0 +1,185 @@
+import type { CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
+import type { ReviewUiReportPayload } from '@gosoul/evaluator';
+import { THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
+
+export interface CommentaryPanelProps {
+  React: typeof import('react');
+  h: typeof import('react').createElement;
+  currentNodeId: string;
+  currentTurn: number;
+  currentRevision: number;
+  docEpoch?: number;
+  report: {
+    report: ReviewUiReportPayload['report'];
+  } | null;
+  onCall: (type: string, payload?: unknown) => Promise<unknown>;
+  onJumpToTurn: (turn: number) => void;
+}
+
+interface ExplainResult {
+  task: CommentaryTask;
+  result?: CommentaryResult;
+  validation: EvidenceValidationResult;
+  error?: string;
+}
+
+interface GameResult {
+  moves: ExplainResult[];
+}
+
+const fmt = (n: number, d = 1): string => Number(n).toFixed(d).replace(/\.0$/, '');
+
+export function CommentaryPanel(props: CommentaryPanelProps) {
+  const { React, h, report, onCall, onJumpToTurn } = props;
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [single, setSingle] = React.useState<ExplainResult | null>(null);
+  const [game, setGame] = React.useState<GameResult | null>(null);
+  const [question, setQuestion] = React.useState('');
+  const [answer, setAnswer] = React.useState('');
+  const [pvMode, setPvMode] = React.useState<'actual' | 'ai'>('actual');
+  const [title, setTitle] = React.useState('');
+  const seq = React.useRef(0);
+
+  const start = (): number => { const n = ++seq.current; setLoading(true); setError(''); return n; };
+  const finish = (n: number): boolean => { if (seq.current !== n) return false; setLoading(false); return true; };
+
+  const explainCurrent = async (): Promise<void> => {
+    const n = start();
+    try {
+      const res = await onCall('commentaryExplainMove', {
+        nodeId: props.currentNodeId,
+        ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
+      }) as ExplainResult;
+      if (!finish(n)) return;
+      setSingle(res);
+      setAnswer('');
+      setTitle(`当前手 · 第 ${res.task.evidence.moveNumber} 手`);
+    } catch (e) {
+      if (!finish(n)) return;
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const explainGame = async (): Promise<void> => {
+    if (!report) { setError('先生成复盘报告，再生成整盘关键手讲解。'); return; }
+    const n = start();
+    try {
+      const res = await onCall('commentaryExplainGame', {
+        report: report.report,
+        ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
+        maxKeyMoves: 8,
+      }) as GameResult;
+      if (!finish(n)) return;
+      setGame(res);
+      setSingle(null);
+      setTitle(`整盘关键手 · ${res.moves.length} 手`);
+    } catch (e) {
+      if (!finish(n)) return;
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const cancel = (): void => { seq.current++; setLoading(false); setError('已取消当前等待'); };
+
+  const ask = async (): Promise<void> => {
+    if (!single || !question.trim()) return;
+    const n = start();
+    try {
+      const res = await onCall('commentaryFollowUp', {
+        nodeId: single.task.evidence.nodeId,
+        analysisRevision: single.task.evidence.analysisRevision,
+        ...(single.task.evidence.docEpoch !== undefined ? { docEpoch: single.task.evidence.docEpoch } : {}),
+        priorSummary: [...single.task.facts, ...(single.result ? [single.result.explanation.observation] : [])].join('\n'),
+        question: question.trim(),
+      }) as { answer: string };
+      if (!finish(n)) return;
+      setAnswer(res.answer);
+    } catch (e) {
+      if (!finish(n)) return;
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const apply = async (): Promise<void> => {
+    if (!single) return;
+    const gtp = single.result?.recommendedMove ?? single.task.evidence.recommendedMoveGtp;
+    if (!gtp) { setError('当前讲解没有可写入的推荐着法。'); return; }
+    if (typeof window !== 'undefined' && !window.confirm(`把 ${gtp} 的 AI 变化写入当前分支持续讨论？`)) return;
+    const n = start();
+    try {
+      await onCall('commentaryApplyPv', {
+        nodeId: single.task.evidence.nodeId,
+        candidateGtp: gtp,
+        analysisRevision: single.task.evidence.analysisRevision,
+        ...(single.task.evidence.docEpoch !== undefined ? { docEpoch: single.task.evidence.docEpoch } : {}),
+      });
+      if (finish(n)) setError('已写入变化树。');
+    } catch (e) {
+      if (!finish(n)) return;
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const renderEvidence = (item: ExplainResult): any => {
+    const ev = item.task.evidence;
+    const cand = item.result?.recommendedMove
+      ? ev.candidates.find((c) => c.gtp === item.result!.recommendedMove)
+      : ev.candidates[0];
+    const pv = pvMode === 'ai' ? (cand?.pv ?? []) : [];
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 11, opacity: 0.8 } },
+        h('span', null, `第 ${ev.moveNumber} 手 · ${ev.player === 'B' ? '黑' : '白'} ${ev.actualMoveGtp}`),
+        h('span', null, `置信度 ${item.task.confidence}`),
+        h('span', null, `证据 ${item.validation.valid ? '通过' : '未通过'}`),
+        item.error ? h('span', { style: { color: '#fbbf24' } }, item.error) : null),
+      h('div', { style: { fontSize: 12, lineHeight: 1.6, whiteSpace: 'pre-wrap' } },
+        (item.result ? [
+          `观察：${item.result.explanation.observation}`,
+          `棋理：${item.result.explanation.reasoning}`,
+          `另选：${item.result.explanation.alternative}`,
+          `要点：${item.result.explanation.teachingPoint}`,
+        ] : item.task.facts).join('\n')),
+      item.task.inferences.length > 0 ? h('div', { style: { fontSize: 11, opacity: 0.78 } }, `推论：${item.task.inferences.join(' ')}`) : null,
+      item.task.limitations.length > 0 ? h('div', { style: { fontSize: 10, opacity: 0.6 } }, `局限：${item.task.limitations.join(' ')}`) : null,
+      h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
+        h('button', { type: 'button', style: miniButton, onClick: () => onJumpToTurn(ev.moveNumber) }, '跳到这手'),
+        h('button', { type: 'button', style: miniButton, onClick: () => setPvMode(pvMode === 'actual' ? 'ai' : 'actual') }, pvMode === 'ai' ? '看实战' : '看 AI 变化'),
+        pvMode === 'ai' ? h('span', { style: { fontSize: 11, opacity: 0.8 } }, pv.length ? pv.join(' → ') : '无 PV') : null,
+        h('button', { type: 'button', style: primaryButton, onClick: () => void apply() }, '写入变化树')));
+  };
+
+  const renderCompact = (item: ExplainResult, idx: number): any => h('button', {
+    key: `${item.task.evidence.nodeId}-${idx}`, type: 'button',
+    onClick: () => { setSingle(item); setAnswer(''); setTitle(`第 ${item.task.evidence.moveNumber} 手`); onJumpToTurn(item.task.evidence.moveNumber); },
+    style: { textAlign: 'left', padding: '7px 8px', borderRadius: 7, border: `1px solid ${THEME_TOKENS.border}`, background: 'rgba(2,6,23,0.35)', color: 'inherit', cursor: 'pointer', fontSize: 11 },
+  }, `第 ${item.task.evidence.moveNumber} 手 · ${item.task.severity} · ${item.task.topic}`);
+
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+    h('div', { style: { ...glassCard, padding: 9, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+      h('button', { type: 'button', style: primaryButton, disabled: loading, onClick: () => void explainCurrent() }, loading ? '取证中…' : '讲解当前手'),
+      h('button', { type: 'button', style: miniButton, disabled: loading || !report, onClick: () => void explainGame() }, '整盘关键手'),
+      loading ? h('button', { type: 'button', style: miniButton, onClick: cancel }, '取消') : null,
+      h('span', { style: { flex: 1 } }),
+      h('span', { style: { fontSize: 10, opacity: 0.55 } }, '异步 · 不阻塞分析')),
+    title ? h('div', { style: { fontSize: 12, color: THEME_TOKENS.accent, fontWeight: 600 } }, title) : null,
+    error ? h('div', { style: { fontSize: 12, color: error.startsWith('已') ? '#86efac' : '#fca5a5' } }, error) : null,
+    game && game.moves.length > 0 ? h('div', { style: { ...glassCard, padding: 8 } },
+      h('div', { style: { fontSize: 11, opacity: 0.7, marginBottom: 5 } }, '关键手讲解'),
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflowY: 'auto' } },
+        ...game.moves.map((m, i) => renderCompact(m, i)))) : null,
+    single ? h('div', { style: { ...glassCard, padding: 9 } }, renderEvidence(single)) : null,
+    single ? h('div', { style: { ...glassCard, padding: 9, display: 'flex', flexDirection: 'column', gap: 6 } },
+      h('div', { style: { fontSize: 11, opacity: 0.7 } }, '追问（只基于当前证据）'),
+      h('div', { style: { display: 'flex', gap: 6 } },
+        h('input', {
+          value: question, placeholder: '例如：这手为什么不走一选？',
+          onChange: (e: { target: { value: string } }) => setQuestion(e.target.value),
+          onKeyDown: (e: { key: string }) => { if (e.key === 'Enter') void ask(); },
+          style: { flex: 1, minHeight: 34, borderRadius: 7, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: 'inherit', padding: '0 8px', fontSize: 12 },
+        }),
+        h('button', { type: 'button', style: miniButton, disabled: loading || !question.trim(), onClick: () => void ask() }, '追问')),
+      answer ? h('div', { style: { fontSize: 12, opacity: 0.9, whiteSpace: 'pre-wrap' } }, answer) : null) : null,
+    !single && !game ? h('div', { style: { fontSize: 12, opacity: 0.65, lineHeight: 1.6 } },
+      '先跑当前手或整盘关键手。无 LLM 配置时也会显示真实证据与确定性 facts/PV；不会伪造胜率或目差。') : null);
+}

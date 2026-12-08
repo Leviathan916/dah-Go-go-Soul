@@ -27,7 +27,7 @@ import type {
   SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
   ReviewReportPayload, CancelReviewReportPayload, ReviewReportResult,
   CommentaryExplainMovePayload, CommentaryExplainResultPayload, CommentaryExplainGamePayload, CommentaryExplainGameResultPayload,
-  CommentaryFollowUpPayload, CommentaryFollowUpResultPayload, CommentaryApplyPvPayload,
+  CommentaryFollowUpPayload, CommentaryFollowUpResultPayload, CommentaryApplyPvPayload, CommentaryLlmConfigPayload, CommentaryLlmConfigResult,
 } from './protocol';
 
 /** 宿主实时分析控制器的结构（LiveAnalysisController 实现它；单测可传假实现） */
@@ -233,6 +233,14 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'commentaryApplyPv': {
           if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
           return ok(request.requestId, await this.commentary.applyPv(payload as unknown as CommentaryApplyPvPayload));
+        }
+        case 'commentaryLlmConfig': {
+          if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
+          const p = payload as unknown as CommentaryLlmConfigPayload;
+          if (p.action === 'get') return ok(request.requestId, { action: 'get', config: this.commentary.getLlmConfig() } satisfies CommentaryLlmConfigResult);
+          if (p.action === 'set') return ok(request.requestId, { action: 'set', config: this.commentary.saveLlmConfig(p) } satisfies CommentaryLlmConfigResult);
+          if (p.action === 'test') return ok(request.requestId, { action: 'test', result: await this.commentary.testLlm() } satisfies CommentaryLlmConfigResult);
+          return fail(request.requestId, 'BAD_REQUEST', 'action 必须是 get/set/test');
         }
         default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
       }

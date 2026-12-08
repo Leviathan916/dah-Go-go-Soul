@@ -13,7 +13,8 @@ import {
   type CommentaryTask,
   type EvidenceValidationResult,
 } from '@gosoul/commentary';
-import { loadLlmConfig, createLlmProvider, type LlmProvider } from '@gosoul/llm-adapter';
+import { DEFAULT_LLM_CONFIG_PATH, loadLlmConfig, saveLlmConfig, createLlmProvider, type LlmProvider, type LlmConfig } from '@gosoul/llm-adapter';
+import { unlinkSync } from 'node:fs';
 
 export interface CommentaryExplainPayload {
   nodeId?: string;
@@ -48,6 +49,14 @@ export interface CommentaryApplyPvPayload {
   candidateGtp: string;
   analysisRevision: number;
   docEpoch?: number;
+}
+
+export interface CommentaryLlmPublicConfig {
+  provider: string;
+  baseUrl?: string;
+  model?: string;
+  enabled: boolean;
+  hasKey: boolean;
 }
 
 export type VariationApplier = (input: {
@@ -93,6 +102,56 @@ export class CommentaryService {
 
   setVariationApplier(applier: VariationApplier): void { this.applyVariation = applier; }
   setDocEpochProvider(provider: () => number): void { this.docEpochProvider = provider; }
+
+  getLlmConfig(): CommentaryLlmPublicConfig {
+    const cfg = loadLlmConfig();
+    if (!cfg) return { provider: 'none', enabled: false, hasKey: false };
+    return {
+      provider: cfg.provider,
+      ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+      ...(cfg.model ? { model: cfg.model } : {}),
+      enabled: cfg.provider !== 'mock',
+      hasKey: Boolean(cfg.apiKey),
+    };
+  }
+
+  saveLlmConfig(payload: { provider?: string; baseUrl?: string; model?: string; apiKey?: string; timeoutMs?: number }): CommentaryLlmPublicConfig {
+    if (payload.provider === 'none') {
+      try { unlinkSync(DEFAULT_LLM_CONFIG_PATH); } catch { /* 不存在 */ }
+      this.llm = null;
+      return { provider: 'none', enabled: false, hasKey: false };
+    }
+    const provider = payload.provider;
+    if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'gemini') {
+      throw new CommentaryServiceError('INVALID_PROVIDER', 'provider 必须是 openai/anthropic/gemini/none');
+    }
+    const prev = loadLlmConfig();
+    const cfg: LlmConfig = {
+      provider,
+      ...(payload.baseUrl ?? prev?.baseUrl ? { baseUrl: payload.baseUrl ?? prev?.baseUrl } : {}),
+      ...(payload.model ?? prev?.model ? { model: payload.model ?? prev?.model } : {}),
+      ...(payload.apiKey ?? prev?.apiKey ? { apiKey: payload.apiKey ?? prev?.apiKey } : {}),
+      ...(payload.timeoutMs ?? prev?.timeoutMs ? { timeoutMs: payload.timeoutMs ?? prev?.timeoutMs } : {}),
+    };
+    saveLlmConfig(cfg);
+    this.llm = undefined;
+    return this.getLlmConfig();
+  }
+
+  async testLlm(): Promise<{ ok: boolean; provider: string; model?: string; message: string }> {
+    this.llm = undefined;
+    const provider = this.getLlm();
+    if (!provider) return { ok: false, provider: 'none', message: '没有可用的 LLM 配置' };
+    try {
+      const res = await provider.completeStructured({ prompt: '只输出 JSON：{"ok":true}', maxTokens: 20 }, (raw) => {
+        if (typeof raw !== 'object' || raw === null) throw new Error('不是 JSON 对象');
+        return raw as { ok: boolean };
+      });
+      return { ok: res.value.ok === true, provider: provider.name, model: provider.model, message: '连接成功' };
+    } catch (e) {
+      return { ok: false, provider: provider.name, model: provider.model, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
   private currentDocEpoch(): number | undefined { return this.docEpochProvider?.(); }
 
   private getLlm(): LlmProvider | null {

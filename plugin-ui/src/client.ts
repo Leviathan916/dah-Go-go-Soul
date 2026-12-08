@@ -17,6 +17,7 @@ import { HomePage } from './home-page';
 import { LibraryPage, type LibraryEntryItem } from './library-page';
 import { MinePage } from './mine-page';
 import { TsumegoPage } from './tsumego-page';
+import { CommentaryPanel } from './commentary-panel';
 import { ENGINE_LABEL, ENGINE_TONE, THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
 
 declare global {
@@ -160,7 +161,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         return renderBoardSvg(state).replace(/<rect class="gb-wood"[^>]*\/>/, '');
       }
 
-      function subTabBtn(id: 'analysis' | 'report' | 'notes', label: string, current: string, set: (v: 'analysis' | 'report' | 'notes') => void) {
+      function subTabBtn(id: 'analysis' | 'report' | 'notes' | 'commentary', label: string, current: string, set: (v: 'analysis' | 'report' | 'notes' | 'commentary') => void) {
         return h('button', {
           type: 'button', onClick: () => set(id),
           style: {
@@ -191,7 +192,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [deployBusy, setDeployBusy] = React.useState(false);
 
         const [mode, setMode] = React.useState<Mode>('review');
-        const [reviewTab, setReviewTab] = React.useState<'analysis' | 'report' | 'notes'>('analysis');
+        const [reviewTab, setReviewTab] = React.useState<'analysis' | 'report' | 'notes' | 'commentary'>('analysis');
         const [auto, setAuto] = React.useState(true);
         const [error, setError] = React.useState('');
         const [message, setMessage] = React.useState('');
@@ -943,7 +944,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             h('div', { style: { display: 'flex', borderBottom: THEME_TOKENS.border } },
               subTabBtn('analysis', '推荐', reviewTab, setReviewTab),
               subTabBtn('report', '复盘报告', reviewTab, setReviewTab),
-              subTabBtn('notes', '笔记与分支', reviewTab, setReviewTab)),
+              subTabBtn('notes', '笔记与分支', reviewTab, setReviewTab),
+              subTabBtn('commentary', 'AI 讲解', reviewTab, setReviewTab)),
             reviewTab === 'analysis'
               ? renderAnalysisTab()
               : reviewTab === 'report'
@@ -958,7 +960,18 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                     buttonStyle: miniButton,
                     primaryButtonStyle: primaryButton,
                   })
-                : renderNotesTab()));
+                : reviewTab === 'notes'
+                  ? renderNotesTab()
+                  : h(CommentaryPanel, {
+                      React, h,
+                      currentNodeId: snap.currentId,
+                      currentTurn: snap.moveNumber,
+                      currentRevision: analysisRevision,
+                      ...(gameRef.current?.stamp?.docEpoch !== undefined ? { docEpoch: gameRef.current.stamp.docEpoch } : {}),
+                      report: reportResult ? { report: reportResult.report } : null,
+                      onCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
+                      onJumpToTurn: jumpToTurn,
+                    })));
         };
 
         const renderActivePage = () => {
@@ -992,7 +1005,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
           if (page === 'mine') {
             return h(MinePage, {
-              h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty,
+              React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty,
+              onLlmCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
               onKomiChange: (v) => { setKomiDraft(v); setDirty(true); },
               onRulesChange: (v) => { setRulesDraft(v); setDirty(true); },
               onApplyRules: () => void applySettings(),

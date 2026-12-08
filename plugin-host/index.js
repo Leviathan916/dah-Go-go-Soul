@@ -6171,6 +6171,14 @@ var GoRpcHost = class {
           if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
           return ok(request2.requestId, await this.commentary.applyPv(payload));
         }
+        case "commentaryLlmConfig": {
+          if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
+          const p = payload;
+          if (p.action === "get") return ok(request2.requestId, { action: "get", config: this.commentary.getLlmConfig() });
+          if (p.action === "set") return ok(request2.requestId, { action: "set", config: this.commentary.saveLlmConfig(p) });
+          if (p.action === "test") return ok(request2.requestId, { action: "test", result: await this.commentary.testLlm() });
+          return fail2(request2.requestId, "BAD_REQUEST", "action \u5FC5\u987B\u662F get/set/test");
+        }
         default:
           return fail2(request2.requestId, "BAD_REQUEST", `\u672A\u77E5 RPC type: ${request2.type}`);
       }
@@ -7404,7 +7412,7 @@ var GoogleGeminiProvider = class extends RetryingProvider {
 };
 
 // packages/llm-adapter/src/config.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { mkdirSync, readFileSync as readFileSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 var DEFAULT_LLM_CONFIG_PATH = join(homedir(), ".gosoul", "llm.json");
@@ -7432,6 +7440,12 @@ var envConfig = () => {
   if (process.env.GOSOUL_LLM_JSON_MODE) raw.jsonMode = process.env.GOSOUL_LLM_JSON_MODE !== "0";
   return parseLlmConfig(raw);
 };
+function saveLlmConfig(config, path11 = DEFAULT_LLM_CONFIG_PATH) {
+  const dir = path11.slice(0, path11.lastIndexOf("/"));
+  if (dir) mkdirSync(dir, { recursive: true, mode: 448 });
+  writeFileSync(path11, `${JSON.stringify(config, null, 2)}
+`, { mode: 384 });
+}
 function loadLlmConfig(path11 = DEFAULT_LLM_CONFIG_PATH) {
   let fileCfg = null;
   try {
@@ -7459,6 +7473,7 @@ function createLlmProvider(config) {
 }
 
 // packages/suite/src/commentary-service.ts
+import { unlinkSync } from "node:fs";
 var CommentaryServiceError = class extends Error {
   code;
   constructor(code2, message) {
@@ -7488,6 +7503,56 @@ var CommentaryService = class {
   }
   setDocEpochProvider(provider) {
     this.docEpochProvider = provider;
+  }
+  getLlmConfig() {
+    const cfg = loadLlmConfig();
+    if (!cfg) return { provider: "none", enabled: false, hasKey: false };
+    return {
+      provider: cfg.provider,
+      ...cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {},
+      ...cfg.model ? { model: cfg.model } : {},
+      enabled: cfg.provider !== "mock",
+      hasKey: Boolean(cfg.apiKey)
+    };
+  }
+  saveLlmConfig(payload) {
+    if (payload.provider === "none") {
+      try {
+        unlinkSync(DEFAULT_LLM_CONFIG_PATH);
+      } catch {
+      }
+      this.llm = null;
+      return { provider: "none", enabled: false, hasKey: false };
+    }
+    const provider = payload.provider;
+    if (provider !== "openai" && provider !== "anthropic" && provider !== "gemini") {
+      throw new CommentaryServiceError("INVALID_PROVIDER", "provider \u5FC5\u987B\u662F openai/anthropic/gemini/none");
+    }
+    const prev = loadLlmConfig();
+    const cfg = {
+      provider,
+      ...payload.baseUrl ?? prev?.baseUrl ? { baseUrl: payload.baseUrl ?? prev?.baseUrl } : {},
+      ...payload.model ?? prev?.model ? { model: payload.model ?? prev?.model } : {},
+      ...payload.apiKey ?? prev?.apiKey ? { apiKey: payload.apiKey ?? prev?.apiKey } : {},
+      ...payload.timeoutMs ?? prev?.timeoutMs ? { timeoutMs: payload.timeoutMs ?? prev?.timeoutMs } : {}
+    };
+    saveLlmConfig(cfg);
+    this.llm = void 0;
+    return this.getLlmConfig();
+  }
+  async testLlm() {
+    this.llm = void 0;
+    const provider = this.getLlm();
+    if (!provider) return { ok: false, provider: "none", message: "\u6CA1\u6709\u53EF\u7528\u7684 LLM \u914D\u7F6E" };
+    try {
+      const res = await provider.completeStructured({ prompt: '\u53EA\u8F93\u51FA JSON\uFF1A{"ok":true}', maxTokens: 20 }, (raw) => {
+        if (typeof raw !== "object" || raw === null) throw new Error("\u4E0D\u662F JSON \u5BF9\u8C61");
+        return raw;
+      });
+      return { ok: res.value.ok === true, provider: provider.name, model: provider.model, message: "\u8FDE\u63A5\u6210\u529F" };
+    } catch (e) {
+      return { ok: false, provider: provider.name, model: provider.model, message: e instanceof Error ? e.message : String(e) };
+    }
   }
   currentDocEpoch() {
     return this.docEpochProvider?.();
@@ -9249,7 +9314,7 @@ import { basename } from "node:path";
 
 // packages/suite/src/library.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { mkdirSync, promises as fs9, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync as mkdirSync2, promises as fs9, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
 import os4 from "node:os";
 import path9 from "node:path";
 var LibraryError = class extends Error {
@@ -9373,10 +9438,10 @@ var GameLibrary = class {
   /** 换局前的单槽自动保存；同步写，保证整局替换前落盘。 */
   autosave(sgf) {
     const dir = path9.join(this.dir, "_autosave");
-    mkdirSync(dir, { recursive: true });
+    mkdirSync2(dir, { recursive: true });
     const target = path9.join(dir, "last-replaced.sgf");
     const temp = `${target}.tmp`;
-    writeFileSync(temp, sgf, "utf8");
+    writeFileSync2(temp, sgf, "utf8");
     renameSync(temp, target);
     return target;
   }

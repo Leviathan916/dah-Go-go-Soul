@@ -54,7 +54,8 @@ export type GoRpcMethod =
   | 'commentaryExplainMove'
   | 'commentaryExplainGame'
   | 'commentaryFollowUp'
-  | 'commentaryApplyPv';
+  | 'commentaryApplyPv'
+  | 'commentaryLlmConfig';
 
 export interface SnapshotStamp {
   bootId: string;
@@ -268,3 +269,17 @@ export interface CommentaryApplyPvPayload {
   analysisRevision: number;
   docEpoch?: number;
 }
+
+export interface CommentaryLlmConfigPayload {
+  action: 'get' | 'set' | 'test';
+  provider?: string;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+  timeoutMs?: number;
+}
+
+export type CommentaryLlmConfigResult =
+  | { action: 'get'; config: import('../commentary-service').CommentaryLlmPublicConfig }
+  | { action: 'set'; config: import('../commentary-service').CommentaryLlmPublicConfig }
+  | { action: 'test'; result: { ok: boolean; provider: string; model?: string; message: string } };

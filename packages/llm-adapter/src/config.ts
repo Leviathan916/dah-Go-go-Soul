@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MockProvider } from './mock';
@@ -34,6 +34,12 @@ const envConfig = (): LlmConfig | null => {
   if (process.env.GOSOUL_LLM_JSON_MODE) raw.jsonMode = process.env.GOSOUL_LLM_JSON_MODE !== '0';
   return parseLlmConfig(raw);
 };
+
+export function saveLlmConfig(config: LlmConfig, path = DEFAULT_LLM_CONFIG_PATH): void {
+  const dir = path.slice(0, path.lastIndexOf('/'));
+  if (dir) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+}
 
 export function loadLlmConfig(path = DEFAULT_LLM_CONFIG_PATH): LlmConfig | null {
   let fileCfg: LlmConfig | null = null;

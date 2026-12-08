@@ -17,5 +17,6 @@ export {
   DEFAULT_LLM_CONFIG_PATH,
   parseLlmConfig,
   loadLlmConfig,
+  saveLlmConfig,
   createLlmProvider,
 } from './config';
