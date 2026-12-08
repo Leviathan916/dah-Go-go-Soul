@@ -68,11 +68,14 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   };
 
   const explainGame = async (): Promise<void> => {
-    if (!report) { setError('先生成复盘报告，再生成整盘关键手讲解。'); return; }
     const n = start();
     try {
+      setTitle('整盘关键手 · 正在准备复盘报告…');
+      const reportPayload = report ?? await onCall('reviewReport', { targetNodeId: props.currentNodeId }) as { report?: ReviewUiReportPayload['report'] };
+      const targetReport = report?.report ?? reportPayload?.report;
+      if (!targetReport) throw new Error('没有生成可用的复盘报告');
       const res = await onCall('commentaryExplainGame', {
-        report: report.report,
+        report: targetReport,
         ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
         maxKeyMoves: 8,
       }) as GameResult;
@@ -166,7 +169,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
     h('div', { style: { ...glassCard, padding: 9, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
       h('button', { type: 'button', style: primaryButton, disabled: loading, onClick: () => void explainCurrent() }, loading ? '取证中…' : '讲解当前手'),
-      h('button', { type: 'button', style: miniButton, disabled: loading || !report, onClick: () => void explainGame() }, '整盘关键手'),
+      h('button', { type: 'button', style: miniButton, disabled: loading, onClick: () => void explainGame() }, '整盘关键手'),
       loading ? h('button', { type: 'button', style: miniButton, onClick: cancel }, '取消') : null,
       h('span', { style: { flex: 1 } }),
       h('select', { value: depth, onChange: (e: { target: { value: string } }) => setDepth(e.target.value as CommentaryDepth), style: { minHeight: 30, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.5)', color: 'inherit', fontSize: 11 } },

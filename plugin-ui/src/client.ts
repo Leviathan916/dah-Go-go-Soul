@@ -344,8 +344,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         }, []);
 
         React.useEffect(() => {
+          // 跳转/载入新节点后，旧评估候选不能继续画在新棋盘上；等新分析事件回来再显示。
+          setEvaluation(null);
+          setEvalRevision(null);
           setPvIndex(null);
-        }, [snap?.currentId]);
+          setPreviewPv(null);
+        }, [snap?.currentId, analysisRevision]);
 
         React.useEffect(() => {
           if (!snap || !auto || mode === 'kifu' || page !== 'review') return;
