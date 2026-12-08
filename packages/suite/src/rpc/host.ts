@@ -301,7 +301,9 @@ export class GoRpcHost implements RpcPollHostLike {
     try {
       this.live?.cancelAnalysis();
       this.game.loadSgf(payload.sgf, { mode: payload.mode ?? 'lenient' });
-      return ok(requestId, this.snapshotPayload());
+      const next = this.snapshotPayload();
+      this.emit('snapshot', next);
+      return ok(requestId, next);
     } catch (error) {
       return fail(requestId, 'INVALID_SGF', error instanceof Error ? error.message : String(error));
     }

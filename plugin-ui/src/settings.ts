@@ -34,7 +34,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
     }
   }
 
-  function SettingsPage(): any {
+  function SettingsPage(owner?: { close?: () => void }): any {
     const [engine, setEngine] = React.useState<{ state: string; version?: string; model?: string; backend?: string; error?: string } | null>(null);
     const [deploy, setDeploy] = React.useState<{ status: string; message: string; version?: string; task_id?: string | null; installDir?: string; error?: string } | null>(null);
     const [entries, setEntries] = React.useState<Array<{ id: string; name: string; source: string; createdAt: string; moveCount: number; black: string; white: string }>>([]);
@@ -94,11 +94,20 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       } finally { setBusy(''); }
     };
 
+    const openWorkbench = (): void => {
+      try { owner?.close?.(); } catch { /* 设置外壳已关闭 */ }
+      deps.onOpenWorkbench();
+    };
+
     const loadEntry = async (id: string): Promise<void> => {
       setBusy(`load:${id}`);
+      setError('');
       try {
         const loaded = await call<{ sgf: string }>('libraryLoad', { id });
-        if (loaded) { await call('loadSgf', { sgf: loaded.sgf }); deps.onOpenWorkbench(); }
+        if (loaded) {
+          const result = await call('loadSgf', { sgf: loaded.sgf });
+          if (result) openWorkbench();
+        }
       } finally { setBusy(''); }
     };
 
@@ -133,7 +142,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
           engine?.error ? h('div', { style: { color: '#ffb4a8' } }, engine.error) : null),
         h('div', { style: { display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' } },
           h('button', { type: 'button', style: primary, onClick: () => void refresh() }, '刷新状态'),
-          h('button', { type: 'button', style: btn, onClick: deps.onOpenWorkbench }, '打开交互界面'))),
+          h('button', { type: 'button', style: btn, onClick: openWorkbench }, '打开交互界面'))),
 
       h('section', { style: card },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
@@ -173,5 +182,5 @@ export function createSettingsPage(deps: SettingsPageDeps) {
               h('button', { type: 'button', style: btn, disabled: busy === `del:${e.id}`, onClick: () => void removeEntry(e.id) }, '删除'))))));
   }
 
-  return function SettingsPageSafe(): any { return h(Boundary, null, h(SettingsPage)); };
+  return function SettingsPageSafe(owner?: { close?: () => void }): any { return h(Boundary, null, h(SettingsPage as any, { close: owner?.close })); };
 }
