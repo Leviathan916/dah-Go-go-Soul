@@ -30,7 +30,8 @@ test('board svg: stones, stars, coordinates, interactive hit areas only on empty
   assert.equal(count(svg, /class="gb-stone/g), 2);
   assert.equal(count(svg, /class="gb-star"/g), 5, '9×9 has 5 hoshi');
   assert.equal(count(svg, /class="gb-pt"/g), 81 - 2);
-  assert.match(svg, /<text x="\d+" y="\d+">J<\/text>/, 'column J exists, I is skipped');
+  assert.match(svg, /class="gb-wood"[^>]*style="fill:#dcb35c"/, 'wood has inline fallback fill');
+  assert.match(svg, /<text x="\d+" y="\d+"[^>]*>J<\/text>/, 'column J exists, I is skipped');
   assert.doesNotMatch(svg, />I<\/text>/);
   assert.equal(count(renderBoardSvg(state({ interactive: false })), /class="gb-pt"/g), 0);
   assert.match(svg, /class="gb-last on-w"/);
