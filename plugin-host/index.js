@@ -7540,7 +7540,7 @@ ${JSON.stringify(task)}`
     const built = await this.engine.buildTask({
       ...payload.nodeId ? { nodeId: payload.nodeId } : {},
       ...payload.docEpoch !== void 0 ? { docEpoch: payload.docEpoch } : {},
-      ...payload.fillMissing !== void 0 ? { fillMissing: payload.fillMissing } : {},
+      fillMissing: payload.fillMissing ?? true,
       ...payload.minVisits !== void 0 ? { minVisits: payload.minVisits } : {}
     });
     const llm = this.getLlm();
