@@ -1,7 +1,7 @@
 import { Game } from '@gosoul/core';
 import { extractSgfFromHtml, gibToSgf, jsonMovesToSgf, ngfToSgf, type GenericKifuJson } from './converters';
 import { KifuAdapterError, type AdaptedKifuResult, type KifuPlatformId } from './types';
-import { assertSafeRemoteUrl } from './ssrf-guard';
+import { fetchPinnedText } from './ssrf-guard';
 
 function isPrivateHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -148,45 +148,52 @@ export interface AdaptKifuOptions {
  */
 export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOptions = {}): Promise<AdaptedKifuResult> {
   const { platform, fetchUrl } = resolveKifuUrl(rawUrl);
-  const fetchFn = options.fetchImpl ?? fetch;
-  const resolveDns = !options.fetchImpl;
-  await assertSafeRemoteUrl(fetchUrl, { resolveDns });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
-
   let rawText: string;
   try {
-    let target = new URL(fetchUrl);
-    let resp: Response | undefined;
-    for (let hop = 0; hop < 4; hop++) {
-      assertPublicHttpUrl(target);
-      await assertSafeRemoteUrl(target, { resolveDns });
-      resp = await fetchFn(target, {
-        signal: controller.signal,
-        redirect: 'manual',
-        headers: {
-          'user-agent': 'GoSoul-KifuAdapter/0.4',
-          accept: 'application/x-go-sgf, application/json, text/plain, text/html;q=0.9',
-        },
+    if (!options.fetchImpl) {
+      // 生产路径：DNS 解析 + 锁定公网 IP + 自定义 lookup 直连，防 DNS rebinding。
+      rawText = await fetchPinnedText(fetchUrl, {
+        timeoutMs: options.timeoutMs ?? 15_000,
+        maxBytes: 5 * 1024 * 1024,
+        maxRedirects: 3,
       });
-      if ([301, 302, 303, 307, 308].includes(resp.status)) {
-        const location = resp.headers.get('location');
-        if (!location) throw new KifuAdapterError('FETCH_FAILED', '重定向缺少 Location');
-        target = new URL(location, target);
-        continue;
+    } else {
+      // 测试/自定义 fetch 路径：保留 mock，仍做字面地址与重定向协议校验。
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+      try {
+        let target = new URL(fetchUrl);
+        let resp: Response | undefined;
+        for (let hop = 0; hop < 4; hop++) {
+          assertPublicHttpUrl(target);
+          resp = await options.fetchImpl(target, {
+            signal: controller.signal,
+            redirect: 'manual',
+            headers: {
+              'user-agent': 'GoSoul-KifuAdapter/0.4',
+              accept: 'application/x-go-sgf, application/json, text/plain, text/html;q=0.9',
+            },
+          });
+          if ([301, 302, 303, 307, 308].includes(resp.status)) {
+            const location = resp.headers.get('location');
+            if (!location) throw new KifuAdapterError('FETCH_FAILED', '重定向缺少 Location');
+            target = new URL(location, target);
+            continue;
+          }
+          break;
+        }
+        if (!resp || !resp.ok) {
+          throw new KifuAdapterError('FETCH_FAILED', `拉取失败：HTTP ${resp?.status ?? 0} (${fetchUrl})`);
+        }
+        rawText = await resp.text();
+        if (rawText.length > 5 * 1024 * 1024) throw new KifuAdapterError('FETCH_FAILED', '棋谱内容超过 5MB 上限');
+      } finally {
+        clearTimeout(timer);
       }
-      break;
     }
-    if (!resp || !resp.ok) {
-      throw new KifuAdapterError('FETCH_FAILED', `拉取失败：HTTP ${resp?.status ?? 0} (${fetchUrl})`);
-    }
-    rawText = await resp.text();
-    if (rawText.length > 5 * 1024 * 1024) throw new KifuAdapterError('FETCH_FAILED', '棋谱内容超过 5MB 上限');
   } catch (e) {
     if (e instanceof KifuAdapterError) throw e;
     throw new KifuAdapterError('FETCH_FAILED', `网络请求失败：${e instanceof Error ? e.message : String(e)}`);
-  } finally {
-    clearTimeout(timer);
   }
 
   const sgf = normalizeToSgf(rawText, platform);

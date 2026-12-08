@@ -1,98 +1,187 @@
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import { KifuAdapterError } from './types';
 
-const PRIVATE_V4 = new Set([
-  '0.0.0.0', '10.0.0.0', '100.64.0.0', '127.0.0.0', '169.254.0.0',
-  '172.16.0.0', '192.0.0.0', '192.0.2.0', '192.168.0.0',
-  '198.18.0.0', '198.51.100.0', '203.0.113.0', '224.0.0.0', '240.0.0.0',
-]);
+export interface DnsLookupResult {
+  address: string;
+  family: number;
+}
 
-function v4ToInt(ip: string): number | null {
+export type DnsLookupFn = (hostname: string) => Promise<DnsLookupResult[]>;
+
+export interface PinnedTarget {
+  url: URL;
+  pinnedAddress: string;
+  pinnedFamily: 4 | 6;
+}
+
+function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return null;
-  return ((parts[0]! << 24) | (parts[1]! << 16) | (parts[2]! << 8) | parts[3]!) >>> 0;
-}
-
-function ipv4InCidr(ip: string, base: string, bits: number): boolean {
-  const a = v4ToInt(ip), b = v4ToInt(base);
-  if (a === null || b === null) return false;
-  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-  return (a & mask) === (b & mask);
-}
-
-/** IPv4 / IPv6 私网、回环、链路本地、保留地址判定。 */
-export function isPrivateOrReservedIp(ip: string): boolean {
-  const value = ip.trim().toLowerCase();
-  const v = isIP(value);
-  if (v === 4) {
-    return [
-      ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
-      ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
-      ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
-      ['224.0.0.0', 4], ['240.0.0.0', 4],
-    ].some(([base, bits]) => ipv4InCidr(value, base as string, bits as number));
-  }
-  if (v !== 6) return true; // 非 IP 交给 DNS 解析；这里按不安全处理
-
-  // IPv4-mapped / IPv4-compatible
-  const mapped = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateOrReservedIp(mapped[1]!);
-  const mappedHex = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1]!, 16), lo = parseInt(mappedHex[2]!, 16);
-    return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-  }
-  if (value === '::1' || value === '::') return true;
-  if (/^fe[89ab][0-9a-f]:/.test(value)) return true; // fe80::/10
-  if (/^f[cd][0-9a-f]{2}:/.test(value)) return true; // fc00::/7
-  if (/^ff[0-9a-f]{2}:/.test(value)) return true; // multicast
-  if (/^2001:db8:/.test(value)) return true; // documentation
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts as [number, number, number, number];
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a >= 224) return true; // multicast / reserved
   return false;
 }
 
-function isLiteralIp(host: string): boolean {
-  return isIP(host) !== 0;
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  if (ip.startsWith('::ffff:')) return isPrivateIpv4(ip.slice(7));
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return isPrivateIpv4(ip);
+  if (ip === '::' || ip === '::1') return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true; // fe80::/10
+  if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true; // fc00::/7 ULA
+  if (/^ff[0-9a-f]{2}:/i.test(ip)) return true; // multicast
+  return false;
 }
 
-export interface SafeUrlOptions {
-  /** 测试/自定义 fetch 时可关闭 DNS 解析；生产默认开启。 */
-  resolveDns?: boolean;
+async function defaultDnsLookup(hostname: string): Promise<DnsLookupResult[]> {
+  const dns = await import('node:dns/promises');
+  return dns.lookup(hostname, { all: true });
 }
 
 /**
- * 校验远程 URL：协议、字面私网地址，以及 DNS 解析出的全部 IP。
- * 必须在请求前、每次重定向后调用。
+ * 解析并锁定首个合法公网 IP（同时拒绝含任意内网/保留 IP 的解析结果），消除 DNS TOCTOU 窗口。
  */
-export async function assertSafeRemoteUrl(input: string | URL, options: SafeUrlOptions = {}): Promise<void> {
+export async function assertSafeRemoteUrl(
+  rawUrl: string,
+  lookupFn: DnsLookupFn = defaultDnsLookup,
+): Promise<PinnedTarget> {
   let url: URL;
-  try { url = input instanceof URL ? input : new URL(input); }
-  catch { throw new KifuAdapterError('INVALID_URL', '无效的棋谱链接'); }
-
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new KifuAdapterError('INVALID_URL', '无效的 URL');
+  }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new KifuAdapterError('INVALID_URL', '仅支持 http 或 https 棋谱链接');
+    throw new KifuAdapterError('INVALID_URL', '仅支持 http 或 https 协议');
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host) throw new KifuAdapterError('INVALID_URL', '链接缺少主机名');
 
-  if (isLiteralIp(host)) {
-    if (isPrivateOrReservedIp(host)) throw new KifuAdapterError('INVALID_URL', '不允许访问本机/局域网地址');
-    return;
+  const host = url.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new KifuAdapterError('INVALID_URL', `禁止访问本地地址：${host}`);
   }
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new KifuAdapterError('INVALID_URL', '不允许访问本机/局域网地址');
-  }
-  if (options.resolveDns === false) return;
 
-  let addresses: Array<{ address: string }>;
-  try { addresses = await lookup(host, { all: true, verbatim: true }); }
-  catch { throw new KifuAdapterError('FETCH_FAILED', `无法解析主机：${host}`); }
-  if (addresses.length === 0) throw new KifuAdapterError('FETCH_FAILED', `无法解析主机：${host}`);
-  for (const item of addresses) {
-    if (isPrivateOrReservedIp(item.address)) {
-      throw new KifuAdapterError('INVALID_URL', `域名解析到内网/保留地址：${item.address}`);
+  const cleanHost = host.replace(/^\[|\]$/g, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(cleanHost) || cleanHost.includes(':')) {
+    if (isPrivateOrReservedIp(cleanHost)) {
+      throw new KifuAdapterError('INVALID_URL', `禁止访问内网或保留 IP：${cleanHost}`);
     }
+    return { url, pinnedAddress: cleanHost, pinnedFamily: cleanHost.includes(':') ? 6 : 4 };
   }
+
+  let records: DnsLookupResult[];
+  try {
+    records = await lookupFn(host);
+  } catch {
+    throw new KifuAdapterError('FETCH_FAILED', `域名解析失败：${host}`);
+  }
+  if (!records || records.length === 0) {
+    throw new KifuAdapterError('FETCH_FAILED', `域名未返回有效 IP：${host}`);
+  }
+  // 只要求至少存在一个公网 IP，并把这个已验证 IP 固定下来用于连接。
+  // 这样混合解析（例如代理环境的假 IPv6 + 公网 IPv4）仍可用，同时连接目标已被钉死，
+  // 不会因为另一条私有记录发生 SSRF。
+  const publicRecords = records.filter((rec) => !isPrivateOrReservedIp(rec.address));
+  if (publicRecords.length === 0) {
+    throw new KifuAdapterError('INVALID_URL', `域名解析到内网/保留地址：${host} -> ${records.map((r) => r.address).join(', ')}`);
+  }
+  const first = publicRecords[0]!;
+  return {
+    url,
+    pinnedAddress: first.address,
+    pinnedFamily: first.family === 6 || first.address.includes(':') ? 6 : 4,
+  };
 }
 
-export { PRIVATE_V4 };
+export interface PinnedFetchOptions {
+  maxBytes?: number;
+  timeoutMs?: number;
+  maxRedirects?: number;
+  lookupFn?: DnsLookupFn;
+  headers?: Record<string, string>;
+}
+
+/**
+ * 彻底防 DNS Rebinding 的 HTTP(S) 拉取器：
+ * 每次请求及重定向都先经 assertSafeRemoteUrl 锁定 IP，并通过自定义 lookup 直接连接该固定 IP（保留 TLS SNI）。
+ */
+export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOptions = {}): Promise<string> {
+  const maxBytes = options.maxBytes ?? 5 * 1024 * 1024;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const maxRedirects = options.maxRedirects ?? 3;
+  const http = await import('node:http');
+  const https = await import('node:https');
+
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const { url, pinnedAddress, pinnedFamily } = await assertSafeRemoteUrl(currentUrl, options.lookupFn);
+
+    const outcome = await new Promise<{ kind: 'redirect'; location: string } | { kind: 'body'; text: string }>((resolve, reject) => {
+      const lib = url.protocol === 'https:' ? https : http;
+      const req = lib.request(
+        {
+          protocol: url.protocol,
+          hostname: url.hostname,
+          port: url.port || undefined,
+          path: `${url.pathname}${url.search}`,
+          method: 'GET',
+          headers: {
+            'user-agent': 'GoSoul-KifuAdapter/0.4',
+            accept: 'application/x-go-sgf, application/json, text/plain, text/html;q=0.9',
+            ...options.headers,
+          },
+          // 关键：直接返回已校验的固定 IP，彻底消除解析与连接之间的 TOCTOU
+          lookup: ((_h: string, opts: { all?: boolean }, cb: (err: Error | null, addr: string | Array<{ address: string; family: number }>, fam?: number) => void) => {
+            if (opts?.all) cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
+            else cb(null, pinnedAddress, pinnedFamily);
+          }) as never,
+          ...(url.protocol === 'https:' ? { servername: url.hostname } : {}),
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            resolve({ kind: 'redirect', location: new URL(res.headers.location, url).toString() });
+            return;
+          }
+          if (status < 200 || status >= 300) {
+            res.resume();
+            reject(new KifuAdapterError('FETCH_FAILED', `拉取失败：HTTP ${status} (${url.toString()})`));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on('data', (chunk: Buffer) => {
+            total += chunk.length;
+            if (total > maxBytes) {
+              req.destroy();
+              reject(new KifuAdapterError('FETCH_FAILED', `响应体超过上限（${Math.round(maxBytes / 1024 / 1024)}MB）`));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on('end', () => resolve({ kind: 'body', text: Buffer.concat(chunks).toString('utf8') }));
+          res.on('error', (err) => reject(new KifuAdapterError('FETCH_FAILED', err.message)));
+        },
+      );
+      req.setTimeout(timeoutMs, () => {
+        req.destroy();
+        reject(new KifuAdapterError('FETCH_FAILED', `请求超时（${timeoutMs}ms）`));
+      });
+      req.on('error', (err) => {
+        if (err instanceof KifuAdapterError) reject(err);
+        else reject(new KifuAdapterError('FETCH_FAILED', `网络请求失败：${err.message}`));
+      });
+      req.end();
+    });
+
+    if (outcome.kind === 'body') return outcome.text;
+    currentUrl = outcome.location;
+  }
+
+  throw new KifuAdapterError('FETCH_FAILED', `重定向次数超过上限（${maxRedirects} 次）`);
+}

@@ -20,3 +20,5 @@ export {
   type AdaptKifuOptions,
   type ResolvedKifuTarget,
 } from './adapter';
+
+export { assertSafeRemoteUrl, fetchPinnedText, isPrivateOrReservedIp, type DnsLookupFn, type DnsLookupResult, type PinnedFetchOptions, type PinnedTarget } from './ssrf-guard';
