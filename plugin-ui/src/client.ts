@@ -54,7 +54,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
     id: 'dsh-gosoul-ui',
     factory(require) {
       const React = require('react') as typeof import('react');
-      const h = React.createElement;
+      const h = React.createElement
+    const ConfigPanel = createSettingsPage({ React, h, onOpenWorkbench: () => {} });;
 
       function SidebarIcon(props: { size?: number }) {
         const s = Math.max(14, props.size || 18);

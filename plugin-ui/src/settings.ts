@@ -34,7 +34,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
     }
   }
 
-  function SettingsPage(): unknown {
+  function SettingsPage(): any {
     const [engine, setEngine] = React.useState<{ state: string; version?: string; model?: string; backend?: string; error?: string } | null>(null);
     const [deploy, setDeploy] = React.useState<{ status: string; message: string; version?: string; task_id?: string | null; installDir?: string; error?: string } | null>(null);
     const [entries, setEntries] = React.useState<Array<{ id: string; name: string; source: string; createdAt: string; moveCount: number; black: string; white: string }>>([]);
@@ -171,5 +171,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
                 h('div', { style: { fontSize: 11, opacity: 0.55 } }, `${e.source} · ${e.moveCount} 手 · ${e.black || '黑'} vs ${e.white || '白'}`)),
               h('button', { type: 'button', style: btn, disabled: busy === `load:${e.id}`, onClick: () => void loadEntry(e.id) }, '打开'),
               h('button', { type: 'button', style: btn, disabled: busy === `del:${e.id}`, onClick: () => void removeEntry(e.id) }, '删除'))))));
-  };
+  }
+
+  return function SettingsPageSafe(): any { return h(Boundary, null, h(SettingsPage)); };
 }
