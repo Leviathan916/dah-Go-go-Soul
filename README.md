@@ -27,7 +27,7 @@
 - **契约稳定**：跨模块/跨进程使用 `@gosoul/contracts` v1，UI 与工具解耦。
 - **Web 工作台**：首页 / 棋谱库 / 复盘 / 死活 / 我的，五页移动端导航；形势判断、死子标记、数子/数目切换。
 - **死活训练**：内置示例题、自适应 Elo、错题间隔重复；支持本地 SGF、collections.json 分片与 Release 题库包。
-- **多平台棋谱导入**：OGS / 野狐 chessid / GIB / NGF / JSON / 分享页 HTML；带 SSRF、DNS rebinding、5MB 与取消保护。
+- **棋谱链接导入**：目前**仅野狐 chessid** 做过端到端验证；OGS / GIB / NGF / JSON / 分享页 HTML 为实验性转换，未承诺可用。所有导入都带 SSRF、DNS rebinding、5MB 与取消保护。
 - **主干/分支**：第一子链为主干，分支摘要、回到最近主干、显式转主线。
 - **Agent 工具**：除局面/分析/复盘/分支外，新增 `import_kifu_url`、`list_library_games`、`list_tsumego_packs`。
 
@@ -43,7 +43,7 @@
 | analysis.cfg | KataGo Analysis Engine 配置 |
 | DSH | Web profile（宿主插件形态） |
 
-> ⚠️ **插件不会自动下载或安装 KataGo、模型和 analysis.cfg。** 这三样需要你自备并在配置里写明路径；缺失时插件仍会加载棋盘工具，但分析类工具会返回 `ENGINE_NOT_READY`。
+> ⚠️ **仓库不内置已验证的公网 KataGo/模型下载清单。** 安装器本身支持 `local` 与 `http(s)` 资源、SHA-256 与自检；「我的」页的一键部署使用配置里指定的本地 KataGo/模型源。未配置资源时，分析类工具会明确返回 `ENGINE_NOT_READY`，不会假装下载成功。
 
 ### 安装
 
@@ -126,14 +126,16 @@ scripts/gosoul-service.sh status
 
 ```bash
 curl -s http://127.0.0.1:34102/health
-# {"ok":true,"state":"ready","version":"0.4.0"}
+# {"ok":true,"state":"ready","version":"0.5.1"}
 ```
 
 ## 一键部署 KataGo（Runtime Installer）
 
+安装器支持本地资产与 `http(s)` Manifest 两种来源；下载、Range 续传、SHA-256、配置生成、引擎自检与注册都在 `@gosoul/deploy` 内完成。
+
 本仓库包含独立的 KataGo 部署系统（`@gosoul/deploy`），负责平台检测、Manifest、下载/校验、安装、配置生成、自检与注册。
 
-### 本机资产一键安装（当前已验证路径）
+### 本机资产一键安装（配置终端/脚本）
 
 ```bash
 # 默认读取 /root/katago/katago 与 /sdcard/katago/g170-b6c96.bin.gz
@@ -146,7 +148,14 @@ KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
 
 脚本会生成真实 SHA-256 Manifest、安装到 `~/.gosoul/runtime/`、启动真实引擎做分析 + GTP 握手，并打印可直接粘贴的 profile 配置。
 
-> 安装器**不会**从互联网自动下载 KataGo/模型：公网资源必须先在 Manifest 中登记真实 URL、大小、SHA-256 与许可证，并经实测标记为 verified。当前仓库只提供本地资源路径与模板，不编造下载源。
+> 说明：仓库不附带可公开验证的 KataGo/模型 URL，也不会编造下载源。要联网一键下载，请用真实文件生成 Manifest（含 URL、size、sha256、license、provenance），再执行：
+>
+> ```bash
+> node --import tsx packages/deploy/src/cli.ts install \
+>   --engine engine.json --model model.json --dest ~/.gosoul/runtime
+> ```
+>
+> 「我的」页的 `deployInstall` 当前从配置里的本地 `executable` / `modelPath` 生成 Manifest；联网下载需要走 CLI 或自行提供 Manifest 的部署入口。
 
 详见 [docs/deploy/INSTALLATION.md](docs/deploy/INSTALLATION.md) 与 [docs/deploy/REPORT.md](docs/deploy/REPORT.md)。
 
@@ -185,7 +194,7 @@ KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
 ## 开源状态与协议
 
 - **许可证**：MIT，见 [LICENSE](LICENSE)。版权所有 (c) 2026 DeepSeekHorseshoes。
-- **版本**：0.5.0 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
+- **版本**：0.5.1 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
 - **第三方**：KataGo（MPL-2.0）、模型权重、DSH、MakaGO/题库数据分别遵循自身许可；本项目不重新授权，也不在本仓库分发 KataGo/模型/MakaGO 原始题集。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **安全问题**：请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可复现的漏洞。
 - **贡献**：见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

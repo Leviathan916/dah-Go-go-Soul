@@ -48,7 +48,7 @@ function registerExtraTools(ctx: any): void {
 
   register({
     name: 'import_kifu_url',
-    description: '从 OGS / 野狐 / 直链 SGF / GIB / NGF / 平台分享页链接导入棋谱，转换为标准 SGF 并载入当前棋盘。仅访问公网地址，自动做 SSRF 防护与 5MB 上限；失败会明确报错，不伪造棋谱。',
+    description: '导入棋谱链接并载入当前棋盘。目前仅野狐 chessid 做过端到端验证；直链 SGF/GIB/NGF/分享页为实验性。仅访问公网地址，自动做 SSRF 防护与 5MB 上限；失败会明确报错，不伪造棋谱。',
     parameters: {
       type: 'object',
       properties: {

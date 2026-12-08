@@ -15,7 +15,7 @@
 | `batch_review_game` | 整盘复盘：浅层扫描定位关键手 → 深度重算，给出失误与推荐 |
 | `apply_variation_branch` | 把讨论中的变化写回棋谱树（新分支） |
 | `review_evaluation_report` | 把评估报告整理成教练视图与证据链（不重算数字） |
-| `import_kifu_url` | 从 OGS/野狐/直链 SGF/GIB/NGF/分享页导入并载入棋盘；带 SSRF、5MB、取消保护 |
+| `import_kifu_url` | 目前仅野狐 chessid 做过端到端验证；直链 SGF/GIB/NGF/分享页为实验性。带 SSRF、5MB、取消保护 |
 | `list_library_games` | 列出本机棋谱库（最多 50 条） |
 | `list_tsumego_packs` | 列出通过安装器装好的离线死活题库 |
 
@@ -35,7 +35,13 @@
 
 ## 一键部署
 
-可使用 `./scripts/install-katago-local.sh` 安装本机 KataGo 并生成配置，详见 [deploy/INSTALLATION.md](deploy/INSTALLATION.md)。
+安装器支持 `local` 与 `http(s)` 资源，并做 SHA-256、配置生成与引擎自检。当前两条可用路径：
+
+- 配置终端/脚本：`./scripts/install-katago-local.sh`，从本机 KataGo 与模型生成 Manifest 并安装；
+- CLI 联网：准备带真实 URL/size/sha256/license 的 Manifest，执行
+  `node --import tsx packages/deploy/src/cli.ts install --engine engine.json --model model.json --dest ~/.gosoul/runtime`。
+
+「我的」页的一键部署使用配置里的本地 `executable` / `modelPath` 生成 Manifest；仓库不内置公网下载清单，也不会假装下载成功。详见 [deploy/INSTALLATION.md](deploy/INSTALLATION.md)。
 
 ## 配置
 
@@ -61,7 +67,7 @@ initialSgf: ''
 ## 数据与副作用
 
 - 配置完整时，插件加载会启动一个**本地 KataGo 子进程**；禁用插件时停止（`ctx.effect` 清理）。
-- 插件**不会**自动下载/安装 KataGo、模型或 `analysis.cfg`；这些需要你自行准备并在 profile 配置中写明路径。
+- 仓库不内置已验证的公网 KataGo/模型 Manifest；安装器支持 local/http(s) 来源，但需要用户提供真实资源或清单。
 - 引擎日志与棋局状态只在本机；只有明确调用 `import_kifu_url` 时，才会访问用户提供的公网棋谱链接。
 - 链接导入不会使用 Cookie、登录态或绕过验证码；私密分享页会明确失败。
 - 模型文件、KataGo 本体与第三方数据各按自己的许可证。

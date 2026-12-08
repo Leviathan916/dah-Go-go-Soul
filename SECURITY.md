@@ -26,7 +26,7 @@ Expected first response: within 7 days. Please allow coordinated disclosure befo
 
 - **KataGo is a local subprocess.** The project does not bundle a KataGo binary or model; users supply and license them.
 - **Link import is SSRF-guarded.** `packages/kifu-adapter` rejects localhost/private/reserved addresses, pins a validated public IP for the actual connection, validates every redirect, and caps responses at 5 MB. DNS rebinding is mitigated by connecting to the pinned IP; it is not a general-purpose web proxy.
-- **Fox/WBaduk/OGS pages may require login.** The importer never uses cookies or credentials and never bypasses a login wall; it returns a clear error and asks the user to export SGF/GIB.
+- **Only FoxWQ chessid import is end-to-end verified.** OGS/GIB/NGF/share-page paths are experimental and may require login/JS; the importer never uses cookies or credentials and never bypasses a login wall.
 - **Do not expose the standalone service to the public internet.** It authenticates with a local Bearer token and is intended for `127.0.0.1` or a trusted LAN.
 - **Untrusted SGF.** Imported SGF is parsed with a trust flag; illegal/unsafe positions are surfaced and analysis tools refuse to treat them as trusted.
 - **Third-party data.** MakaGO/collection packs are user-provided; verify their license and SHA-256 manifest before installing.
