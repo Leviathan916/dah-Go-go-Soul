@@ -44,6 +44,11 @@ function diag(stage: string, detail: unknown = ''): void {
   } catch { /* 忽略 */ }
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (event) => diag('window-error', String(event.message || event.error || '')));
+  window.addEventListener('unhandledrejection', (event) => diag('unhandled-rejection', String(event.reason || '')));
+}
+
 if (typeof window !== 'undefined' && window.__ModuleLoader__) {
   window.__ModuleLoader__.load({
     id: 'dsh-gosoul-ui',
@@ -449,6 +454,15 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       return {
         inject: ['slots', 'layout'],
         apply(ctx: any): void {
+          setTimeout(() => {
+            try {
+              diag('env', {
+                weLayers: document.querySelectorAll('.we-layer').length,
+                bodyBg: getComputedStyle(document.body).backgroundColor,
+                rootMain: !!document.querySelector('.gosoul-main'),
+              });
+            } catch { /* 忽略 */ }
+          }, 1500);
           const close = (): void => {
             try { ctx.layout?.selectPanel?.(null); } catch { /* 由侧栏「对话」关闭 */ }
           };

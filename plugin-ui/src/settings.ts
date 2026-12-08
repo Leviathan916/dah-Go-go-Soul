@@ -12,10 +12,29 @@ export interface SettingsPageDeps {
 
 const UI_MODE_KEY = 'gosoul.uiMode';
 
+function diag(stage: string, detail: unknown = ''): void {
+  try {
+    void fetch('/api/go-katago/diag', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stage: `settings:${stage}`, detail: typeof detail === 'string' ? detail : JSON.stringify(detail) }),
+    }).catch(() => {});
+  } catch { /* 忽略 */ }
+}
+
 export function createSettingsPage(deps: SettingsPageDeps) {
   const { React, h } = deps;
 
-  return function SettingsPage(): unknown {
+  class Boundary extends React.Component<{ children?: unknown }, { error: Error | null }> {
+    constructor(props: { children?: unknown }) { super(props); this.state = { error: null }; }
+    static getDerivedStateFromError(error: Error): { error: Error } { return { error }; }
+    override componentDidCatch(error: Error): void { diag('render-error', error.message); }
+    override render(): any {
+      if (this.state.error) return deps.h('pre', { style: { padding: 12, whiteSpace: 'pre-wrap', color: '#ffb4a8' } }, `棋魂设置页渲染失败：${this.state.error.message}`);
+      return this.props.children;
+    }
+  }
+
+  function SettingsPage(): unknown {
     const [engine, setEngine] = React.useState<{ state: string; version?: string; model?: string; backend?: string; error?: string } | null>(null);
     const [deploy, setDeploy] = React.useState<{ status: string; message: string; version?: string; task_id?: string | null; installDir?: string; error?: string } | null>(null);
     const [entries, setEntries] = React.useState<Array<{ id: string; name: string; source: string; createdAt: string; moveCount: number; black: string; white: string }>>([]);
@@ -25,6 +44,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       try { return localStorage.getItem(UI_MODE_KEY) === 'desktop' ? 'desktop' : 'mobile'; } catch { return 'mobile'; }
     });
     const rpcRef = React.useRef<Rpc | null>(null);
+    React.useEffect(() => { diag('mounted'); return () => diag('unmounted'); }, []);
 
     const call = async <T,>(type: string, payload?: unknown): Promise<T | undefined> => {
       try { return await rpcRef.current!.call<T>(type, payload); }
@@ -98,7 +118,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       NOT_INSTALLED: '#9aa4b2', INSTALLING: '#d4a017', INSTALLED: '#22a06b', REPAIR_REQUIRED: '#d4a017', FAILED: '#dc3b30',
     };
 
-    return h('div', { style: { padding: '4px 2px 20px', color: 'var(--dsw-alias-label-primary, #e6edf3)', fontSize: 14 } },
+    return h('div', { style: { padding: '14px 14px 24px', minHeight: 320, borderRadius: 12, background: '#0f172a', color: '#e6edf3', fontSize: 14 } },
       h('h3', { style: { margin: '0 0 4px' } }, '棋魂 GoSoul'),
       h('p', { style: { margin: '0 0 14px', opacity: 0.6, fontSize: 12 } }, '引擎、交互界面与棋谱库'),
       error ? h('div', { style: { ...card, borderColor: '#dc3b30', color: '#ffb4a8' } }, error) : null,
