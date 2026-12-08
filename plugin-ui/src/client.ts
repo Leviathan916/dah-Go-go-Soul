@@ -9,7 +9,7 @@ import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, classifyPlayedMove, parseKomi, renderBoardSvg,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode,
 } from '@gosoul/board-ui';
-import type { Evaluation, GameSnapshot, Point } from '@gosoul/core';
+import type { Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
 import { createSettingsPage } from './settings';
 import { ReviewReportPanel } from './review-report-panel';
@@ -99,6 +99,42 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
       const fmtPct = (v: number): string => `${(v * 100).toFixed(1)}%`;
       const fmtLead = (v: number): string => `${v >= 0 ? '黑' : '白'}+${Math.abs(v).toFixed(1)}`;
+
+      function resolvePlayers(info: GameInfo): { black: string; white: string } {
+        let black = (info.playerBlack || info.extra?.PB?.[0] || '').trim();
+        let white = (info.playerWhite || info.extra?.PW?.[0] || '').trim();
+        if ((!black || !white) && info.name) {
+          const m = info.name.match(/^(.+?)\s*(?:vs\.?|VS\.?|对|[-—])\s*(.+)$/);
+          if (m) {
+            if (!black) black = m[1]!.trim();
+            if (!white) white = m[2]!.trim();
+          }
+        }
+        return { black: black || '黑方', white: white || '白方' };
+      }
+
+      function formatRankAndCaptures(rawRank: string | undefined, captures: number): string {
+        const r = (rawRank ?? '').trim();
+        const validRank = r && !/^(0|-|\?|unknown)$/i.test(r) ? r : '';
+        return validRank ? `${validRank} · 提 ${captures} 子` : `提 ${captures} 子`;
+      }
+
+      function formatSgfResult(rawResult: string | undefined, totalMoves: number): string {
+        const raw = (rawResult ?? '').trim();
+        if (!raw) return totalMoves > 0 ? '对局结果未标' : '进行中';
+        if (/^B\+R(esign)?$/i.test(raw)) return '黑中盘胜';
+        if (/^W\+R(esign)?$/i.test(raw)) return '白中盘胜';
+        if (/^B\+T(ime)?$/i.test(raw)) return '黑超时胜';
+        if (/^W\+T(ime)?$/i.test(raw)) return '白超时胜';
+        if (/^B\+F(orfeit)?$/i.test(raw)) return '黑胜（弃权）';
+        if (/^W\+F(orfeit)?$/i.test(raw)) return '白胜（弃权）';
+        const bPts = raw.match(/^B\+([0-9]+(?:\.[0-9]+)?)$/i);
+        if (bPts) return `黑胜 ${bPts[1]} 目`;
+        const wPts = raw.match(/^W\+([0-9]+(?:\.[0-9]+)?)$/i);
+        if (wPts) return `白胜 ${wPts[1]} 目`;
+        if (/^(0|Draw|Jigo)$/i.test(raw)) return '和棋';
+        return raw;
+      }
       function boardHtmlForUi(state: BoardViewState): string {
         return renderBoardSvg(state).replace(/<rect class="gb-wood"[^>]*\/>/, '');
       }
@@ -326,6 +362,24 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           } finally { setReportLoading(false); }
         };
 
+        const fullScanAndReport = async (): Promise<void> => {
+          if (!snap || !rpcRef.current || reportLoading) return;
+          setReportLoading(true);
+          setReportError('');
+          setReportProgress('正在全盘扫描…');
+          try {
+            await rpcRef.current.call('review', {});
+            setReportProgress('正在汇总复盘报告…');
+            const res = await rpcRef.current.call<ReviewReportRpcResult>('reviewReport', { targetNodeId: snap.currentId });
+            reportReqIdRef.current = res.requestId;
+            setReportResult(res);
+            setReportProgress('全盘扫描并生成完成');
+          } catch (e) {
+            setReportError(e instanceof Error ? e.message : String(e));
+            setReportProgress('');
+          } finally { setReportLoading(false); }
+        };
+
         const cancelReport = async (): Promise<void> => {
           if (!rpcRef.current) return;
           try {
@@ -541,16 +595,24 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   : null)
             : null;
 
+          const players = resolvePlayers(snap.info);
+          const totalMoves = Math.max(0, snap.line.length - 1);
+          const resultText = formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves);
+          const metaSub = [
+            snap.info.rules,
+            `贴 ${snap.info.komi}`,
+            snap.info.date ? snap.info.date.trim() : '',
+          ].filter(Boolean).join(' · ');
           const matchHeader = h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8, padding: '7px 10px', fontSize: 12 } },
-            h('div', null,
-              h('div', { style: { fontWeight: 600 } }, `● ${snap.info.playerBlack || '黑方'}`),
-              h('div', { style: { fontSize: 10, opacity: 0.68 } }, snap.info.rankBlack || '段位未标')),
-            h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.8 } },
-              h('div', { style: { fontWeight: 600 } }, snap.info.result || '进行中'),
-              h('div', null, `${snap.info.rules} · 贴 ${snap.info.komi}`)),
-            h('div', { style: { textAlign: 'right' } },
-              h('div', { style: { fontWeight: 600 } }, `${snap.info.playerWhite || '白方'} ○`),
-              h('div', { style: { fontSize: 10, opacity: 0.68 } }, snap.info.rankWhite || '段位未标')));
+            h('div', { style: { minWidth: 0 } },
+              h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `● ${players.black}`),
+              h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankBlack || snap.info.extra?.BR?.[0], snap.captures.B))),
+            h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.85 } },
+              h('div', { style: { fontWeight: 600, color: THEME_TOKENS.accentBright } }, resultText),
+              h('div', { style: { fontSize: 10, opacity: 0.78 } }, metaSub)),
+            h('div', { style: { textAlign: 'right', minWidth: 0 } },
+              h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${players.white} ○`),
+              h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankWhite || snap.info.extra?.WR?.[0], snap.captures.W))));
 
           return h('div', {
             style: isDesktop
@@ -606,6 +668,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                     loading: reportLoading, progressText: reportProgress, error: reportError,
                     phase: reportPhase, onPhaseChange: setReportPhase,
                     onGenerate: () => void generateReport(),
+                    onFullScanAndReport: () => void fullScanAndReport(),
                     onCancel: () => void cancelReport(),
                     onJumpToTurn: jumpToTurn,
                     buttonStyle: miniButton,

@@ -18,6 +18,7 @@ export interface ReviewReportPanelProps {
   phase: GamePhase;
   onPhaseChange: (p: GamePhase) => void;
   onGenerate: () => void;
+  onFullScanAndReport?: () => void;
   onCancel: () => void;
   onJumpToTurn: (turn: number) => void;
   buttonStyle: Record<string, string | number>;
@@ -85,11 +86,12 @@ function renderWinrateSvg(h: typeof import('react').createElement, timeline: Rev
 }
 
 /**
- * 复盘报告面板（13504 风格：KPI 四栏 + 胜率走势 + 问题手 + 六档横向进度条）。
+ * 复盘报告面板（对称展示黑/白双方测评 KPI + 黑/白双条六档分布 + 胜率走势 + 问题手）。
  * 只消费 ReviewUiReportPayload / EvaluationReport，不在 UI 重算任何算法。
  */
 export function ReviewReportPanel(props: ReviewReportPanelProps) {
-  const { h, result, currentRevision, currentTurn, loading, progressText, error, phase } = props;
+  const { React, h, result, currentRevision, currentTurn, loading, progressText, error, phase } = props;
+  const [evalSide, setEvalSide] = React.useState<'black' | 'white'>('black');
 
   const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
     h('button', {
@@ -98,8 +100,16 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       disabled: loading,
       style: props.primaryButtonStyle,
     }, loading ? '生成中…' : (result ? '重新生成报告' : '生成复盘报告')),
+    props.onFullScanAndReport
+      ? h('button', {
+          type: 'button',
+          onClick: props.onFullScanAndReport,
+          disabled: loading,
+          style: props.buttonStyle,
+        }, '全盘扫描并生成')
+      : null,
     loading
-      ? h('button', { type: 'button', onClick: props.onCancel, style: props.buttonStyle }, '取消报告')
+      ? h('button', { type: 'button', onClick: props.onCancel, style: props.buttonStyle }, '取消')
       : null,
     progressText ? h('span', { style: { fontSize: 12, opacity: 0.78 } }, progressText) : null);
 
@@ -108,19 +118,31 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       header,
       error ? h('div', { style: { fontSize: 12, color: '#ffb4a8' } }, error) : null,
       h('div', { style: { ...glassCard, fontSize: 13, opacity: 0.82, lineHeight: 1.55 } },
-        loading ? '正在汇总棋局评估与关键手，请稍候…' : '还没有生成复盘报告。点击「生成复盘报告」即可查看棋局测评、胜率走势、问题手与六档分布。'));
+        loading
+          ? '正在分析与汇总棋局评估，请稍候…'
+          : '还没有生成复盘报告。若当前棋谱尚未全盘分析，建议点击「全盘扫描并生成」；若已有足够缓存可直接点「生成复盘报告」。'));
   }
 
   const { report, payload, analysisRevision } = result;
   const stale = analysisRevision !== currentRevision;
   const phaseData = report.byPhase[phase] ?? report.byPhase.all;
+  const activeMetrics = evalSide === 'black' ? phaseData.black : phaseData.white;
+  const activeStrength = evalSide === 'black' ? payload.strengthDisplay.black : payload.strengthDisplay.white;
   const visibleBlunders = phaseData.blunders.filter((b) => !b.suppressed).slice(0, 6);
-  const blackTotalValid = Math.max(1, phaseData.black.validMoves);
+
+  const blackValid = Math.max(1, phaseData.black.validMoves);
+  const whiteValid = Math.max(1, phaseData.white.validMoves);
+  const evaluatedTotal = report.byPhase.all.black.validMoves + report.byPhase.all.white.validMoves;
+  const totalMoves = report.provenance.totalMoves;
 
   const caveats: string[] = [];
-  if (report.provenance.totalMoves === 0) caveats.push('当前棋谱暂无着法。');
+  if (totalMoves === 0) {
+    caveats.push('当前棋谱暂无着法。');
+  } else if (evaluatedTotal < totalMoves) {
+    caveats.push(`当前仅 ${evaluatedTotal}/${totalMoves} 手具备有效评估（其余手数未进缓存或缺少根局面分析）；可点击「全盘扫描并生成」补齐整盘统计。`);
+  }
   if (report.provenance.movesNeedingAllowMoves.length > 0) {
-    caveats.push(`第 ${report.provenance.movesNeedingAllowMoves.join('、')} 手缺少定向补算，结果标注为不确定。`);
+    caveats.push(`第 ${report.provenance.movesNeedingAllowMoves.slice(0, 12).join('、')}${report.provenance.movesNeedingAllowMoves.length > 12 ? '…' : ''} 手缺少定向补算，结果标注为不确定。`);
   }
   if (!report.provenance.sameRootEnforced) caveats.push('部分手数未通过同根校验，损失指标仅供参考。');
   caveats.push('棋力估计未经正式对局库回归前统一显示「实验/未校准」。');
@@ -132,8 +154,12 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       ? h('div', { style: { padding: '8px 10px', borderRadius: 8, background: 'rgba(245,158,11,0.16)', border: '1px solid rgba(245,158,11,0.45)', color: '#fde68a', fontSize: 12 } },
         '棋局或规则已更改，当前报告基于旧版本，建议重新生成。')
       : null,
+    totalMoves > 0 && evaluatedTotal < Math.max(2, Math.floor(totalMoves * 0.5))
+      ? h('div', { style: { padding: '8px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.38)', color: '#bae6fd', fontSize: 12 } },
+        `提示：整盘共 ${totalMoves} 手，当前仅 ${evaluatedTotal} 手有缓存评估，所以部分阶段显示 0%。点击上方「全盘扫描并生成」即可得到完整曲线与各阶段统计。`)
+      : null,
 
-    // 阶段切片 + 棋局测评 KPI 四格（严格只读 report）
+    // 阶段切片 + 黑/白双方对称棋局测评 KPI 四格
     h('div', { style: glassCard },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 } },
         h('span', { style: { fontSize: 13, fontWeight: 600 } }, `棋局测评 · ${report.rules} · 贴目 ${report.komi}`),
@@ -148,23 +174,36 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
             },
           }, t.label)))),
 
+      // 黑方 / 白方视角切换
+      h('div', { style: { display: 'flex', gap: 6, marginBottom: 8 } },
+        ...(['black', 'white'] as const).map((s) => h('button', {
+          key: s, type: 'button', onClick: () => setEvalSide(s),
+          style: {
+            padding: '4px 10px', fontSize: 12, borderRadius: 6, cursor: 'pointer',
+            border: evalSide === s ? `1px solid ${THEME_TOKENS.accent}` : '1px solid rgba(148,163,184,0.22)',
+            background: evalSide === s ? THEME_TOKENS.accentBg : 'rgba(2,6,23,0.35)',
+            color: evalSide === s ? THEME_TOKENS.accentBright : 'inherit',
+            fontWeight: evalSide === s ? 600 : 400,
+          },
+        }, s === 'black' ? `● 黑方（${phaseData.black.validMoves}手）` : `○ 白方（${phaseData.white.validMoves}手）`))),
+
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 } },
         h('div', { style: subCard },
-          h('div', { style: { fontSize: 14, fontWeight: 700, color: THEME_TOKENS.accentBright } }, payload.strengthDisplay.black.rankRange),
-          h('div', { style: { fontSize: 10, color: '#fbbf24', marginTop: 2 } }, payload.strengthDisplay.black.badge)),
+          h('div', { style: { fontSize: 13, fontWeight: 700, color: THEME_TOKENS.accentBright } }, activeStrength.rankRange),
+          h('div', { style: { fontSize: 10, color: '#fbbf24', marginTop: 2 } }, activeStrength.badge)),
         h('div', { style: subCard },
-          h('div', { style: { fontSize: 14, fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${(phaseData.black.agreement.top1Rate * 100).toFixed(1)}%`),
-          h('div', { style: { fontSize: 10, opacity: 0.7, marginTop: 2 } }, '黑一选吻合')),
+          h('div', { style: { fontSize: 14, fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${(activeMetrics.agreement.top1Rate * 100).toFixed(1)}%`),
+          h('div', { style: { fontSize: 10, opacity: 0.7, marginTop: 2 } }, `${evalSide === 'black' ? '黑' : '白'}一选吻合`)),
         h('div', { style: subCard },
-          h('div', { style: { fontSize: 14, fontWeight: 700, color: '#38bdf8' } }, `${(phaseData.black.avgDifficulty.complexityC * 100).toFixed(1)}%`),
+          h('div', { style: { fontSize: 14, fontWeight: 700, color: '#38bdf8' } }, `${(activeMetrics.avgDifficulty.complexityC * 100).toFixed(1)}%`),
           h('div', { style: { fontSize: 10, opacity: 0.7, marginTop: 2 } }, '复杂度(未校准)')),
         h('div', { style: subCard },
-          h('div', { style: { fontSize: 14, fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${(phaseData.black.agreement.goodRate * 100).toFixed(1)}%`),
-          h('div', { style: { fontSize: 10, opacity: 0.7, marginTop: 2 } }, '黑好手率'))),
+          h('div', { style: { fontSize: 14, fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${(activeMetrics.agreement.goodRate * 100).toFixed(1)}%`),
+          h('div', { style: { fontSize: 10, opacity: 0.7, marginTop: 2 } }, `${evalSide === 'black' ? '黑' : '白'}好手率`))),
 
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 11, opacity: 0.78, marginTop: 8 } },
-        h('span', null, `黑损目 ${phaseData.black.avgScoreLoss.toFixed(2)} · 恶手 ${phaseData.black.qualityDistribution.blunder}`),
-        h('span', null, `白损目 ${phaseData.white.avgScoreLoss.toFixed(2)} · 一选 ${(phaseData.white.agreement.top1Rate * 100).toFixed(1)}% · ${payload.strengthDisplay.white.rankRange}`))),
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 11, opacity: 0.78, marginTop: 8, flexWrap: 'wrap', gap: 6 } },
+        h('span', null, `黑：损目 ${phaseData.black.avgScoreLoss.toFixed(2)} · 恶手 ${phaseData.black.qualityDistribution.blunder} · ${payload.strengthDisplay.black.rankRange}`),
+        h('span', null, `白：损目 ${phaseData.white.avgScoreLoss.toFixed(2)} · 恶手 ${phaseData.white.qualityDistribution.blunder} · ${payload.strengthDisplay.white.rankRange}`))),
 
     // 胜率走势图
     h('div', { style: glassCard },
@@ -175,8 +214,8 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
           h('span', { style: { color: '#38bdf8' } }, '● 白胜率'))),
       renderWinrateSvg(h, report.timeline, currentTurn)),
 
-    // 问题手 + 着手质量横向条形分布
-    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 } },
+    // 问题手 + 黑/白双方对称着手质量横向条形分布
+    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 } },
       h('div', { style: glassCard },
         h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, `问题手（${visibleBlunders.length}）`),
         visibleBlunders.length === 0
@@ -197,16 +236,23 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
               }))),
 
       h('div', { style: glassCard },
-        h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '着手质量分布（黑方）'),
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 } },
+          h('strong', { style: { fontSize: 13 } }, '着手质量分布（黑白对照）'),
+          h('span', { style: { fontSize: 10, opacity: 0.72 } }, '上黑 / 下白')),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
           ...QUALITY_BUCKETS.map((b) => {
-            const count = phaseData.black.qualityDistribution[b.key] ?? 0;
-            const pct = (count / blackTotalValid) * 100;
-            return h('div', { key: b.key, style: { display: 'grid', gridTemplateColumns: '32px 1fr 40px', gap: 6, alignItems: 'center', fontSize: 11 } },
-              h('span', { style: { opacity: 0.85 } }, b.label),
-              h('div', { style: { height: 7, borderRadius: 4, background: 'rgba(148,163,184,0.16)', overflow: 'hidden' } },
-                h('div', { style: { width: `${Math.min(100, Math.round(pct))}%`, height: '100%', background: b.color, borderRadius: 4 } })),
-              h('span', { style: { textAlign: 'right', opacity: 0.8 } }, `${pct.toFixed(0)}%`));
+            const bCount = phaseData.black.qualityDistribution[b.key] ?? 0;
+            const wCount = phaseData.white.qualityDistribution[b.key] ?? 0;
+            const bPct = phaseData.black.validMoves > 0 ? (bCount / blackValid) * 100 : 0;
+            const wPct = phaseData.white.validMoves > 0 ? (wCount / whiteValid) * 100 : 0;
+            return h('div', { key: b.key, style: { display: 'grid', gridTemplateColumns: '32px 1fr 64px', gap: 6, alignItems: 'center', fontSize: 11 } },
+              h('span', { style: { color: b.color, fontWeight: 600 } }, b.label),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+                h('div', { title: `黑 ${b.label}: ${bCount}`, style: { height: 5, borderRadius: 3, background: 'rgba(148,163,184,0.16)', overflow: 'hidden' } },
+                  h('div', { style: { width: `${Math.min(100, Math.round(bPct))}%`, height: '100%', background: b.color, borderRadius: 3 } })),
+                h('div', { title: `白 ${b.label}: ${wCount}`, style: { height: 5, borderRadius: 3, background: 'rgba(148,163,184,0.12)', overflow: 'hidden' } },
+                  h('div', { style: { width: `${Math.min(100, Math.round(wPct))}%`, height: '100%', background: b.color, opacity: 0.55, borderRadius: 3 } }))),
+              h('span', { style: { textAlign: 'right', fontSize: 10, opacity: 0.85 } }, `${bPct.toFixed(0)}% / ${wPct.toFixed(0)}%`));
           })))),
 
     // 限制说明
