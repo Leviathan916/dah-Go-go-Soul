@@ -23,12 +23,24 @@ export function parseLlmConfig(raw: unknown): LlmConfig | null {
   return cfg;
 }
 
+const envConfig = (): LlmConfig | null => {
+  const provider = process.env.GOSOUL_LLM_PROVIDER;
+  if (!provider) return null;
+  const raw: Record<string, unknown> = { provider };
+  if (process.env.GOSOUL_LLM_BASE_URL) raw.baseUrl = process.env.GOSOUL_LLM_BASE_URL;
+  if (process.env.GOSOUL_LLM_API_KEY) raw.apiKey = process.env.GOSOUL_LLM_API_KEY;
+  if (process.env.GOSOUL_LLM_MODEL) raw.model = process.env.GOSOUL_LLM_MODEL;
+  if (process.env.GOSOUL_LLM_TIMEOUT_MS) raw.timeoutMs = Number(process.env.GOSOUL_LLM_TIMEOUT_MS);
+  if (process.env.GOSOUL_LLM_JSON_MODE) raw.jsonMode = process.env.GOSOUL_LLM_JSON_MODE !== '0';
+  return parseLlmConfig(raw);
+};
+
 export function loadLlmConfig(path = DEFAULT_LLM_CONFIG_PATH): LlmConfig | null {
+  let fileCfg: LlmConfig | null = null;
   try {
-    return parseLlmConfig(JSON.parse(readFileSync(path, 'utf8')));
-  } catch {
-    return null;
-  }
+    fileCfg = parseLlmConfig(JSON.parse(readFileSync(path, 'utf8')));
+  } catch { /* 文件不存在时允许 env-only */ }
+  return envConfig() ?? fileCfg;
 }
 
 /** 无配置返回 null；调用方必须降级到确定性 CommentaryTask。 */

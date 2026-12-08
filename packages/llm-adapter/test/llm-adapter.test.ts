@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MockProvider, OpenAICompatibleProvider, LlmError, parseLlmConfig, createLlmProvider } from '../src/index';
+import { MockProvider, OpenAICompatibleProvider, LlmError, parseLlmConfig, createLlmProvider, loadLlmConfig } from '../src/index';
 
 test('MockProvider: retries once and validates structured output', async () => {
   let n = 0;
@@ -48,4 +48,18 @@ test('config: invalid provider rejected, mock config creates provider', () => {
   assert.ok(cfg);
   assert.ok(createLlmProvider(cfg));
   assert.equal(createLlmProvider(null), null);
+});
+
+test('config: environment variables override/stand in for llm.json', () => {
+  const old = { ...process.env };
+  process.env.GOSOUL_LLM_PROVIDER = 'mock';
+  process.env.GOSOUL_LLM_MODEL = 'env-model';
+  try {
+    const cfg = loadLlmConfig('/nonexistent/llm.json');
+    assert.equal(cfg?.provider, 'mock');
+    assert.equal(cfg?.model, 'env-model');
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k];
+    for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
 });
