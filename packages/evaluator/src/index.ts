@@ -25,3 +25,7 @@ export {
   type HumanSlManagerOptions,
   type HumanSlLoadDecision,
 } from './human-sl-manager';
+export {
+  KataGoHumanSlBackend,
+  type KataGoProcessControl,
+} from './human-sl-katago';
