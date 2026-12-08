@@ -15,7 +15,7 @@
 | `batch_review_game` | 整盘复盘：浅层扫描定位关键手 → 深度重算，给出失误与推荐 |
 | `apply_variation_branch` | 把讨论中的变化写回棋谱树（新分支） |
 | `review_evaluation_report` | 把评估报告整理成教练视图与证据链（不重算数字） |
-| `import_kifu_url` | 目前仅野狐 chessid 做过端到端验证；直链 SGF/GIB/NGF/分享页为实验性。带 SSRF、5MB、取消保护 |
+| `import_kifu_url` | 已接入 OGS 公开 SGF 接口与野狐 chessid；野狐已实测，OGS 依赖平台接口。直链 SGF/GIB/NGF/分享页为实验性。带 SSRF、5MB、取消保护 |
 | `list_library_games` | 列出本机棋谱库（最多 50 条） |
 | `list_tsumego_packs` | 列出通过安装器装好的离线死活题库 |
 

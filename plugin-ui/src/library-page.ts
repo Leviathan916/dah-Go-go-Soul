@@ -68,7 +68,7 @@ export function LibraryPage(props: LibraryPageProps) {
 
       urlPanelOpen && props.onImportUrl
         ? h('div', { style: { ...subCard, marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
-            h('div', { style: { fontSize: 12, fontWeight: 600 } }, '棋谱链接导入（野狐 chessid 已验证；其他格式实验性）'),
+            h('div', { style: { fontSize: 12, fontWeight: 600 } }, '棋谱链接导入（OGS / 野狐 chessid 已接入；其他格式实验性）'),
             h('input', {
               value: urlDraft,
               placeholder: '粘贴野狐分享链接（如 https://h5.foxwq.com/yehunewshare/?chessid=...）',

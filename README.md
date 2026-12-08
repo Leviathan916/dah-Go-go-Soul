@@ -29,7 +29,7 @@
 - **契约稳定**：跨模块/跨进程使用 `@gosoul/contracts` v1，UI 与工具解耦。
 - **Web 工作台**：首页 / 棋谱库 / 复盘 / 死活 / 我的，五页移动端导航；形势判断、死子标记、数子/数目切换。
 - **死活训练**：内置示例题、自适应 Elo、错题间隔重复；支持本地 SGF、collections.json 分片与 Release 题库包。
-- **棋谱链接导入**：目前**仅野狐 chessid** 做过端到端验证；OGS / GIB / NGF / JSON / 分享页 HTML 为实验性转换，未承诺可用。所有导入都带 SSRF、DNS rebinding、5MB 与取消保护。
+- **棋谱链接导入**：已接入 **OGS 公开 SGF 接口** 与 **野狐 yehunewshare chessid**；野狐已完成端到端实测，OGS 受平台接口变化影响。GIB / NGF / JSON / 分享页 HTML 为实验性转换。所有导入都带 SSRF、DNS rebinding、5MB 与取消保护。
 - **主干/分支**：第一子链为主干，分支摘要、回到最近主干、显式转主线。
 - **Agent 工具**：除局面/分析/复盘/分支外，新增 `import_kifu_url`、`list_library_games`、`list_tsumego_packs`。
 
