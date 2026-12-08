@@ -14,6 +14,7 @@ export interface CommentaryPanelProps {
   } | null;
   onCall: (type: string, payload?: unknown) => Promise<unknown>;
   onJumpToTurn: (turn: number) => void;
+  onPreviewPv?: (pv: string[] | null) => void;
 }
 
 interface ExplainResult {
@@ -40,6 +41,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   const [pvMode, setPvMode] = React.useState<'actual' | 'ai'>('actual');
   const [title, setTitle] = React.useState('');
   const seq = React.useRef(0);
+  React.useEffect(() => () => props.onPreviewPv?.(null), []);
 
   const start = (): number => { const n = ++seq.current; setLoading(true); setError(''); return n; };
   const finish = (n: number): boolean => { if (seq.current !== n) return false; setLoading(false); return true; };
@@ -54,6 +56,8 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       if (!finish(n)) return;
       setSingle(res);
       setAnswer('');
+      setPvMode('actual');
+      props.onPreviewPv?.(null);
       setTitle(`当前手 · 第 ${res.task.evidence.moveNumber} 手`);
     } catch (e) {
       if (!finish(n)) return;
@@ -73,6 +77,8 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       if (!finish(n)) return;
       setGame(res);
       setSingle(null);
+      setPvMode('actual');
+      props.onPreviewPv?.(null);
       setTitle(`整盘关键手 · ${res.moves.length} 手`);
     } catch (e) {
       if (!finish(n)) return;
@@ -144,14 +150,14 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       item.task.limitations.length > 0 ? h('div', { style: { fontSize: 10, opacity: 0.6 } }, `局限：${item.task.limitations.join(' ')}`) : null,
       h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
         h('button', { type: 'button', style: miniButton, onClick: () => onJumpToTurn(ev.moveNumber) }, '跳到这手'),
-        h('button', { type: 'button', style: miniButton, onClick: () => setPvMode(pvMode === 'actual' ? 'ai' : 'actual') }, pvMode === 'ai' ? '看实战' : '看 AI 变化'),
+        h('button', { type: 'button', style: miniButton, onClick: () => { const next = pvMode === 'actual' ? 'ai' : 'actual'; setPvMode(next); props.onPreviewPv?.(next === 'ai' ? (cand?.pv ?? null) : null); } }, pvMode === 'ai' ? '看实战' : '看 AI 变化'),
         pvMode === 'ai' ? h('span', { style: { fontSize: 11, opacity: 0.8 } }, pv.length ? pv.join(' → ') : '无 PV') : null,
         h('button', { type: 'button', style: primaryButton, onClick: () => void apply() }, '写入变化树')));
   };
 
   const renderCompact = (item: ExplainResult, idx: number): any => h('button', {
     key: `${item.task.evidence.nodeId}-${idx}`, type: 'button',
-    onClick: () => { setSingle(item); setAnswer(''); setTitle(`第 ${item.task.evidence.moveNumber} 手`); onJumpToTurn(item.task.evidence.moveNumber); },
+    onClick: () => { setSingle(item); setAnswer(''); setPvMode('actual'); props.onPreviewPv?.(null); setTitle(`第 ${item.task.evidence.moveNumber} 手`); onJumpToTurn(item.task.evidence.moveNumber); },
     style: { textAlign: 'left', padding: '7px 8px', borderRadius: 7, border: `1px solid ${THEME_TOKENS.border}`, background: 'rgba(2,6,23,0.35)', color: 'inherit', cursor: 'pointer', fontSize: 11 },
   }, `第 ${item.task.evidence.moveNumber} 手 · ${item.task.severity} · ${item.task.topic}`);
 

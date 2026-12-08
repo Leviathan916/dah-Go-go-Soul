@@ -9,7 +9,7 @@ import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, isBranchRoute, nearestTrunkNode,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
-import { pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
+import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
 import { createSettingsPage } from './settings';
 import { ReviewReportPanel } from './review-report-panel';
@@ -95,12 +95,15 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         });
       }
 
-      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null): BoardViewState {
+      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null, previewPv?: string[] | null): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
         const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
           size: snap.size, board: snap.board, moveOrder: snap.moveOrder, lastMove: snap.lastMove,
-          koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: snap.markers,
+          koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: [...snap.markers, ...(previewPv ?? []).map((gtp, i) => {
+            const p = gtpToPoint(gtp, snap.size);
+            return p ? { kind: 'LB' as const, point: p, label: String(i + 1) } : null;
+          }).filter((x): x is NonNullable<typeof x> => x !== null)],
           candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer,
           ...(showTerritory && evaluation?.ownership ? { ownership: evaluation.ownership, ...(territory ? { deadStones: territory.deadStones } : {}) } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
@@ -200,6 +203,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
         const [dirty, setDirty] = React.useState(false);
         const [pvIndex, setPvIndex] = React.useState<number | null>(null);
+        const [previewPv, setPreviewPv] = React.useState<string[] | null>(null);
+        React.useEffect(() => () => setPreviewPv(null), []);
         const [showTerritory, setShowTerritory] = React.useState(false);
         const resetAnalysisState = (): void => { setEvaluation(null); setEvalRevision(null); setPvIndex(null); };
         const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
@@ -863,7 +868,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   className: 'gosoul-board',
                   onClick: playAt,
                   style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo)) },
+                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo, previewPv)) },
                 }),
                 showTerritory
                   ? (territoryInfo
@@ -971,6 +976,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       report: reportResult ? { report: reportResult.report } : null,
                       onCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
                       onJumpToTurn: jumpToTurn,
+                      onPreviewPv: setPreviewPv,
                     })));
         };
 
