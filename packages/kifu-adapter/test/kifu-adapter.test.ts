@@ -78,6 +78,22 @@ test('jsonMovesToSgf and extractSgfFromHtml convert platform share payloads', ()
   assert.equal(extracted, '(;GM[1]FF[4]SZ[19]PB[A]PW[B];B[pd];W[dp])');
 });
 
+test('fetchAndAdaptKifu aborts an in-flight import', async () => {
+  const controller = new AbortController();
+  const pending = fetchAndAdaptKifu('https://online-go.com/game/999', {
+    signal: controller.signal,
+    fetchImpl: ((_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      }, { once: true });
+    })) as typeof fetch,
+  });
+  controller.abort();
+  await assert.rejects(pending, (err: unknown) => err instanceof KifuAdapterError && err.code === 'CANCELLED');
+});
+
 test('fetchAndAdaptKifu adapts OGS response and rejects login walls', async () => {
   const adapted = await fetchAndAdaptKifu('https://online-go.com/game/999', {
     fetchImpl: (async () => new Response('(;GM[1]FF[4]SZ[19]PB[Alpha]PW[Beta]RE[W+2.5];B[pd];W[dp])', { status: 200 })) as typeof fetch,

@@ -203,7 +203,8 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
         case 'libraryRename': return await this.libraryRename(request.requestId, payload as unknown as { id: string; name: string });
         case 'libraryOpen': return await this.libraryOpen(request.requestId, payload as unknown as LibraryOpenPayload);
-        case 'libraryImportUrl': return await this.libraryImportUrl(request.requestId, payload as unknown as { url: string; name?: string });
+        case 'libraryImportUrl': return await this.libraryImportUrl(request.requestId, payload as unknown as { url: string; name?: string; importId?: string });
+        case 'libraryImportCancel': return this.libraryImportCancel(request.requestId, payload as unknown as { importId: string });
         case 'deployStatus': return await this.deployStatus(request.requestId);
         case 'deployInstall': return await this.deployInstall(request.requestId);
         case 'tsumegoPackList': return await this.tsumegoPackList(request.requestId);
@@ -658,14 +659,32 @@ export class GoRpcHost implements RpcPollHostLike {
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
-  private async libraryImportUrl(requestId: string, payload: { url: string; name?: string }): Promise<GoRpcResponse> {
+  private async libraryImportUrl(requestId: string, payload: { url: string; name?: string; importId?: string }): Promise<GoRpcResponse> {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     if (!payload?.url || typeof payload.url !== 'string') return fail(requestId, 'BAD_REQUEST', '缺少棋谱链接 url');
+    const key = payload.importId ? `import:${payload.importId}` : '';
+    const controller = new AbortController();
+    if (key) this.controllers.set(key, controller);
     try {
-      const adapted = await fetchAndAdaptKifu(payload.url);
+      const adapted = await fetchAndAdaptKifu(payload.url, { signal: controller.signal });
       const entry = await this.library.save({ name: (payload.name ?? '').trim() || adapted.title, sgf: adapted.sgf, source: 'import' });
       return ok(requestId, { entry, platform: adapted.platform, title: adapted.title, metadata: adapted.metadata });
-    } catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+    } catch (e) {
+      if (controller.signal.aborted) return fail(requestId, 'CANCELLED', '已取消棋谱链接导入');
+      return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e));
+    } finally {
+      if (key && this.controllers.get(key) === controller) this.controllers.delete(key);
+    }
+  }
+
+  private libraryImportCancel(requestId: string, payload: { importId: string }): GoRpcResponse {
+    if (!payload?.importId) return fail(requestId, 'BAD_REQUEST', 'importId 必填');
+    const key = `import:${payload.importId}`;
+    const controller = this.controllers.get(key);
+    if (!controller) return ok(requestId, { cancelled: false });
+    controller.abort();
+    this.controllers.delete(key);
+    return ok(requestId, { cancelled: true });
   }
 
   private async libraryDelete(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {

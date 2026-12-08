@@ -25,7 +25,8 @@ export interface LibraryPageProps {
   onSortByChange: (s: 'recent' | 'moves') => void;
   onRefresh: () => void;
   onImportClick: () => void;
-  onImportUrl?: (url: string, customName?: string) => Promise<void>;
+  onImportUrl?: (url: string, customName?: string, importId?: string) => Promise<void>;
+  onCancelImport?: (importId: string) => Promise<void>;
   onOpen: (id: string, name: string) => void;
   onRename: (id: string, nextName: string) => void;
   onDelete: (id: string, name: string) => void;
@@ -41,6 +42,7 @@ export function LibraryPage(props: LibraryPageProps) {
   const [urlBusy, setUrlBusy] = React.useState(false);
   const [urlNotice, setUrlNotice] = React.useState('');
   const urlAttemptRef = React.useRef(0);
+  const currentImportIdRef = React.useRef('');
   const q = query.trim().toLowerCase();
 
   const displayName = (item: LibraryEntryItem): string => (aliases[item.id] ?? item.name).trim() || item.name;
@@ -85,16 +87,21 @@ export function LibraryPage(props: LibraryPageProps) {
                 style: { ...primaryButton, minHeight: 34, fontSize: 12 },
                 onClick: async () => {
                   const attempt = ++urlAttemptRef.current;
+                  const importId = `kifu-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+                  currentImportIdRef.current = importId;
                   setUrlNotice('');
                   setUrlBusy(true);
                   try {
-                    await props.onImportUrl!(urlDraft.trim(), urlNameDraft.trim() || undefined);
+                    await props.onImportUrl!(urlDraft.trim(), urlNameDraft.trim() || undefined, importId);
                     if (urlAttemptRef.current !== attempt) return;
                     setUrlDraft('');
                     setUrlNameDraft('');
                     setUrlPanelOpen(false);
+                  } catch (e) {
+                    if (urlAttemptRef.current === attempt) setUrlNotice(`导入失败：${e instanceof Error ? e.message : String(e)}`);
                   } finally {
                     if (urlAttemptRef.current === attempt) setUrlBusy(false);
+                    currentImportIdRef.current = '';
                   }
                 },
               }, urlBusy ? '拉取转换中（上限 5MB）…' : '转换并存入'),
@@ -103,9 +110,11 @@ export function LibraryPage(props: LibraryPageProps) {
                     type: 'button',
                     style: { ...miniButton, minHeight: 34, fontSize: 12 },
                     onClick: () => {
+                      const importId = currentImportIdRef.current;
                       urlAttemptRef.current++;
                       setUrlBusy(false);
-                      setUrlNotice('已取消界面等待；若后台已完成，棋谱仍可能已入库，请刷新列表确认。');
+                      setUrlNotice('已请求取消；若宿主已完成入库，请刷新列表确认。');
+                      if (importId && props.onCancelImport) void props.onCancelImport(importId).catch(() => {});
                     },
                   }, '取消')
                 : null),

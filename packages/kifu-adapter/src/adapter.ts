@@ -141,6 +141,7 @@ export function normalizeToSgf(rawText: string, platformHint: KifuPlatformId): s
 export interface AdaptKifuOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /**
@@ -156,11 +157,14 @@ export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOption
         timeoutMs: options.timeoutMs ?? 15_000,
         maxBytes: 5 * 1024 * 1024,
         maxRedirects: 3,
+        ...(options.signal ? { signal: options.signal } : {}),
       });
     } else {
       // 测试/自定义 fetch 路径：保留 mock，仍做字面地址与重定向协议校验。
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+      const abortExternal = () => controller.abort();
+      options.signal?.addEventListener('abort', abortExternal, { once: true });
       try {
         let target = new URL(fetchUrl);
         let resp: Response | undefined;
@@ -189,10 +193,13 @@ export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOption
         if (rawText.length > 5 * 1024 * 1024) throw new KifuAdapterError('FETCH_FAILED', '棋谱内容超过 5MB 上限');
       } finally {
         clearTimeout(timer);
+        options.signal?.removeEventListener('abort', abortExternal);
       }
     }
   } catch (e) {
+    if (options.signal?.aborted) throw new KifuAdapterError('CANCELLED', '已取消棋谱链接拉取');
     if (e instanceof KifuAdapterError) throw e;
+    if ((e as { name?: string })?.name === 'AbortError') throw new KifuAdapterError('CANCELLED', '已取消棋谱链接拉取');
     throw new KifuAdapterError('FETCH_FAILED', `网络请求失败：${e instanceof Error ? e.message : String(e)}`);
   }
 

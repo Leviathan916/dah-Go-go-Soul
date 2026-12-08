@@ -493,12 +493,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
         };
 
-        const importLibraryUrl = async (url: string, customName?: string): Promise<void> => {
-          const res = await call<{ entry: LibraryEntryItem; platform: string }>('libraryImportUrl', { url, name: customName });
+        const importLibraryUrl = async (url: string, customName?: string, importId?: string): Promise<void> => {
+          const res = await call<{ entry: LibraryEntryItem; platform: string }>('libraryImportUrl', { url, name: customName, importId });
           if (res?.entry) {
             setMessage(`已从 ${res.platform} 转换并存入「${res.entry.name}」`);
             await refreshLibrary();
           }
+        };
+
+        const cancelLibraryImport = async (importId: string): Promise<void> => {
+          await call('libraryImportCancel', { importId });
         };
 
         const refreshLibrary = async (): Promise<void> => {
@@ -912,6 +916,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onRefresh: () => void refreshLibrary(),
               onImportClick: () => fileRef.current?.click(),
               onImportUrl: importLibraryUrl,
+              onCancelImport: cancelLibraryImport,
               onOpen: (id, name) => void openFromLibrary(id, name),
               onRename: renameLibraryEntry,
               onDelete: (id, name) => void deleteFromLibrary(id, name),

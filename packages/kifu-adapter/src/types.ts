@@ -31,7 +31,7 @@ export interface AdaptedKifuResult {
 
 export class KifuAdapterError extends Error {
   constructor(
-    public readonly code: 'INVALID_URL' | 'FETCH_FAILED' | 'UNSUPPORTED_FORMAT' | 'LOGIN_REQUIRED' | 'INVALID_KIFU',
+    public readonly code: 'INVALID_URL' | 'FETCH_FAILED' | 'UNSUPPORTED_FORMAT' | 'LOGIN_REQUIRED' | 'INVALID_KIFU' | 'CANCELLED',
     message: string,
   ) {
     super(message);

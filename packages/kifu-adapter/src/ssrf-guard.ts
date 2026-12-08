@@ -103,6 +103,7 @@ export interface PinnedFetchOptions {
   maxRedirects?: number;
   lookupFn?: DnsLookupFn;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 /**
@@ -118,6 +119,7 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
 
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (options.signal?.aborted) throw new KifuAdapterError('CANCELLED', '已取消');
     const { url, pinnedAddress, pinnedFamily } = await assertSafeRemoteUrl(currentUrl, options.lookupFn);
 
     const outcome = await new Promise<{ kind: 'redirect'; location: string } | { kind: 'body'; text: string }>((resolve, reject) => {
@@ -129,6 +131,7 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
           port: url.port || undefined,
           path: `${url.pathname}${url.search}`,
           method: 'GET',
+          ...(options.signal ? { signal: options.signal } : {}),
           headers: {
             'user-agent': 'GoSoul-KifuAdapter/0.4',
             accept: 'application/x-go-sgf, application/json, text/plain, text/html;q=0.9',
@@ -174,6 +177,7 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
       });
       req.on('error', (err) => {
         if (err instanceof KifuAdapterError) reject(err);
+        else if (options.signal?.aborted || (err as { name?: string }).name === 'AbortError') reject(new KifuAdapterError('CANCELLED', '已取消'));
         else reject(new KifuAdapterError('FETCH_FAILED', `网络请求失败：${err.message}`));
       });
       req.end();
