@@ -93,6 +93,7 @@ export function evaluateGame(input: EvaluationPipelineInput): EvaluationReport {
   const thresholds = mergeThresholds(input.options?.thresholds);
   const suppressRepeated = input.options?.suppressRepeatedBlunders ?? true;
   const garbageThreshold = input.options?.garbageTimeWinrateThreshold ?? 0.98;
+  const calibrationProfile = input.options?.calibrationProfile;
 
   const evaluatedEntries: Array<{ loss: MoveLossResult; tier: MoveQualityTier; point: MoveTimelinePoint }> = [];
   const movesNeedingAllowMoves: number[] = [];
@@ -103,7 +104,6 @@ export function evaluateGame(input: EvaluationPipelineInput): EvaluationReport {
     const difficulty = computeDifficultyMetrics(m.rootEval);
     if (loss.needsAllowMoves) movesNeedingAllowMoves.push(m.turn);
 
-    // 根局面的黑方视角胜率与目差（若已走该手，以实战候选结果为准；否则取根局面）
     const blackWinrate = loss.color
       ? (loss.color === 'B' ? loss.playedWinrate : 1 - loss.playedWinrate)
       : (m.rootEval?.winrate ?? 0.5);
@@ -156,8 +156,8 @@ export function evaluateGame(input: EvaluationPipelineInput): EvaluationReport {
     byPhase,
     timeline,
     strength: {
-      black: estimateStrength(timeline, 'B', garbageThreshold),
-      white: estimateStrength(timeline, 'W', garbageThreshold),
+      black: estimateStrength(timeline, 'B', garbageThreshold, calibrationProfile),
+      white: estimateStrength(timeline, 'W', garbageThreshold, calibrationProfile),
     },
     provenance: {
       evaluatedAt: Date.now(),

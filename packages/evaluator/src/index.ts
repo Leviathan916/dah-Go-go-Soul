@@ -4,5 +4,24 @@ export { classifyMoveQuality, mergeThresholds } from './quality-classifier';
 export { computeAgreementMetrics } from './agreement-tracker';
 export { computeDifficultyMetrics } from './difficulty-model';
 export { extractBlunders } from './blunder-filter';
-export { estimateStrength, MIN_EFFECTIVE_MOVES_FOR_STRENGTH } from './strength-estimator';
+export {
+  calibrateStrengthProfile,
+  estimateStrength,
+  MIN_EFFECTIVE_MOVES_FOR_STRENGTH,
+} from './strength-estimator';
 export { evaluateGame } from './pipeline';
+export {
+  buildMoveInputsFromGame,
+  evaluateGameWithHost,
+  buildReviewReportPayload,
+  type SupplementalAnalyzeOptions,
+  type SupplementalAnalysisEngine,
+  type EvaluateGameWithHostOptions,
+  type ReviewUiReportPayload,
+} from './adapter';
+export {
+  HumanSlManager,
+  type HumanSlModelBackend,
+  type HumanSlManagerOptions,
+  type HumanSlLoadDecision,
+} from './human-sl-manager';

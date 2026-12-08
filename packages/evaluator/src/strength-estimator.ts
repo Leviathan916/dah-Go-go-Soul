@@ -1,19 +1,84 @@
 import type { Color } from '@gosoul/core';
-import type { MoveTimelinePoint, StrengthEstimate } from './types';
+import type {
+  CalibrationSample,
+  MoveTimelinePoint,
+  StrengthCalibrationBucket,
+  StrengthCalibrationProfile,
+  StrengthEstimate,
+} from './types';
 
 export const MIN_EFFECTIVE_MOVES_FOR_STRENGTH = 30;
+
+const DEFAULT_EXPERIMENTAL_BUCKETS: StrengthCalibrationBucket[] = [
+  { rankRange: '业余 6段 – 职业初段', maxAvgScoreLoss: 0.7, minGoodRate: 0.75, sampleCount: 0 },
+  { rankRange: '业余 5段 – 6段', maxAvgScoreLoss: 1.2, minGoodRate: 0.65, sampleCount: 0 },
+  { rankRange: '业余 3段 – 5段', maxAvgScoreLoss: 1.9, minGoodRate: 0.55, sampleCount: 0 },
+  { rankRange: '业余 1段 – 3段', maxAvgScoreLoss: 3.0, minGoodRate: 0.0, sampleCount: 0 },
+  { rankRange: '业余 5级 – 1段', maxAvgScoreLoss: 5.0, minGoodRate: 0.0, sampleCount: 0 },
+  { rankRange: '业余 10级 – 5级', maxAvgScoreLoss: Number.POSITIVE_INFINITY, minGoodRate: 0.0, sampleCount: 0 },
+];
+
+/**
+ * 使用真实对局库样本校准棋力分档阈值。
+ * 按段位分组统计有效样本的 P75 平均目差损失与 P25 好手率，生成可追溯的校准档案。
+ */
+export function calibrateStrengthProfile(
+  corpusName: string,
+  samples: CalibrationSample[],
+  calibratedAt = Date.now(),
+): StrengthCalibrationProfile {
+  const valid = samples.filter((s) => s.effectiveMoves >= MIN_EFFECTIVE_MOVES_FOR_STRENGTH && Number.isFinite(s.avgScoreLoss));
+  if (valid.length === 0) {
+    throw new Error('校准失败：没有满足 >= 30 手有效局面的真实对局样本');
+  }
+
+  const byRank = new Map<string, CalibrationSample[]>();
+  for (const s of valid) {
+    const arr = byRank.get(s.actualRank) ?? [];
+    arr.push(s);
+    byRank.set(s.actualRank, arr);
+  }
+
+  const buckets: StrengthCalibrationBucket[] = [];
+  for (const [rankRange, list] of byRank) {
+    const losses = list.map((x) => x.avgScoreLoss).sort((a, b) => a - b);
+    const goods = list.map((x) => x.goodRate).sort((a, b) => a - b);
+    const p75Loss = losses[Math.min(losses.length - 1, Math.floor(losses.length * 0.75))]!;
+    const p25Good = goods[Math.max(0, Math.floor(goods.length * 0.25))]!;
+    buckets.push({
+      rankRange,
+      maxAvgScoreLoss: p75Loss,
+      minGoodRate: p25Good,
+      sampleCount: list.length,
+    });
+  }
+
+  buckets.sort((a, b) => a.maxAvgScoreLoss - b.maxAvgScoreLoss);
+
+  return {
+    calibrated: true,
+    corpusName,
+    sampleCount: valid.length,
+    calibratedAt,
+    buckets,
+  };
+}
 
 /**
  * 分阶段加权 + 垃圾时间过滤的棋力区间估计：
  * - 过滤黑方胜率 > threshold 或 < 1 - threshold 的垃圾时间着法（默认 0.98）
  * - 有效手数 < 30 时严禁输出段位，固定返回 "样本量不足"
- * - 有效手数 >= 30 时输出估计段位区间 + 置信度 + 可追溯依据
+ * - 未传入真实对局库校准档案时，强制标记 calibrated = false 与 experimentalLabel = "实验/未校准"
  */
 export function estimateStrength(
   timeline: MoveTimelinePoint[],
   color: Color,
   garbageTimeThreshold = 0.98,
+  calibrationProfile?: StrengthCalibrationProfile,
 ): StrengthEstimate {
+  const isCalibrated = !!calibrationProfile?.calibrated && calibrationProfile.buckets.length > 0;
+  const experimentalLabel: StrengthEstimate['experimentalLabel'] = isCalibrated ? '已校准' : '实验/未校准';
+
   const effective = timeline.filter((pt) => {
     if (pt.color !== color) return false;
     if (pt.tier === 'uncertain') return false;
@@ -27,42 +92,40 @@ export function estimateStrength(
       rankRange: '样本量不足',
       confidence: 'insufficient',
       effectiveMoves,
-      basisNote: `有效手数 ${effectiveMoves} 手（低于 ${MIN_EFFECTIVE_MOVES_FOR_STRENGTH} 手阈值，不输出段位估计）`,
+      calibrated: isCalibrated,
+      experimentalLabel,
+      corpusName: calibrationProfile?.corpusName,
+      basisNote: `[${experimentalLabel}] 有效手数 ${effectiveMoves} 手（低于 ${MIN_EFFECTIVE_MOVES_FOR_STRENGTH} 手阈值，不输出段位估计）`,
     };
   }
 
   const avgLoss = effective.reduce((s, p) => s + p.scoreLoss, 0) / effectiveMoves;
-  const avgWinrateLoss = effective.reduce((s, p) => s + p.winrateLoss, 0) / effectiveMoves;
   const top1Rate = effective.filter((p) => p.isTop1).length / effectiveMoves;
-  const top5Rate = effective.filter((p) => p.isTop5).length / effectiveMoves;
   const goodRate = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
-  const avgDifficulty = effective.reduce((s, p) => s + (p.difficulty.complexityC + p.difficulty.precisionPressureP + p.difficulty.tacticalVolatilityT) / 3, 0) / effectiveMoves;
 
-  // 多维启发式（未校准）：目差/胜率损失、Top1/Top5/好手率、难度原始分。
-  // 权重必须由真实对局库回归校准；在完成校准前不得把该区间当作官方段位。
-  const composite = avgLoss + avgWinrateLoss * 8 + (1 - top1Rate) * 1.0 + (1 - top5Rate) * 0.4 + (1 - goodRate) * 0.8 + avgDifficulty * 0.5;
-  let rankRange: string;
-  if (composite <= 1.0) {
-    rankRange = '业余 6段 – 职业初段';
-  } else if (composite <= 1.8) {
-    rankRange = '业余 5段 – 6段';
-  } else if (composite <= 2.8) {
-    rankRange = '业余 3段 – 5段';
-  } else if (composite <= 4.2) {
-    rankRange = '业余 1段 – 3段';
-  } else if (composite <= 6.5) {
-    rankRange = '业余 5级 – 1段';
-  } else {
-    rankRange = '业余 10级 – 5级';
+  const buckets = isCalibrated ? calibrationProfile.buckets : DEFAULT_EXPERIMENTAL_BUCKETS;
+  let matched = buckets[buckets.length - 1]!;
+  for (const b of buckets) {
+    if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
+      matched = b;
+      break;
+    }
   }
 
   const confidence: StrengthEstimate['confidence'] =
     effectiveMoves >= 80 ? 'high' : effectiveMoves >= 50 ? 'medium' : 'low';
 
+  const calibText = isCalibrated
+    ? `已校准（对局库：${calibrationProfile!.corpusName}，样本 ${calibrationProfile!.sampleCount} 局）`
+    : '实验/未校准（未经真实对局库校准，仅供参考）';
+
   return {
-    rankRange,
+    rankRange: matched.rankRange,
     confidence,
     effectiveMoves,
-    basisNote: `启发式区间（未校准）：基于 ${effectiveMoves} 手有效局面（剔除胜率 >${Math.round(garbageTimeThreshold * 100)}% 垃圾时间），平均目差损失 ${avgLoss.toFixed(2)}，平均胜率损失 ${(avgWinrateLoss * 100).toFixed(2)}%，一选吻合 ${(top1Rate * 100).toFixed(1)}%，前五吻合 ${(top5Rate * 100).toFixed(1)}%，好手率 ${(goodRate * 100).toFixed(1)}%，平均难度 ${(avgDifficulty * 100).toFixed(1)}`, 
+    calibrated: isCalibrated,
+    experimentalLabel,
+    corpusName: calibrationProfile?.corpusName,
+    basisNote: `[${calibText}] 基于 ${effectiveMoves} 手有效局面（剔除胜率 >${Math.round(garbageTimeThreshold * 100)}% 垃圾时间），平均目差损失 ${avgLoss.toFixed(2)}，一选吻合 ${(top1Rate * 100).toFixed(1)}%，好手率 ${(goodRate * 100).toFixed(1)}%`,
   };
 }

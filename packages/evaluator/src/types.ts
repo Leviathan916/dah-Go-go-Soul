@@ -86,7 +86,7 @@ export interface MoveLossResult {
   rootVisits: number;
   /** 信息是否完整可信 */
   reliable: boolean;
-  /** 若不可信，说明具体原因（如 missing-root-eval / missing-played-move / low-visits / root-mismatch） */
+  /** 若不可信，说明具体原因 */
   unreliableReason?: string;
   /** 缺失实战手评估时标记需要 allowMoves 补算 */
   needsAllowMoves: boolean;
@@ -170,11 +170,39 @@ export interface MoveTimelinePoint {
   needsAllowMoves: boolean;
 }
 
+export interface CalibrationSample {
+  /** 真实对局库中已知的棋手真实段位（如 "业余 5段"） */
+  actualRank: string;
+  avgScoreLoss: number;
+  goodRate: number;
+  effectiveMoves: number;
+}
+
+export interface StrengthCalibrationBucket {
+  rankRange: string;
+  maxAvgScoreLoss: number;
+  minGoodRate: number;
+  sampleCount: number;
+}
+
+export interface StrengthCalibrationProfile {
+  calibrated: true;
+  corpusName: string;
+  sampleCount: number;
+  calibratedAt: number;
+  buckets: StrengthCalibrationBucket[];
+}
+
 export interface StrengthEstimate {
   /** 估计段位区间，有效手 < 30 时固定为 "样本量不足" */
   rankRange: string;
   confidence: 'low' | 'medium' | 'high' | 'insufficient';
   effectiveMoves: number;
+  /** 是否经真实对局库校准；未校准时 UI 必须标为 "实验/未校准" */
+  calibrated: boolean;
+  /** UI 必须直接展示该标签，不得自行伪造权威段位 */
+  experimentalLabel: '实验/未校准' | '已校准';
+  corpusName?: string;
   basisNote: string;
 }
 
@@ -191,6 +219,8 @@ export interface EvaluationPipelineInput {
     suppressRepeatedBlunders?: boolean;
     /** 垃圾时间过滤阈值（黑方胜率 > threshold 或 < 1 - threshold 视为胜负已定），默认 0.98 */
     garbageTimeWinrateThreshold?: number;
+    /** 可选：真实对局库校准参数；未提供时棋力估计强制标记为 "实验/未校准" */
+    calibrationProfile?: StrengthCalibrationProfile;
   };
 }
 

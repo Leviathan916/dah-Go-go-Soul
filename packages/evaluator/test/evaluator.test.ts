@@ -1,12 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Candidate, Color, Evaluation, MovePoint } from '@gosoul/core';
+import { Game, type Candidate, type Color, type Evaluation, type MovePoint } from '@gosoul/core';
 import {
   calculateMoveLoss,
   classifyMoveQuality,
   computeDifficultyMetrics,
   estimateStrength,
   evaluateGame,
+  buildMoveInputsFromGame,
+  HumanSlManager,
+  type HumanSlModelBackend,
   type MoveAnalysisInput,
 } from '../src/index';
 
@@ -201,7 +204,43 @@ describe('@gosoul/evaluator', () => {
     const est = estimateStrength(timeline, 'B', 0.98);
     assert.equal(est.effectiveMoves, 32);
     assert.equal(est.confidence, 'low');
+    assert.equal(est.calibrated, false);
+    assert.equal(est.experimentalLabel, '实验/未校准');
     assert.notEqual(est.rankRange, '样本量不足');
     assert.match(est.basisNote, /32 手有效局面/);
+  });
+});
+
+
+describe('adapter and human SL', () => {
+  it('builds same-root move inputs from a Game line', () => {
+    const game = Game.create({ size: { w: 19, h: 19 }, komi: 7.5 });
+    assert.equal(game.play({ x: 3, y: 3 }).ok, true);
+    assert.equal(game.play({ x: 15, y: 3 }).ok, true);
+    const inputs = buildMoveInputsFromGame(game);
+    assert.equal(inputs.length, 2);
+    assert.equal(inputs[0]!.turn, 1);
+    assert.equal(inputs[0]!.move?.color, 'B');
+    assert.equal(inputs[1]!.move?.color, 'W');
+    assert.equal(inputs[0]!.rootEval, undefined);
+    assert.equal(inputs[0]!.sameRootVerified, undefined);
+  });
+
+  it('human SL is on-demand, memory-gated and hot-unloaded on mobile', async () => {
+    let loaded = false;
+    const backend: HumanSlModelBackend = {
+      load: async () => { loaded = true; },
+      unload: async () => { loaded = false; },
+      isLoaded: () => loaded,
+    };
+    const denied = new HumanSlManager(backend, { modelPath: '/model.bin', mobileMode: true, getFreeMemMb: () => 100 });
+    assert.deepEqual(await denied.loadOnDemand(), { allowed: false, reason: 'insufficient-memory' });
+    assert.equal(denied.isLoaded, false);
+
+    const manager = new HumanSlManager(backend, { modelPath: '/model.bin', mobileMode: true, getFreeMemMb: () => 2048 });
+    assert.deepEqual(await manager.loadOnDemand(), { allowed: true });
+    assert.equal(manager.isLoaded, true);
+    await manager.releaseAfterUse();
+    assert.equal(manager.isLoaded, false);
   });
 });
