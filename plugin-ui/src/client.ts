@@ -235,10 +235,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             const saved = localStorage.getItem('gosoul.uiMode');
             if (saved === 'desktop' || saved === 'mobile') return saved;
           } catch { /* 忽略 */ }
-          // 宽屏首次打开直接进入桌面布局，不再默认挤成手机单栏。
-          return typeof window !== 'undefined' && window.innerWidth >= 900 ? 'desktop' : 'mobile';
+          // 桌面布局需要同时有宽度和高度；手机横屏常常宽度 >900、高度只有 400 左右，
+          // 直接套三栏会把棋盘挤成缩略图。
+          return typeof window !== 'undefined' && window.innerWidth >= 900 && window.innerHeight >= 600 ? 'desktop' : 'mobile';
         });
-        const [wideViewport, setWideViewport] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 900 : false));
+        const [wideViewport, setWideViewport] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 900 && window.innerHeight >= 600 : false));
 
         const gameRef = React.useRef<RemoteGame | null>(null);
         const fileRef = React.useRef<HTMLInputElement | null>(null);
@@ -248,7 +249,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         dirtyRef.current = dirty;
 
         React.useEffect(() => {
-          const onResize = (): void => setWideViewport(window.innerWidth >= 900);
+          const onResize = (): void => setWideViewport(window.innerWidth >= 900 && window.innerHeight >= 600);
           const onMode = (event: Event): void => setUiMode((event as CustomEvent<string>).detail === 'desktop' ? 'desktop' : 'mobile');
           window.addEventListener('resize', onResize);
           window.addEventListener('gosoul-ui-mode', onMode);
