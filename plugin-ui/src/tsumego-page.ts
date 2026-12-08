@@ -16,9 +16,19 @@ import {
 } from '@gosoul/tsumego';
 import { THEME_TOKENS, glassCard, miniButton, primaryButton, subCard } from './ui-theme';
 
+export interface InstalledTsumegoPackView {
+  id: string;
+  version: string;
+  problemCount: number;
+  rankRange: [string, string];
+  format: string;
+  installedAt: string;
+}
+
 export interface TsumegoPageProps {
   React: typeof import('react');
   h: typeof import('react').createElement;
+  callRpc?: <T>(type: string, payload?: unknown) => Promise<T>;
 }
 
 const PROFILE_KEY = 'gosoul.tsumegoProfile';
@@ -94,12 +104,15 @@ function buildAllProblems(packs: StoredPack[]): TsumegoProblem[] {
 }
 
 export function TsumegoPage(props: TsumegoPageProps) {
-  const { React, h } = props;
+  const { React, h, callRpc } = props;
   const [storedPacks, setStoredPacks] = React.useState<StoredPack[]>(loadStoredPacks);
   const [problems, setProblems] = React.useState<TsumegoProblem[]>(() => buildAllProblems(loadStoredPacks()));
   const [manifestState, setManifestState] = React.useState<StoredManifest | null>(loadStoredManifest);
-  const [showManifestPanel, setShowManifestPanel] = React.useState(false);
+  const [importTab, setImportTab] = React.useState<'none' | 'sgf' | 'manifest' | 'release'>('none');
   const [manifestUrlDraft, setManifestUrlDraft] = React.useState('');
+  const [releaseManifestDraft, setReleaseManifestDraft] = React.useState('');
+  const [installedPacks, setInstalledPacks] = React.useState<InstalledTsumegoPackView[]>([]);
+  const [installBusy, setInstallBusy] = React.useState(false);
   const [loadingShardId, setLoadingShardId] = React.useState('');
   const [pendingLocalColId, setPendingLocalColId] = React.useState<string>('user-imported');
 
@@ -118,6 +131,18 @@ export function TsumegoPage(props: TsumegoPageProps) {
   const manifestInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const rerender = () => setTick((t) => t + 1);
+
+  const refreshInstalledPacks = React.useCallback(async () => {
+    if (!callRpc) return;
+    try {
+      const res = await callRpc<{ packs: InstalledTsumegoPackView[] }>('tsumegoPackList');
+      if (Array.isArray(res?.packs)) setInstalledPacks(res.packs);
+    } catch { /* 忽略宿主未启用情况 */ }
+  }, [callRpc]);
+
+  React.useEffect(() => {
+    void refreshInstalledPacks();
+  }, [refreshInstalledPacks]);
 
   const loadNext = (nextProfile: UserTrainingProfile, nextProblems: TsumegoProblem[] = problems, colId: string = collectionId) => {
     const next = selectNextProblem(nextProblems, nextProfile, { collectionId: colId }) ?? nextProblems[0];
@@ -154,8 +179,8 @@ export function TsumegoPage(props: TsumegoPageProps) {
     setProblems(merged);
     setCollectionId(targetCollectionId);
     setImportMsg(persisted
-      ? `已导入并持久化 ${parsed.length} 道死活题（${name}）`
-      : `已导入 ${parsed.length} 道死活题（本地存储空间不足，刷新后会丢失）`);
+      ? `已载入并持久化 ${parsed.length} 道死活题（${name}）`
+      : `已载入 ${parsed.length} 道死活题（本地存储空间不足，刷新后会丢失）`);
     loadNext(profile, merged, targetCollectionId);
   };
 
@@ -233,6 +258,44 @@ export function TsumegoPage(props: TsumegoPageProps) {
     sgfInputRef.current?.click();
   };
 
+  const handleReleaseInstall = async () => {
+    if (!callRpc) {
+      setImportMsg('当前未连接宿主 RPC，无法调用题库安装器');
+      return;
+    }
+    const raw = releaseManifestDraft.trim();
+    if (!raw) {
+      setImportMsg('请先粘贴 TsumegoPackManifest JSON 清单');
+      return;
+    }
+    setInstallBusy(true);
+    try {
+      const res = await callRpc<{ instance: InstalledTsumegoPackView; reused: boolean }>('tsumegoPackInstall', {
+        manifestJson: raw,
+        allowUnverified: true,
+      });
+      setImportMsg(`题库 ${res.instance.id}（${res.instance.problemCount} 题）${res.reused ? '已复用本地缓存' : '下载校验并安装完成'}`);
+      await refreshInstalledPacks();
+    } catch (e) {
+      setImportMsg(`下载安装失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setInstallBusy(false);
+    }
+  };
+
+  const handleLoadInstalledPack = async (packId: string) => {
+    if (!callRpc) return;
+    setLoadingShardId(packId);
+    try {
+      const res = await callRpc<{ id: string; name: string; sgfText: string }>('tsumegoPackLoad', { id: packId });
+      persistAndLoadSgf(res.name || res.id, res.sgfText, `installed-${res.id}`);
+    } catch (e) {
+      setImportMsg(`载入已安装题库失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setLoadingShardId('');
+    }
+  };
+
   const clearImported = () => {
     setStoredPacks([]);
     saveStoredPacks([]);
@@ -287,13 +350,26 @@ export function TsumegoPage(props: TsumegoPageProps) {
       },
     }),
 
-    // 1. 自适应训练状态卡
+    // 1. 自适应训练状态卡 + 三合一导入/下载面板
     h('div', { style: glassCard },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
         h('strong', { style: { fontSize: 15 } }, '死活题训练（MakaGO 自适应引擎）'),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          h('button', { type: 'button', style: { ...miniButton, minHeight: 34, fontSize: 12 }, onClick: () => { setPendingLocalColId('user-imported'); sgfInputRef.current?.click(); } }, '导入 SGF 题集'),
-          h('button', { type: 'button', style: { ...miniButton, minHeight: 34, fontSize: 12 }, onClick: () => setShowManifestPanel((v) => !v) }, 'MakaGO 索引'),
+          h('button', {
+            type: 'button',
+            style: importTab === 'sgf' ? primaryButton : { ...miniButton, minHeight: 34, fontSize: 12 },
+            onClick: () => { setPendingLocalColId('user-imported'); sgfInputRef.current?.click(); },
+          }, '本地 SGF'),
+          h('button', {
+            type: 'button',
+            style: importTab === 'manifest' ? primaryButton : { ...miniButton, minHeight: 34, fontSize: 12 },
+            onClick: () => setImportTab((t) => (t === 'manifest' ? 'none' : 'manifest')),
+          }, 'collections.json'),
+          h('button', {
+            type: 'button',
+            style: importTab === 'release' ? primaryButton : { ...miniButton, minHeight: 34, fontSize: 12 },
+            onClick: () => setImportTab((t) => (t === 'release' ? 'none' : 'release')),
+          }, 'Release 下载'),
           storedPacks.length > 0
             ? h('button', { type: 'button', style: { ...miniButton, minHeight: 34, fontSize: 12, color: '#fca5a5' }, onClick: clearImported }, '清空导入')
             : null)),
@@ -321,9 +397,10 @@ export function TsumegoPage(props: TsumegoPageProps) {
       },
       h('option', { value: 'all' }, `全部可用题库（当前已载入 ${problems.length} 题；含 10 道基础吃子/手筋示例）`),
       ...BUILTIN_COLLECTIONS.filter((c) => c.sourceFormat !== 'makago-sgf').map((c) => h('option', { key: c.id, value: c.id }, `${c.name}`)),
-      ...importedCollections.map(([id, name]) => h('option', { key: id, value: id }, `已导入：${name}`))),
+      ...importedCollections.map(([id, name]) => h('option', { key: id, value: id }, `已载入：${name}`))),
 
-      showManifestPanel
+      // collections.json 分片面板
+      importTab === 'manifest'
         ? h('div', { style: { ...subCard, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
             h('div', { style: { fontSize: 12, fontWeight: 600 } }, 'MakaGO 2.6 万题分片索引（collections.json）'),
             h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -349,7 +426,43 @@ export function TsumegoPage(props: TsumegoPageProps) {
                     style: { ...miniButton, minHeight: 30, fontSize: 11 },
                     onClick: () => void handleLoadShard(c),
                   }, loadingShardId === c.id ? '加载中…' : (manifestState.baseUrl && c.shardPath ? '下载分片' : '选 SGF 载入')))))
-              : h('div', { style: { fontSize: 11, opacity: 0.7 } }, '载入 collections.json 后可按题集与级别按需加载 MakaGO 分片，刷新后自动保留已导入题库。'))
+              : h('div', { style: { fontSize: 11, opacity: 0.7 } }, '载入 collections.json 后可按题集与级别按需加载 MakaGO 分片。'))
+        : null,
+
+      // 从 Release / 镜像一键下载（接 installTsumegoPack）
+      importTab === 'release'
+        ? h('div', { style: { ...subCard, marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+              h('span', { style: { fontSize: 12, fontWeight: 600 } }, '从 Release / 镜像一键下载题库包（SHA-256 校验）'),
+              h('button', { type: 'button', style: { ...miniButton, minHeight: 28, fontSize: 11 }, onClick: () => void refreshInstalledPacks() }, '刷新已安装')),
+            h('textarea', {
+              value: releaseManifestDraft,
+              rows: 4,
+              placeholder: '粘贴 TsumegoPackManifest JSON（含 kind:"tsumego-pack", url, sha256, size, problemCount）…',
+              onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setReleaseManifestDraft(e.target.value),
+              style: { width: '100%', boxSizing: 'border-box', borderRadius: 7, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: 8, fontSize: 11, fontFamily: 'monospace' },
+            }),
+            h('button', {
+              type: 'button', disabled: installBusy,
+              style: { ...primaryButton, minHeight: 36, fontSize: 12 },
+              onClick: () => void handleReleaseInstall(),
+            }, installBusy ? '下载校验安装中…' : '一键下载并安装题库包'),
+            installedPacks.length > 0
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 } },
+                  h('div', { style: { fontSize: 11, opacity: 0.78 } }, `已安装离线题库（${installedPacks.length}）`),
+                  ...installedPacks.map((pk) => h('div', {
+                    key: pk.id,
+                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'rgba(2,6,23,0.45)', fontSize: 11 },
+                  },
+                  h('div', null,
+                    h('div', { style: { fontWeight: 600 } }, `${pk.id} · v${pk.version}`),
+                    h('div', { style: { opacity: 0.7 } }, `${pk.rankRange?.[0] ?? '30k'}–${pk.rankRange?.[1] ?? '9d'} · ${pk.problemCount} 题`)),
+                  h('button', {
+                    type: 'button', disabled: loadingShardId === pk.id,
+                    style: { ...primaryButton, minHeight: 30, padding: '0 10px', fontSize: 11 },
+                    onClick: () => void handleLoadInstalledPack(pk.id),
+                  }, loadingShardId === pk.id ? '载入中…' : '载入做题'))))
+              : h('div', { style: { fontSize: 11, opacity: 0.65 } }, '暂无通过 Release 安装器下载的离线题库。'))
         : null),
 
     importMsg ? h('div', { style: { padding: '7px 10px', borderRadius: 8, background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.35)', fontSize: 12, color: '#fde68a' } }, importMsg) : null,

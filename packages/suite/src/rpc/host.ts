@@ -3,6 +3,10 @@
  * 前端永远拿不到引擎对象，只能通过请求/事件访问。
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { installTsumegoPack, listInstalledTsumegoPacks, type TsumegoPackManifest } from '@gosoul/deploy';
 import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
@@ -199,6 +203,9 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'libraryOpen': return await this.libraryOpen(request.requestId, payload as unknown as LibraryOpenPayload);
         case 'deployStatus': return await this.deployStatus(request.requestId);
         case 'deployInstall': return await this.deployInstall(request.requestId);
+        case 'tsumegoPackList': return await this.tsumegoPackList(request.requestId);
+        case 'tsumegoPackInstall': return await this.tsumegoPackInstall(request.requestId, payload as unknown as { manifestJson?: string; pack?: TsumegoPackManifest; allowUnverified?: boolean });
+        case 'tsumegoPackLoad': return await this.tsumegoPackLoad(request.requestId, payload as unknown as { id: string });
         default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
       }
     } catch (error) {
@@ -656,6 +663,32 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!this.deploy) return fail(requestId, 'UNAVAILABLE', '部署服务未启用');
     try { return ok(requestId, await this.deploy.install()); }
     catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private tsumegoDestDir(): string { return path.join(os.homedir(), '.gosoul'); }
+
+  private async tsumegoPackList(requestId: string): Promise<GoRpcResponse> {
+    try { return ok(requestId, { packs: await listInstalledTsumegoPacks(this.tsumegoDestDir()) }); }
+    catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async tsumegoPackInstall(requestId: string, payload: { manifestJson?: string; pack?: TsumegoPackManifest; allowUnverified?: boolean }): Promise<GoRpcResponse> {
+    try {
+      const pack = payload?.pack ?? (payload?.manifestJson ? JSON.parse(payload.manifestJson) as TsumegoPackManifest : undefined);
+      if (!pack || typeof pack !== 'object') return fail(requestId, 'BAD_REQUEST', '缺少有效的 TsumegoPackManifest');
+      return ok(requestId, await installTsumegoPack({ destDir: this.tsumegoDestDir(), pack, allowUnverified: payload?.allowUnverified ?? true }));
+    } catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async tsumegoPackLoad(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {
+    if (!payload?.id) return fail(requestId, 'BAD_REQUEST', '缺少题库 id');
+    try {
+      const packs = await listInstalledTsumegoPacks(this.tsumegoDestDir());
+      const found = packs.find((p) => p.id === payload.id);
+      if (!found) return fail(requestId, 'NOT_FOUND', `未找到已安装题库：${payload.id}`);
+      const sgfText = await fs.readFile(found.filePath, 'utf8');
+      return ok(requestId, { id: found.id, name: found.id, version: found.version, problemCount: found.problemCount, sgfText });
+    } catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
   private emit(type: string, payload: unknown): void {

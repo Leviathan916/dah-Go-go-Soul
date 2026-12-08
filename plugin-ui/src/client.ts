@@ -889,7 +889,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             });
           }
           if (page === 'tsumego') {
-            return h(TsumegoPage, { React, h });
+            return h(TsumegoPage, { React, h, callRpc: <T,>(type: string, payload?: unknown) => rpcRef.current!.call<T>(type, payload) });
           }
           return renderReviewPage();
         };

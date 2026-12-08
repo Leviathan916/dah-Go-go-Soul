@@ -43,7 +43,10 @@ export type GoRpcMethod =
   | 'libraryRename'
   | 'libraryOpen'
   | 'deployStatus'
-  | 'deployInstall';
+  | 'deployInstall'
+  | 'tsumegoPackList'
+  | 'tsumegoPackInstall'
+  | 'tsumegoPackLoad';
 
 export interface SnapshotStamp {
   bootId: string;
