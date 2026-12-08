@@ -37,5 +37,5 @@
 
 ## 产物
 
-- `docs/strength-calibration-samples-50.json`：50 个原始 feature 样本（不含棋手姓名）。
-- `docs/strength-calibration-v2-experimental.json`：首轮权重与验证指标；**未启用**。
+- 内部归档：50 个原始 feature 样本（不随仓库发布）。
+- 内部归档：首轮权重与验证指标，未启用。
