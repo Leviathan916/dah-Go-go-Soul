@@ -14,6 +14,8 @@ test('isPrivateOrReservedIp detects IPv4, IPv6 ULA, link-local, and mapped addre
   assert.equal(isPrivateOrReservedIp('fd00::1'), true);
   assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
   assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+  // Android 代理 TUN 的 fake-IP 段：不拦截，否则整个外网不可用。
+  assert.equal(isPrivateOrReservedIp('198.18.0.107'), false);
   assert.equal(isPrivateOrReservedIp('104.21.10.20'), false);
 });
 
