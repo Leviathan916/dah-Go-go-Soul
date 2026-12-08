@@ -160,11 +160,12 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
         h('button', { type: 'button', style: primaryButton, onClick: () => void apply() }, '写入变化树')));
   };
 
+  const severityLabel = (x: string): string => ({ BEST: '好手', INACCURACY: '疑问手', MISTAKE: '失误', BLUNDER: '恶手', INFO: '信息' } as Record<string, string>)[x] ?? x;
   const renderCompact = (item: ExplainResult, idx: number): any => h('button', {
     key: `${item.task.evidence.nodeId}-${idx}`, type: 'button',
     onClick: () => { setSingle(item); setAnswer(''); setPvMode('actual'); props.onPreviewPv?.(null); setTitle(`第 ${item.task.evidence.moveNumber} 手`); onJumpToTurn(item.task.evidence.moveNumber); },
     style: { textAlign: 'left', padding: '7px 8px', borderRadius: 7, border: `1px solid ${THEME_TOKENS.border}`, background: 'rgba(2,6,23,0.35)', color: 'inherit', cursor: 'pointer', fontSize: 11 },
-  }, `第 ${item.task.evidence.moveNumber} 手 · ${item.task.severity} · ${item.task.topic}`);
+  }, `第 ${item.task.evidence.moveNumber} 手 · ${severityLabel(item.task.severity)} · ${item.task.topic}`);
 
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
     h('div', { style: { ...glassCard, padding: 9, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },

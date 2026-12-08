@@ -8055,7 +8055,9 @@ var CommentaryService = class {
   }
   async explainGame(payload = {}) {
     if (!payload.report) throw new CommentaryServiceError("REPORT_REQUIRED", "explainGame \u9700\u8981 EvaluationReport");
-    const timeline = payload.report.timeline.filter((t) => t.color === "B" || t.color === "W").filter((t) => t.tier === "blunder" || t.tier === "mistake" || t.tier === "inaccuracy").slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
+    const all = payload.report.timeline.filter((t) => t.color === "B" || t.color === "W");
+    const problematic = all.filter((t) => t.tier === "blunder" || t.tier === "mistake" || t.tier === "inaccuracy" || t.needsAllowMoves).sort((a, b) => b.scoreLoss - a.scoreLoss);
+    const timeline = (problematic.length > 0 ? problematic : [...all].sort((a, b) => b.scoreLoss - a.scoreLoss)).slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
     const moves = [];
     for (const t of timeline) {
       try {

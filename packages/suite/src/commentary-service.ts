@@ -294,9 +294,12 @@ export class CommentaryService {
 
   async explainGame(payload: CommentaryGamePayload = {}): Promise<{ moves: CommentaryExplainResult[] }> {
     if (!payload.report) throw new CommentaryServiceError('REPORT_REQUIRED', 'explainGame 需要 EvaluationReport');
-    const timeline = payload.report.timeline
-      .filter((t) => t.color === 'B' || t.color === 'W')
-      .filter((t) => t.tier === 'blunder' || t.tier === 'mistake' || t.tier === 'inaccuracy')
+    const all = payload.report.timeline.filter((t) => t.color === 'B' || t.color === 'W');
+    const problematic = all
+      .filter((t) => t.tier === 'blunder' || t.tier === 'mistake' || t.tier === 'inaccuracy' || t.needsAllowMoves)
+      .sort((a, b) => b.scoreLoss - a.scoreLoss);
+    // 复盘优先问题手；若整盘没有明显问题手，才退化为按损失排序的关键手，绝不只挑“好手”。
+    const timeline = (problematic.length > 0 ? problematic : [...all].sort((a, b) => b.scoreLoss - a.scoreLoss))
       .slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
     const moves: CommentaryExplainResult[] = [];
     for (const t of timeline) {
