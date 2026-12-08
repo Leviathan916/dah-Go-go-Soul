@@ -26,6 +26,32 @@ export interface ProcessOptions {
   env?: Record<string, string>;
 }
 export type SpawnFn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcessWithoutNullStreams;
+
+/** 当前存活的 KataGo 子进程；信号兜底时统一杀掉，避免孤儿。 */
+const liveChildren = new Set<ChildProcessWithoutNullStreams>();
+let signalGuardInstalled = false;
+
+/**
+ * 宿主没有接管 SIGINT/SIGTERM 时，装一个最小兜底：
+ * 杀光 liveChildren，再按 130/143 退出。宿主已有 handler 时不动它。
+ * 注意：这只覆盖 Node 进程收到信号的情况；Windows 强杀仍依赖 stdin EOF。
+ */
+function ensureSignalGuard(): void {
+  if (signalGuardInstalled) return;
+  signalGuardInstalled = true;
+  const signals: NodeJS.Signals[] = process.platform === 'win32'
+    ? ['SIGINT', 'SIGTERM', 'SIGBREAK']
+    : ['SIGINT', 'SIGTERM'];
+  for (const signal of signals) {
+    if (process.listenerCount(signal) > 0) continue; // 宿主已接管，避免抢信号
+    process.once(signal, () => {
+      for (const child of liveChildren) {
+        try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+      }
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    });
+  }
+}
 export interface ExitInfo { code: number | null; signal: NodeJS.Signals | null }
 
 /**
@@ -54,6 +80,10 @@ export class KataGoProcess extends EventEmitter {
       windowsHide: true,
     });
     this.child = child;
+    ensureSignalGuard();
+    liveChildren.add(child);
+    const forgetChild = () => { liveChildren.delete(child); };
+    child.once('close', forgetChild);
     this.exitHook = () => { try { child.kill('SIGKILL'); } catch { /* 已退出 */ } };
     process.once('exit', this.exitHook);
 
@@ -81,6 +111,7 @@ export class KataGoProcess extends EventEmitter {
 
   private markExited(info: ExitInfo): void {
     if (this.exited) return;
+    if (this.child) liveChildren.delete(this.child);
     this.exited = true;
     if (this.exitHook) { process.off('exit', this.exitHook); this.exitHook = null; }
     this.emit('exit', info);
