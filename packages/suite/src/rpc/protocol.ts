@@ -23,6 +23,7 @@ export type GoRpcMethod =
   | 'deleteNode'
   | 'analyze'
   | 'cancel'
+  | 'cancelAll'
   | 'review'
   | 'reviewReport'
   | 'cancelReviewReport'

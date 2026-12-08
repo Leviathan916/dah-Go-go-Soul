@@ -427,6 +427,12 @@ export class GoRpcHost implements RpcPollHostLike {
     return ok(payload.targetRequestId, { cancelled: true });
   }
 
+  private cancelAll(requestId: string): GoRpcResponse {
+    const count = this.controllers.size;
+    this.cancelAllInFlight();
+    return ok(requestId, { cancelled: true, count });
+  }
+
   private setInfo(requestId: string, payload: SetInfoPayload): GoRpcResponse {
     if (!payload || typeof payload !== 'object') return fail(requestId, 'BAD_REQUEST', '设置内容必填');
     const patch: Partial<Omit<GameInfo, 'size'>> = {};

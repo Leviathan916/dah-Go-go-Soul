@@ -395,8 +395,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (!snap || !rpcRef.current || reportLoading) return;
           setReportLoading(true);
           setReportError('');
-          setReportProgress('正在全盘扫描…');
+          setReportProgress('正在取消旧扫描并启动全盘扫描…');
           try {
+            await rpcRef.current.call('cancelAll').catch(() => {});
+            await rpcRef.current.call('cancelReviewReport', reportReqIdRef.current ? { targetRequestId: reportReqIdRef.current } : {}).catch(() => {});
             await rpcRef.current.call('review', {});
             setReportProgress('正在汇总复盘报告…');
             const res = await rpcRef.current.call<ReviewReportRpcResult>('reviewReport', { targetNodeId: snap.currentId });
@@ -412,6 +414,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const cancelReport = async (): Promise<void> => {
           if (!rpcRef.current) return;
           try {
+            await rpcRef.current.call('cancelAll').catch(() => {});
             await rpcRef.current.call('cancelReviewReport', reportReqIdRef.current ? { targetRequestId: reportReqIdRef.current } : {});
             setReportProgress('已取消');
           } catch (e) { setReportError(e instanceof Error ? e.message : String(e)); }
@@ -763,7 +766,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                             h('div', null, `○ ${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
                           h('div', { style: { textAlign: 'right' } },
                             h('div', { style: { fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${territoryInfo.lead >= 0 ? '黑' : '白'}领先 ${Math.abs(territoryInfo.lead).toFixed(1)} 目`),
-                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '数子' : '数目'} · 黑贴 ${snap.info.komi}`)))
+                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '数子' : '数目'} · 黑贴 ${snap.info.komi}`),
+                            h('div', { style: { fontSize: 9, opacity: 0.58, marginTop: 2 } }, '基于领地阈值启发式，非裁判终局数子')))
                       : h('div', { style: { ...glassCard, padding: '7px 10px', fontSize: 12, color: '#fde68a' } }, '形势判断已开启：当前局面尚未分析，请点击下方「分析当前」生成领地与死子判定。'))
                   : null,
                 h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 7, padding: '8px 10px' } },
