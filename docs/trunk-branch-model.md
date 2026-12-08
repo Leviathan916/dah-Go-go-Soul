@@ -2,7 +2,6 @@
 
 - 状态：提议（Proposed）
 - 日期：2026-12-08
-- 关联：`reports/open-chain-audit.md`、`reports/open-chain-audit.md`
 - 目标：把“棋谱文档”“主线”“当前研究路线”分开，并处理打谱/复盘时误触产生分支的情况。
 
 ---

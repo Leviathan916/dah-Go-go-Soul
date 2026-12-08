@@ -116,3 +116,8 @@ test('decodeSgfBytes handles GBK declared via CA', () => {
   assert.equal(parseSgf(decodeSgfBytes(bytes)).root.comment, '中文');
   assert.equal(parseSgf(decodeSgfBytes(Buffer.from('(;C[你好])'))).root.comment, '你好');
 });
+
+test('SGF parser ignores out-of-range KM instead of poisoning evaluation', () => {
+  const game = Game.fromSgf('(;GM[1]FF[4]SZ[19]KM[375]RU[chinese])', { mode: 'lenient' });
+  assert.equal(game.getSnapshot().info.komi, 6.5);
+});

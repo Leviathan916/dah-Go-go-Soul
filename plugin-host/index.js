@@ -553,8 +553,12 @@ function parseInfo(props, warnings) {
   const ha = Number(first("HA"));
   info.handicap = Number.isFinite(ha) && ha > 0 ? Math.floor(ha) : 0;
   const km = first("KM");
-  if (km !== "" && Number.isFinite(Number(km))) info.komi = Number(km);
-  else info.komi = info.handicap > 0 ? 0.5 : 6.5;
+  const kmNum = Number(km);
+  if (km !== "" && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100) info.komi = kmNum;
+  else {
+    info.komi = info.handicap > 0 ? 0.5 : 6.5;
+    if (km !== "" && Number.isFinite(kmNum)) warnings.push(`ignored out-of-range KM[${km}]`);
+  }
   info.rules = first("RU") || info.rules;
   info.playerBlack = first("PB");
   info.playerWhite = first("PW");
@@ -6284,6 +6288,7 @@ var GoRpcHost = class {
     const node = this.game.getNode(nodeId);
     if (!node) return fail2(requestId, "NOT_FOUND", `\u8282\u70B9 ${nodeId} \u4E0D\u5B58\u5728`);
     const revision = this.game.analysisRevision;
+    const docEpoch = this.docEpoch;
     const controller = new AbortController();
     this.controllers.set(requestId, controller);
     try {
@@ -6299,7 +6304,7 @@ var GoRpcHost = class {
       if (stillValid) {
         this.game.evalCache.setIf(nodeId, evaluation, () => revision === this.game.analysisRevision && this.game.getNode(nodeId) !== void 0);
       }
-      const eventPayload = { nodeId, analysisRevision: revision, evaluation, persisted: stillValid };
+      const eventPayload = { nodeId, analysisRevision: revision, docEpoch, evaluation, persisted: stillValid };
       this.emit("evaluation", eventPayload);
       const result = { nodeId, analysisRevision: revision, evaluation };
       return ok(requestId, result);

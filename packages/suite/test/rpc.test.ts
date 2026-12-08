@@ -61,10 +61,11 @@ test('rpc: analyze writes the cache once, carries nodeId + analysisRevision, and
 
     const evalEvent = events.find((event) => event.type === 'evaluation');
     assert.ok(evalEvent, 'evaluation event emitted');
-    const payload = evalEvent!.payload as { nodeId: string; analysisRevision: number; persisted: boolean };
+    const payload = evalEvent!.payload as { nodeId: string; analysisRevision: number; docEpoch?: number; persisted: boolean };
     assert.equal(payload.nodeId, nodeId);
     assert.equal(payload.analysisRevision, result.analysisRevision);
     assert.equal(payload.persisted, true);
+    assert.equal(typeof payload.docEpoch, 'number');
     assert.ok(events.some((event) => event.type === 'snapshot'), 'snapshot event emitted after cache write');
   } finally {
     client.close(); host.close(); await engine.stop();

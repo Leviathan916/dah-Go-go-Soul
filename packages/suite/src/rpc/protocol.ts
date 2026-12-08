@@ -165,6 +165,8 @@ export interface CancelPayload { targetRequestId: string }
 export interface EvaluationEventPayload {
   nodeId: string;
   analysisRevision: number;
+  /** 分析发起时的棋局世代；换局后旧结果不得覆盖新棋盘 */
+  docEpoch?: number;
   evaluation: Evaluation;
   /** false 表示分析期间棋局配置已变，结果只返回给调用方、不写入缓存 */
   persisted: boolean;

@@ -185,7 +185,7 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
             color: evalSide === s ? THEME_TOKENS.accentBright : 'inherit',
             fontWeight: evalSide === s ? 600 : 400,
           },
-        }, s === 'black' ? `● 黑方（${phaseData.black.validMoves}手）` : `○ 白方（${phaseData.white.validMoves}手）`))),
+        }, s === 'black' ? `黑方（${phaseData.black.validMoves}手）` : `白方（${phaseData.white.validMoves}手）`))),
 
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 } },
         h('div', { style: subCard },
@@ -210,8 +210,8 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
         h('strong', { style: { fontSize: 13 } }, '胜率走势'),
         h('span', { style: { fontSize: 11, opacity: 0.75 } },
-          h('span', { style: { color: '#ef4444', marginRight: 8 } }, '● 黑胜率'),
-          h('span', { style: { color: '#38bdf8' } }, '● 白胜率'))),
+          h('span', { style: { color: '#ef4444', marginRight: 8 } }, '黑胜率'),
+          h('span', { style: { color: '#38bdf8' } }, '白胜率'))),
       renderWinrateSvg(h, report.timeline, currentTurn)),
 
     // 问题手 + 黑/白双方对称着手质量横向条形分布

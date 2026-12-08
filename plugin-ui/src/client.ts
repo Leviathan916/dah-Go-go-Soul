@@ -36,7 +36,7 @@ interface UiRpc {
   subscribe(listener: (event: { seq: number; type: string; payload: unknown; analysisRevision: number }) => void): () => void;
 }
 
-interface EvaluationEvent { nodeId: string; analysisRevision: number; evaluation: Evaluation }
+interface EvaluationEvent { nodeId: string; analysisRevision: number; docEpoch?: number; evaluation: Evaluation }
 interface ReviewProgressEvent { requestId?: string; phase?: string; done?: number; total?: number }
 interface ReviewReportRpcResult {
   report: ReviewUiReportPayload['report'];
@@ -81,6 +81,17 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           h('circle', { cx: 9.2, cy: 14.8, r: 2.3, fill: 'none', stroke: 'currentColor', strokeWidth: 1.1 }),
           h('path', { d: 'M17.6 15.2c1.2 0 1.9-.9 2.3-1.8', stroke: '#7fd3ff', strokeWidth: 1, strokeLinecap: 'round' }),
           h('circle', { cx: 20.1, cy: 13.2, r: 0.8, fill: '#bfefff' }));
+      }
+
+      function stoneDot(color: 'B' | 'W'): any {
+        return h('span', {
+          style: {
+            display: 'inline-block', width: 10, height: 10, borderRadius: '50%', flex: '0 0 10px',
+            background: color === 'B' ? '#111' : '#fff',
+            border: color === 'B' ? '1px solid #6b7280' : '1px solid #cbd5e1',
+            boxShadow: 'inset 0 0 2px rgba(0,0,0,0.35)',
+          },
+        });
       }
 
       function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null): BoardViewState {
@@ -189,6 +200,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [dirty, setDirty] = React.useState(false);
         const [pvIndex, setPvIndex] = React.useState<number | null>(null);
         const [showTerritory, setShowTerritory] = React.useState(false);
+        const resetAnalysisState = (): void => { setEvaluation(null); setEvalRevision(null); setPvIndex(null); };
         const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
         const [editingMatch, setEditingMatch] = React.useState(false);
         const [editBlack, setEditBlack] = React.useState('');
@@ -258,10 +270,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             else if (event.type === 'evaluation') {
               const ev = event.payload as EvaluationEvent;
               const game = gameRef.current;
-              if (game && ev.nodeId === game.getSnapshot().currentId) {
-                setEvaluation(ev.evaluation);
-                setEvalRevision(ev.analysisRevision);
-              }
+              if (!game || ev.nodeId !== game.getSnapshot().currentId) return;
+              const liveStamp = game.stamp;
+              if (ev.docEpoch !== undefined && liveStamp && ev.docEpoch !== liveStamp.docEpoch) return;
+              if (ev.analysisRevision !== game.analysisRevision) return;
+              setEvaluation(ev.evaluation);
+              setEvalRevision(ev.analysisRevision);
             } else if (event.type === 'reviewProgress') {
               const p = event.payload as ReviewProgressEvent;
               const phaseName = p.phase === 'supplement' ? '定向补算' : p.phase === 'done' ? '完成' : '扫描评估';
@@ -284,6 +298,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 setSnap(next);
                 setAnalysisRevision(game.analysisRevision);
                 setEvaluation(next.evaluation ?? null);
+                setPvIndex(null);
                 if (!dirtyRef.current) {
                   setKomiDraft(String(next.info.komi));
                   setRulesDraft(next.info.rules);
@@ -451,9 +466,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const newGame = async (): Promise<void> => {
           if (!snap) return;
           if (typeof window !== 'undefined' && !window.confirm('新建空棋局会清空当前变化树，确定？')) return;
-          const blank = `(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[${snap.info.komi}]RU[${snap.info.rules}])`;
+          // 新局使用正常默认贴目，绝不再继承异常 KM[375] 之类的脏值。
+          const blank = '(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[7.5]RU[chinese])';
           const result = await call('loadSgf', { sgf: blank });
-          if (result) { requestedRef.current = ''; setReportResult(null); setMatchMeta({}); setEditingMatch(false); setSavePromptOpen(false); setMessage('已新建空棋局'); setPage('review'); }
+          if (result) { requestedRef.current = ''; setReportResult(null); setMatchMeta({}); setEditingMatch(false); setSavePromptOpen(false); resetAnalysisState(); setKomiDraft('7.5'); setRulesDraft('chinese'); setDirty(false); setMessage('已新建空棋局'); setPage('review'); }
         };
 
         const importSgf = async (file: File): Promise<void> => {
@@ -469,6 +485,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               setSavePromptOpen(false);
               requestedRef.current = '';
               setReportResult(null);
+              resetAnalysisState();
               setMessage(`已导入 ${file.name}`);
               setPage('review');
             }
@@ -550,6 +567,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             setSavePromptOpen(false);
             requestedRef.current = '';
             setReportResult(null);
+            resetAnalysisState();
             setMessage(`已打开「${title}」（第 0 手主干）`);
             setPage('review');
             setReviewTab('analysis');
@@ -730,7 +748,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const matchHeader = h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: '7px 10px', fontSize: 12 } },
             h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8 } },
               h('div', { style: { minWidth: 0 } },
-                h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `● ${players.black}`),
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+                  stoneDot('B'),
+                  h('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, players.black)),
                 h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankBlack || snap.info.extra?.BR?.[0], snap.captures.B))),
               h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.88 } },
                 h('div', { style: { fontWeight: 600, color: THEME_TOKENS.accentBright, display: 'inline-flex', alignItems: 'center', gap: 4 } },
@@ -748,7 +768,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   }, '✎')),
                 h('div', { style: { fontSize: 10, opacity: 0.78 } }, metaSub)),
               h('div', { style: { textAlign: 'right', minWidth: 0 } },
-                h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${players.white} ○`),
+                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0 } },
+                  h('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, players.white),
+                  stoneDot('W')),
                 h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankWhite || snap.info.extra?.WR?.[0], snap.captures.W)))),
             editingMatch
               ? h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: THEME_TOKENS.borderSubtle } },
@@ -812,8 +834,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   ? (territoryInfo
                       ? h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 10, padding: '8px 10px', fontSize: 12 } },
                           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3 } },
-                            h('div', null, `● ${players.black} · ${territoryInfo.blackScore} 目 · 死白 ${territoryInfo.deadWhite} / 提 ${snap.captures.B}`),
-                            h('div', null, `○ ${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
+                            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, stoneDot('B'), `${players.black} · ${territoryInfo.blackScore} 目 · 死白 ${territoryInfo.deadWhite} / 提 ${snap.captures.B}`),
+                            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, stoneDot('W'), `${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
                           h('div', { style: { textAlign: 'right' } },
                             h('div', { style: { fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${territoryInfo.lead >= 0 ? '黑' : '白'}领先 ${Math.abs(territoryInfo.lead).toFixed(1)} 目`),
                             h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '数子' : '数目'} · 黑贴 ${snap.info.komi}`),

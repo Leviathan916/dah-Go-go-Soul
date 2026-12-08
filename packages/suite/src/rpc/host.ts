@@ -402,6 +402,7 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!node) return fail(requestId, 'NOT_FOUND', `节点 ${nodeId} 不存在`);
 
     const revision = this.game.analysisRevision;
+    const docEpoch = this.docEpoch;
     const controller = new AbortController();
     this.controllers.set(requestId, controller);
     try {
@@ -417,7 +418,7 @@ export class GoRpcHost implements RpcPollHostLike {
       if (stillValid) {
         this.game.evalCache.setIf(nodeId, evaluation, () => revision === this.game.analysisRevision && this.game.getNode(nodeId) !== undefined);
       }
-      const eventPayload: EvaluationEventPayload = { nodeId, analysisRevision: revision, evaluation, persisted: stillValid };
+      const eventPayload: EvaluationEventPayload = { nodeId, analysisRevision: revision, docEpoch, evaluation, persisted: stillValid };
       this.emit('evaluation', eventPayload);
       const result: AnalyzeResult = { nodeId, analysisRevision: revision, evaluation };
       return ok(requestId, result);

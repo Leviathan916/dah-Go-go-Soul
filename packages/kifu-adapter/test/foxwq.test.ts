@@ -3,7 +3,8 @@ import test from 'node:test';
 import { fetchFoxKifu, parseFoxShareUrl } from '../src/foxwq';
 
 test('parseFoxShareUrl extracts chessid and desc from yehunewshare URL', () => {
-  const url = 'https://h5.foxwq.com/yehunewshare/?chessid=1796551545030054767&title=&desc=%E7%8E%8B%E6%B4%AA%E6%B1%B6[6%E6%AE%B5]%20VS%20%E6%B7%B1%E6%B5%B7%E5%88%A9%E7%BB%B4%E5%9D%A6[6%E6%AE%B5]&catelog=1&boardsize=19';
+  const desc = encodeURIComponent('白方乙[6段] VS 黑方甲[6段]');
+  const url = `https://h5.foxwq.com/yehunewshare/?chessid=1796551545030054767&title=&desc=${desc}&catelog=1&boardsize=19`;
   const parsed = parseFoxShareUrl(url);
   assert.ok(parsed);
   assert.equal(parsed.chessid, '1796551545030054767');
