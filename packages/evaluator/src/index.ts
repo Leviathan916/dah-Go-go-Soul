@@ -30,3 +30,5 @@ export {
   KataGoHumanSlBackend,
   type KataGoProcessControl,
 } from './human-sl-katago';
+
+export * from './strength-model';

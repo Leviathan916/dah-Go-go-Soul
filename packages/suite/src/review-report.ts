@@ -6,6 +6,7 @@ import {
   type EvaluationReport,
   type ReviewUiReportPayload,
   type SupplementalAnalysisEngine,
+  type StrengthCalibrationProfile,
 } from '@gosoul/evaluator';
 import type { SnapshotStamp } from './rpc/protocol';
 
@@ -28,6 +29,7 @@ export interface ReviewReportServiceOptions {
   gameId?: string;
   maxVisits?: number;
   getStamp?: () => SnapshotStamp;
+  calibrationProfile?: StrengthCalibrationProfile;
 }
 
 export interface ReviewReportBuildOptions {
@@ -59,6 +61,7 @@ export class ReviewReportService {
   private readonly gameId: string;
   private readonly maxVisits: number;
   private readonly getStamp?: () => SnapshotStamp;
+  private readonly calibrationProfile?: StrengthCalibrationProfile;
 
   private activeController: AbortController | null = null;
   private activeRequestId: string | null = null;
@@ -70,6 +73,7 @@ export class ReviewReportService {
     this.gameId = options.gameId ?? 'default';
     this.maxVisits = options.maxVisits ?? 200;
     this.getStamp = options.getStamp;
+    this.calibrationProfile = options.calibrationProfile;
   }
 
   get isBusy(): boolean {
@@ -138,6 +142,7 @@ export class ReviewReportService {
         engine: wrappedEngine,
         supplementalVisits: opts.maxVisits ?? this.maxVisits,
         signal: controller.signal,
+        ...(this.calibrationProfile ? { pipelineOptions: { calibrationProfile: this.calibrationProfile } } : {}),
       });
 
       if (controller.signal.aborted) {

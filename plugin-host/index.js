@@ -5433,6 +5433,36 @@ function extractBlunders(entries, suppressRepeatedBlunders) {
   return items;
 }
 
+// packages/evaluator/src/strength-model.ts
+function featuresOf(sample) {
+  return {
+    avgScoreLoss: sample.avgScoreLoss,
+    goodRate: sample.goodRate,
+    top1Rate: sample.top1Rate ?? 0,
+    avgWinrateLoss: sample.avgWinrateLoss ?? 0,
+    blunderRate: sample.blunderRate ?? 0,
+    mistakeRate: sample.mistakeRate ?? 0,
+    inaccuracyRate: sample.inaccuracyRate ?? 0,
+    bestRate: sample.bestRate ?? 0,
+    avgComplexity: sample.avgComplexity ?? 0,
+    avgPrecisionPressure: sample.avgPrecisionPressure ?? 0,
+    avgTacticalVolatility: sample.avgTacticalVolatility ?? 0
+  };
+}
+function predict(model, features) {
+  let y = model.bias;
+  model.featureNames.forEach((name5, i) => {
+    y += model.weights[i] * ((features[name5] - model.mean[i]) / (model.scale[i] || 1));
+  });
+  return y;
+}
+function isStrengthModelReliable(model) {
+  return !!model && model.validation.sampleCount >= 50 && model.validation.mae <= 1.5 && model.validation.withinOne >= 0.6;
+}
+function predictRankOrdinal(model, sample) {
+  return predict(model, featuresOf(sample));
+}
+
 // packages/evaluator/src/strength-estimator.ts
 var MIN_EFFECTIVE_MOVES_FOR_STRENGTH = 30;
 function rankOrdinal(rank) {
@@ -5450,7 +5480,8 @@ var DEFAULT_EXPERIMENTAL_BUCKETS = [
   { rankRange: "\u4E1A\u4F59 10\u7EA7 \u2013 5\u7EA7", maxAvgScoreLoss: Number.POSITIVE_INFINITY, minGoodRate: 0, sampleCount: 0 }
 ];
 function estimateStrength(timeline, color, garbageTimeThreshold = 0.98, calibrationProfile) {
-  const isCalibrated = !!calibrationProfile?.calibrated && calibrationProfile.buckets.length > 0;
+  const hasModel = !!calibrationProfile?.model;
+  const isCalibrated = !!calibrationProfile?.calibrated && calibrationProfile.buckets.length > 0 && (!hasModel || isStrengthModelReliable(calibrationProfile.model));
   const experimentalLabel = isCalibrated ? "\u5DF2\u6821\u51C6" : "\u5B9E\u9A8C/\u672A\u6821\u51C6";
   const effective = timeline.filter((pt) => {
     if (pt.color !== color) return false;
@@ -5470,15 +5501,56 @@ function estimateStrength(timeline, color, garbageTimeThreshold = 0.98, calibrat
       basisNote: `[${experimentalLabel}] \u6709\u6548\u624B\u6570 ${effectiveMoves} \u624B\uFF08\u4F4E\u4E8E ${MIN_EFFECTIVE_MOVES_FOR_STRENGTH} \u624B\u9608\u503C\uFF0C\u4E0D\u8F93\u51FA\u6BB5\u4F4D\u4F30\u8BA1\uFF09`
     };
   }
+  if (!isCalibrated) {
+    const quality = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
+    return {
+      rankRange: "\u672A\u6821\u51C6\uFF08\u4EC5\u8BC4\u4F30\u53D1\u6325\u8D28\u91CF\uFF09",
+      confidence: effectiveMoves >= 80 ? "medium" : "low",
+      effectiveMoves,
+      calibrated: false,
+      experimentalLabel: "\u5B9E\u9A8C/\u672A\u6821\u51C6",
+      basisNote: `[\u5B9E\u9A8C/\u672A\u6821\u51C6] \u57FA\u4E8E ${effectiveMoves} \u624B\u6709\u6548\u5C40\u9762\uFF0C\u597D\u624B\u7387 ${(quality * 100).toFixed(1)}%\uFF1B\u5F53\u524D\u6821\u51C6\u6837\u672C/\u6A21\u578B\u672A\u8FBE\u5230\u53EF\u4FE1\u95E8\u69DB\uFF0C\u4E0D\u8F93\u51FA\u7EDD\u5BF9\u6BB5\u4F4D\uFF0C\u907F\u514D\u628A\u804C\u4E1A\u68CB\u624B\u8BEF\u62A5\u4E3A 5\u20136 \u6BB5\u3002`
+    };
+  }
   const avgLoss = effective.reduce((s, p) => s + p.scoreLoss, 0) / effectiveMoves;
   const top1Rate = effective.filter((p) => p.isTop1).length / effectiveMoves;
   const goodRate = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
   const buckets = isCalibrated ? [...calibrationProfile.buckets].sort((a, b) => rankOrdinal(b.rankRange) - rankOrdinal(a.rankRange)) : DEFAULT_EXPERIMENTAL_BUCKETS;
+  const avgWinrateLoss = effective.reduce((s, p) => s + p.winrateLoss, 0) / effectiveMoves;
+  const rate = (tier) => effective.filter((p) => p.tier === tier).length / effectiveMoves;
+  const avgDifficulty = effective.reduce((acc, p) => ({
+    c: acc.c + p.difficulty.complexityC,
+    p: acc.p + p.difficulty.precisionPressureP,
+    t: acc.t + p.difficulty.tacticalVolatilityT
+  }), { c: 0, p: 0, t: 0 });
   let matched = buckets[buckets.length - 1];
-  for (const b of buckets) {
-    if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
-      matched = b;
-      break;
+  let modelText = "";
+  if (isCalibrated && calibrationProfile.model) {
+    const predicted = predictRankOrdinal(calibrationProfile.model, {
+      actualRank: "",
+      avgScoreLoss: avgLoss,
+      goodRate,
+      top1Rate,
+      avgWinrateLoss,
+      blunderRate: rate("blunder"),
+      mistakeRate: rate("mistake"),
+      inaccuracyRate: rate("inaccuracy"),
+      bestRate: rate("best"),
+      avgComplexity: avgDifficulty.c / effectiveMoves,
+      avgPrecisionPressure: avgDifficulty.p / effectiveMoves,
+      avgTacticalVolatility: avgDifficulty.t / effectiveMoves,
+      effectiveMoves
+    });
+    const safePredicted = Math.max(0, Math.min(30, predicted));
+    matched = buckets.reduce((best, b) => Math.abs(rankOrdinal(b.rankRange) - safePredicted) < Math.abs(rankOrdinal(best.rankRange) - safePredicted) ? b : best, buckets[buckets.length - 1]);
+    const v = calibrationProfile.model.validation;
+    modelText = `\uFF0C\u56DE\u5F52\u9884\u6D4B\u5E8F\u4F4D ${safePredicted.toFixed(1)}\uFF085-fold MAE ${v.mae.toFixed(2)} \u7EA7\uFF0C\xB11\u7EA7 ${(v.withinOne * 100).toFixed(0)}%\uFF09`;
+  } else {
+    for (const b of buckets) {
+      if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
+        matched = b;
+        break;
+      }
     }
   }
   const confidence = effectiveMoves >= 80 ? "high" : effectiveMoves >= 50 ? "medium" : "low";
@@ -5490,7 +5562,7 @@ function estimateStrength(timeline, color, garbageTimeThreshold = 0.98, calibrat
     calibrated: isCalibrated,
     experimentalLabel,
     corpusName: calibrationProfile?.corpusName,
-    basisNote: `[${calibText}] \u57FA\u4E8E ${effectiveMoves} \u624B\u6709\u6548\u5C40\u9762\uFF08\u5254\u9664\u80DC\u7387 >${Math.round(garbageTimeThreshold * 100)}% \u5783\u573E\u65F6\u95F4\uFF09\uFF0C\u5E73\u5747\u76EE\u5DEE\u635F\u5931 ${avgLoss.toFixed(2)}\uFF0C\u4E00\u9009\u543B\u5408 ${(top1Rate * 100).toFixed(1)}%\uFF0C\u597D\u624B\u7387 ${(goodRate * 100).toFixed(1)}%`
+    basisNote: `[${calibText}] \u57FA\u4E8E ${effectiveMoves} \u624B\u6709\u6548\u5C40\u9762\uFF08\u5254\u9664\u80DC\u7387 >${Math.round(garbageTimeThreshold * 100)}% \u5783\u573E\u65F6\u95F4\uFF09\uFF0C\u5E73\u5747\u76EE\u5DEE\u635F\u5931 ${avgLoss.toFixed(2)}\uFF0C\u4E00\u9009\u543B\u5408 ${(top1Rate * 100).toFixed(1)}%\uFF0C\u597D\u624B\u7387 ${(goodRate * 100).toFixed(1)}%${modelText}`
   };
 }
 
@@ -5725,6 +5797,7 @@ var ReviewReportService = class {
   gameId;
   maxVisits;
   getStamp;
+  calibrationProfile;
   activeController = null;
   activeRequestId = null;
   constructor(options) {
@@ -5734,6 +5807,7 @@ var ReviewReportService = class {
     this.gameId = options.gameId ?? "default";
     this.maxVisits = options.maxVisits ?? 200;
     this.getStamp = options.getStamp;
+    this.calibrationProfile = options.calibrationProfile;
   }
   get isBusy() {
     return this.activeController !== null;
@@ -5785,7 +5859,8 @@ var ReviewReportService = class {
         targetNode,
         engine: wrappedEngine,
         supplementalVisits: opts.maxVisits ?? this.maxVisits,
-        signal: controller.signal
+        signal: controller.signal,
+        ...this.calibrationProfile ? { pipelineOptions: { calibrationProfile: this.calibrationProfile } } : {}
       });
       if (controller.signal.aborted) {
         throw new ReviewReportError("CANCELLED", "\u590D\u76D8\u62A5\u544A\u5DF2\u53D6\u6D88");

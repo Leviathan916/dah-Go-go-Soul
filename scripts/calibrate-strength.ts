@@ -39,6 +39,7 @@ try {
   const files = (await fs.readdir(SGF_CORPUS_DIR)).filter((f) => f.endsWith('.sgf'));
   const samples: CalibrationSample[] = [];
   let skipped = 0;
+  const samplesOut = process.env.CALIBRATION_SAMPLES_OUT;
 
   for (const file of files) {
     try {
@@ -66,6 +67,15 @@ try {
         actualRank: game.info.rankBlack,
         avgScoreLoss: report.byPhase.all.black.avgScoreLoss,
         goodRate: report.byPhase.all.black.agreement.goodRate,
+        top1Rate: report.byPhase.all.black.agreement.top1Rate,
+        avgWinrateLoss: report.byPhase.all.black.avgWinrateLoss,
+        blunderRate: report.byPhase.all.black.qualityDistribution.blunder / Math.max(1, report.byPhase.all.black.validMoves),
+        mistakeRate: report.byPhase.all.black.qualityDistribution.mistake / Math.max(1, report.byPhase.all.black.validMoves),
+        inaccuracyRate: report.byPhase.all.black.qualityDistribution.inaccuracy / Math.max(1, report.byPhase.all.black.validMoves),
+        bestRate: report.byPhase.all.black.qualityDistribution.best / Math.max(1, report.byPhase.all.black.validMoves),
+        avgComplexity: report.byPhase.all.black.avgDifficulty.complexityC,
+        avgPrecisionPressure: report.byPhase.all.black.avgDifficulty.precisionPressureP,
+        avgTacticalVolatility: report.byPhase.all.black.avgDifficulty.tacticalVolatilityT,
         effectiveMoves: report.strength.black.effectiveMoves,
       });
     }
@@ -74,6 +84,15 @@ try {
         actualRank: game.info.rankWhite,
         avgScoreLoss: report.byPhase.all.white.avgScoreLoss,
         goodRate: report.byPhase.all.white.agreement.goodRate,
+        top1Rate: report.byPhase.all.white.agreement.top1Rate,
+        avgWinrateLoss: report.byPhase.all.white.avgWinrateLoss,
+        blunderRate: report.byPhase.all.white.qualityDistribution.blunder / Math.max(1, report.byPhase.all.white.validMoves),
+        mistakeRate: report.byPhase.all.white.qualityDistribution.mistake / Math.max(1, report.byPhase.all.white.validMoves),
+        inaccuracyRate: report.byPhase.all.white.qualityDistribution.inaccuracy / Math.max(1, report.byPhase.all.white.validMoves),
+        bestRate: report.byPhase.all.white.qualityDistribution.best / Math.max(1, report.byPhase.all.white.validMoves),
+        avgComplexity: report.byPhase.all.white.avgDifficulty.complexityC,
+        avgPrecisionPressure: report.byPhase.all.white.avgDifficulty.precisionPressureP,
+        avgTacticalVolatility: report.byPhase.all.white.avgDifficulty.tacticalVolatilityT,
         effectiveMoves: report.strength.white.effectiveMoves,
       });
     }
@@ -84,6 +103,11 @@ try {
   }
   if (skipped) console.warn(`共跳过 ${skipped} 个无效/不可信棋谱`);
 
+  if (samplesOut) {
+    await fs.mkdir(path.dirname(samplesOut), { recursive: true });
+    await fs.writeFile(samplesOut, JSON.stringify(samples, null, 2), 'utf8');
+    console.log(`原始样本：${samples.length} -> ${samplesOut}`);
+  }
   const minSamples = Number(process.env.MIN_CALIBRATION_SAMPLES ?? 30);
   const profile = calibrateStrengthProfile(path.basename(SGF_CORPUS_DIR), samples, Date.now(), minSamples);
   await fs.mkdir(path.dirname(outPath), { recursive: true });

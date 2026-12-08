@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { trainStrengthModel, predictRankOrdinal } from '../src/strength-model';
 import assert from 'node:assert/strict';
 import type { Candidate, Color, Evaluation, MovePoint, PositionSpec } from '@gosoul/core';
 import {
@@ -135,5 +136,28 @@ describe('monotonic calibration', () => {
     const five = profile.buckets.find((b) => b.rankRange === '5d')!;
     const eight = profile.buckets.find((b) => b.rankRange === '8d')!;
     assert.ok(eight.maxAvgScoreLoss <= five.maxAvgScoreLoss, 'higher rank must not require a larger loss threshold');
+  });
+});
+
+describe('learned strength model', () => {
+  it('fits a rank-ordered corpus and exposes validation metrics', () => {
+    const samples = Array.from({ length: 30 }, (_, i) => {
+      const rank = i < 10 ? '5k' : i < 20 ? '2d' : '8d';
+      return {
+        actualRank: rank,
+        avgScoreLoss: rank === '5k' ? 5 : rank === '2d' ? 3 : 1.5,
+        goodRate: rank === '5k' ? 0.35 : rank === '2d' ? 0.5 : 0.65,
+        top1Rate: rank === '5k' ? 0.2 : rank === '2d' ? 0.4 : 0.6,
+        avgWinrateLoss: 0.02,
+        effectiveMoves: 60,
+      };
+    });
+    const model = trainStrengthModel(samples, (r) => (r.includes('k') ? 18 - Number.parseInt(r, 10) : 18 + Number.parseInt(r, 10)));
+    assert.ok(model);
+    assert.ok(model!.validation.mae < 1.5);
+    assert.ok(model!.validation.withinOne > 0.8);
+    const weak = predictRankOrdinal(model!, samples[0]!);
+    const strong = predictRankOrdinal(model!, samples[29]!);
+    assert.ok(strong > weak + 8);
   });
 });

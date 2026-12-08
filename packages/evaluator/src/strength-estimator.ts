@@ -1,4 +1,5 @@
 import type { Color } from '@gosoul/core';
+import { isStrengthModelReliable, predictRankOrdinal, trainStrengthModel } from './strength-model';
 import type {
   CalibrationSample,
   MoveTimelinePoint,
@@ -72,12 +73,16 @@ export function calibrateStrengthProfile(
     if (cur.minGoodRate < prev.minGoodRate) cur.minGoodRate = prev.minGoodRate;
   }
 
+  const withTop1 = valid.filter((s) => typeof s.top1Rate === 'number').length;
+  const model = withTop1 >= 20 ? trainStrengthModel(valid, rankOrdinal) : undefined;
+
   return {
     calibrated: true,
     corpusName,
     sampleCount: valid.length,
     calibratedAt,
     buckets,
+    ...(model ? { model } : {}),
   };
 }
 
@@ -93,7 +98,10 @@ export function estimateStrength(
   garbageTimeThreshold = 0.98,
   calibrationProfile?: StrengthCalibrationProfile,
 ): StrengthEstimate {
-  const isCalibrated = !!calibrationProfile?.calibrated && calibrationProfile.buckets.length > 0;
+  const hasModel = !!calibrationProfile?.model;
+  const isCalibrated = !!calibrationProfile?.calibrated
+    && calibrationProfile.buckets.length > 0
+    && (!hasModel || isStrengthModelReliable(calibrationProfile.model));
   const experimentalLabel: StrengthEstimate['experimentalLabel'] = isCalibrated ? '已校准' : '实验/未校准';
 
   const effective = timeline.filter((pt) => {
@@ -116,6 +124,18 @@ export function estimateStrength(
     };
   }
 
+  if (!isCalibrated) {
+    const quality = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
+    return {
+      rankRange: '未校准（仅评估发挥质量）',
+      confidence: effectiveMoves >= 80 ? 'medium' : 'low',
+      effectiveMoves,
+      calibrated: false,
+      experimentalLabel: '实验/未校准',
+      basisNote: `[实验/未校准] 基于 ${effectiveMoves} 手有效局面，好手率 ${(quality * 100).toFixed(1)}%；当前校准样本/模型未达到可信门槛，不输出绝对段位，避免把职业棋手误报为 5–6 段。`,
+    };
+  }
+
   const avgLoss = effective.reduce((s, p) => s + p.scoreLoss, 0) / effectiveMoves;
   const top1Rate = effective.filter((p) => p.isTop1).length / effectiveMoves;
   const goodRate = effective.filter((p) => p.isGoodOrBetter).length / effectiveMoves;
@@ -123,11 +143,34 @@ export function estimateStrength(
   const buckets = isCalibrated
     ? [...calibrationProfile.buckets].sort((a, b) => rankOrdinal(b.rankRange) - rankOrdinal(a.rankRange))
     : DEFAULT_EXPERIMENTAL_BUCKETS;
+  const avgWinrateLoss = effective.reduce((s, p) => s + p.winrateLoss, 0) / effectiveMoves;
+  const rate = (tier: string) => effective.filter((p) => p.tier === tier).length / effectiveMoves;
+  const avgDifficulty = effective.reduce((acc, p) => ({
+    c: acc.c + p.difficulty.complexityC,
+    p: acc.p + p.difficulty.precisionPressureP,
+    t: acc.t + p.difficulty.tacticalVolatilityT,
+  }), { c: 0, p: 0, t: 0 });
   let matched = buckets[buckets.length - 1]!;
-  for (const b of buckets) {
-    if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
-      matched = b;
-      break;
+  let modelText = '';
+  if (isCalibrated && calibrationProfile.model) {
+    const predicted = predictRankOrdinal(calibrationProfile.model, {
+      actualRank: '', avgScoreLoss: avgLoss, goodRate, top1Rate, avgWinrateLoss,
+      blunderRate: rate('blunder'), mistakeRate: rate('mistake'), inaccuracyRate: rate('inaccuracy'), bestRate: rate('best'),
+      avgComplexity: avgDifficulty.c / effectiveMoves, avgPrecisionPressure: avgDifficulty.p / effectiveMoves, avgTacticalVolatility: avgDifficulty.t / effectiveMoves,
+      effectiveMoves,
+    });
+    const safePredicted = Math.max(0, Math.min(30, predicted));
+    matched = buckets.reduce((best, b) => (
+      Math.abs(rankOrdinal(b.rankRange) - safePredicted) < Math.abs(rankOrdinal(best.rankRange) - safePredicted) ? b : best
+    ), buckets[buckets.length - 1]!);
+    const v = calibrationProfile.model.validation;
+    modelText = `，回归预测序位 ${safePredicted.toFixed(1)}（5-fold MAE ${v.mae.toFixed(2)} 级，±1级 ${(v.withinOne * 100).toFixed(0)}%）`;
+  } else {
+    for (const b of buckets) {
+      if (avgLoss <= b.maxAvgScoreLoss && goodRate >= b.minGoodRate) {
+        matched = b;
+        break;
+      }
     }
   }
 
@@ -145,6 +188,6 @@ export function estimateStrength(
     calibrated: isCalibrated,
     experimentalLabel,
     corpusName: calibrationProfile?.corpusName,
-    basisNote: `[${calibText}] 基于 ${effectiveMoves} 手有效局面（剔除胜率 >${Math.round(garbageTimeThreshold * 100)}% 垃圾时间），平均目差损失 ${avgLoss.toFixed(2)}，一选吻合 ${(top1Rate * 100).toFixed(1)}%，好手率 ${(goodRate * 100).toFixed(1)}%`,
+    basisNote: `[${calibText}] 基于 ${effectiveMoves} 手有效局面（剔除胜率 >${Math.round(garbageTimeThreshold * 100)}% 垃圾时间），平均目差损失 ${avgLoss.toFixed(2)}，一选吻合 ${(top1Rate * 100).toFixed(1)}%，好手率 ${(goodRate * 100).toFixed(1)}%${modelText}`,
   };
 }

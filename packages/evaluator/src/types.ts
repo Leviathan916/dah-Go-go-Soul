@@ -175,6 +175,15 @@ export interface CalibrationSample {
   actualRank: string;
   avgScoreLoss: number;
   goodRate: number;
+  top1Rate?: number;
+  avgWinrateLoss?: number;
+  blunderRate?: number;
+  mistakeRate?: number;
+  inaccuracyRate?: number;
+  bestRate?: number;
+  avgComplexity?: number;
+  avgPrecisionPressure?: number;
+  avgTacticalVolatility?: number;
   effectiveMoves: number;
 }
 
@@ -191,6 +200,8 @@ export interface StrengthCalibrationProfile {
   sampleCount: number;
   calibratedAt: number;
   buckets: StrengthCalibrationBucket[];
+  /** 可选：在桶规则之上的回归模型；样本足够时由 calibrateStrengthProfile 训练 */
+  model?: import('./strength-model').StrengthCalibrationModel;
 }
 
 export interface StrengthEstimate {
