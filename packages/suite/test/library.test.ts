@@ -11,8 +11,9 @@ test('library: save/list/load/delete with validation', async () => {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'gosoul-library-'));
   const lib = new GameLibrary({ dir });
   try {
-    const entry = await lib.save({ name: '  测试棋谱\u0000 ', sgf: SGF, source: 'study' });
+    const entry = await lib.save({ name: '  测试棋谱\u0000 ', sgf: SGF, source: 'study', cursorNodeId: 'n3' });
     assert.equal(entry.name, '测试棋谱');
+    assert.equal(entry.cursorNodeId, 'n3');
     assert.equal(entry.moveCount, 3);
     assert.equal(entry.source, 'study');
     const list = await lib.list();

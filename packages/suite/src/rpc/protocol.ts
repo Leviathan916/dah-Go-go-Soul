@@ -151,10 +151,10 @@ export interface ReviewPayload {
 }
 
 
-export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import' }
+export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string }
 export interface LibraryIdPayload { id: string }
 export interface LibraryEntryPayload {
-  id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; boardSize: number; black: string; white: string;
+  id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; boardSize: number; black: string; white: string; cursorNodeId?: string;
 }
 export interface LibraryLoadResult { entry: LibraryEntryPayload; sgf: string }
 

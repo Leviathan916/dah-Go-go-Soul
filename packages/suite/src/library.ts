@@ -15,6 +15,8 @@ export interface LibraryEntry {
   boardSize: number;
   black: string;
   white: string;
+  /** 保存时所在的节点 id；载入后恢复到同一手/同一分支 */
+  cursorNodeId?: string;
 }
 
 export type LibraryErrorCode = 'INVALID_ID' | 'INVALID_SGF' | 'TOO_LARGE' | 'NOT_FOUND' | 'IO_ERROR';
@@ -70,7 +72,7 @@ export class GameLibrary {
     return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async save(payload: { name?: unknown; sgf?: unknown; source?: unknown }): Promise<LibraryEntry> {
+  async save(payload: { name?: unknown; sgf?: unknown; source?: unknown; cursorNodeId?: unknown }): Promise<LibraryEntry> {
     const sgf = typeof payload.sgf === 'string' ? payload.sgf : '';
     if (!sgf) throw new LibraryError('INVALID_SGF', 'SGF 不能为空');
     if (Buffer.byteLength(sgf, 'utf8') > MAX_BYTES) throw new LibraryError('TOO_LARGE', 'SGF 超过 5MB 上限');
@@ -88,6 +90,9 @@ export class GameLibrary {
       boardSize: game.info.size.w,
       black: game.info.playerBlack,
       white: game.info.playerWhite,
+      ...(typeof payload.cursorNodeId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload.cursorNodeId)
+        ? { cursorNodeId: payload.cursorNodeId }
+        : {}),
     };
     await fs.mkdir(this.dir, { recursive: true });
     const sgfTmp = `${this.file(id, 'sgf')}.tmp`;

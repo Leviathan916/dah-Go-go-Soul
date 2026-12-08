@@ -185,13 +185,19 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 try { pending = localStorage.getItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
                 if (!pending) return;
                 try {
-                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf: pending });
+                  let sgf = pending;
+                  let cursorNodeId: string | undefined;
+                  try {
+                    const parsed = JSON.parse(pending) as { sgf?: string; cursorNodeId?: string };
+                    if (parsed && typeof parsed.sgf === 'string') { sgf = parsed.sgf; cursorNodeId = parsed.cursorNodeId; }
+                  } catch { /* 旧格式：纯 SGF */ }
+                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf });
                   let finalSnap = loaded?.snapshot;
                   let finalRevision = loaded?.analysisRevision ?? 0;
-                  if (finalSnap?.line?.length) {
-                    const last = finalSnap.line[finalSnap.line.length - 1]!.id;
-                    const end = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: last });
-                    if (end?.snapshot) { finalSnap = end.snapshot; finalRevision = end.analysisRevision; }
+                  const candidate = cursorNodeId ?? (finalSnap?.line?.length ? finalSnap.line[finalSnap.line.length - 1]!.id : undefined);
+                  if (candidate) {
+                    const moved = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: candidate });
+                    if (moved?.snapshot) { finalSnap = moved.snapshot; finalRevision = moved.analysisRevision; }
                   }
                   try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
                   if (finalSnap) {
@@ -291,7 +297,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const exported = await call<{ sgf: string }>('exportSgf');
           if (!exported?.sgf) return;
           const name = `${snap.info.playerBlack || '黑'} vs ${snap.info.playerWhite || '白'}`;
-          const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review' });
+          const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review', cursorNodeId: snap.currentId });
           if (entry) setMessage('已保存到棋谱库');
         };
 
