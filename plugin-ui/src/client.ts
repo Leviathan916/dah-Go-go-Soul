@@ -514,13 +514,53 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (!snap) {
             return h('div', { style: { ...glassCard, padding: 24, opacity: 0.75, fontSize: 13 } }, '正在连接棋局…');
           }
+          const treeNodes = snap.line.slice(Math.max(0, snap.moveNumber - 6), Math.min(snap.line.length, snap.moveNumber + 8));
+          const leftTreePanel = isDesktop
+            ? h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 680, overflowY: 'auto' } },
+                h('strong', { style: { fontSize: 13, color: THEME_TOKENS.accentBright } }, `棋谱树（${Math.max(0, snap.line.length - 1)} 手）`),
+                h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                  ...treeNodes.map((nd) => {
+                    const active = nd.id === snap.currentId;
+                    return h('button', {
+                      key: nd.id, type: 'button', onClick: () => gameRef.current?.selectNode(nd.id),
+                      style: {
+                        textAlign: 'left', padding: '5px 8px', borderRadius: 6, fontSize: 12, cursor: 'pointer',
+                        border: active ? `1px solid ${THEME_TOKENS.accent}` : '1px solid transparent',
+                        background: active ? THEME_TOKENS.accentBg : 'rgba(2,6,23,0.35)',
+                        color: active ? THEME_TOKENS.accentBright : 'inherit',
+                      },
+                    }, nd.moveNumber === 0 ? '开局（第 0 手）' : `第 ${nd.moveNumber} 手 · ${nd.move?.color === 'W' ? '白' : '黑'}`);
+                  })),
+                snap.variations.length > 0
+                  ? h('div', { style: { borderTop: THEME_TOKENS.borderSubtle, paddingTop: 8, marginTop: 4 } },
+                      h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 4 } }, '后续分支'),
+                      ...snap.variations.map((v, idx) => h('button', {
+                        key: v.id, type: 'button', onClick: () => gameRef.current?.selectNode(v.id),
+                        style: { ...miniButton, width: '100%', minHeight: 32, textAlign: 'left', marginBottom: 4, fontSize: 11 },
+                      }, v.name || `分支 ${String.fromCharCode(65 + idx)}`)))
+                  : null)
+            : null;
+
+          const matchHeader = h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8, padding: '7px 10px', fontSize: 12 } },
+            h('div', null,
+              h('div', { style: { fontWeight: 600 } }, `● ${snap.info.playerBlack || '黑方'}`),
+              h('div', { style: { fontSize: 10, opacity: 0.68 } }, snap.info.rankBlack || '段位未标')),
+            h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.8 } },
+              h('div', { style: { fontWeight: 600 } }, snap.info.result || '进行中'),
+              h('div', null, `${snap.info.rules} · 贴 ${snap.info.komi}`)),
+            h('div', { style: { textAlign: 'right' } },
+              h('div', { style: { fontWeight: 600 } }, `${snap.info.playerWhite || '白方'} ○`),
+              h('div', { style: { fontSize: 10, opacity: 0.68 } }, snap.info.rankWhite || '段位未标')));
+
           return h('div', {
             style: isDesktop
-              ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 390px', gap: 16, alignItems: 'start' }
+              ? { display: 'grid', gridTemplateColumns: '210px minmax(0, 1fr) 390px', gap: 14, alignItems: 'start' }
               : { display: 'flex', flexDirection: 'column', gap: 10 },
           },
+          leftTreePanel,
           // 棋盘主舞台
           h('div', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
+            matchHeader,
             h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' } },
               ...MODES.map((m) => h('button', {
                 key: m, type: 'button', onClick: () => { setMode(m); setMessage(''); },
@@ -555,14 +595,14 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           // 右侧 / 下方控制台
           h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
             h('div', { style: { display: 'flex', borderBottom: THEME_TOKENS.border } },
-              subTabBtn('analysis', '分析', reviewTab, setReviewTab),
+              subTabBtn('analysis', '推荐', reviewTab, setReviewTab),
               subTabBtn('report', '复盘报告', reviewTab, setReviewTab),
               subTabBtn('notes', '笔记与分支', reviewTab, setReviewTab)),
             reviewTab === 'analysis'
               ? renderAnalysisTab()
               : reviewTab === 'report'
                 ? h(ReviewReportPanel, {
-                    React, h, result: reportResult, currentRevision: analysisRevision,
+                    React, h, result: reportResult, currentRevision: analysisRevision, currentTurn: snap.moveNumber,
                     loading: reportLoading, progressText: reportProgress, error: reportError,
                     phase: reportPhase, onPhaseChange: setReportPhase,
                     onGenerate: () => void generateReport(),
