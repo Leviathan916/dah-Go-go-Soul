@@ -1,6 +1,7 @@
 import { Game } from '@gosoul/core';
 import { extractSgfFromHtml, gibToSgf, jsonMovesToSgf, ngfToSgf, type GenericKifuJson } from './converters';
 import { KifuAdapterError, type AdaptedKifuResult, type KifuPlatformId } from './types';
+import { assertSafeRemoteUrl } from './ssrf-guard';
 
 function isPrivateHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -148,6 +149,8 @@ export interface AdaptKifuOptions {
 export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOptions = {}): Promise<AdaptedKifuResult> {
   const { platform, fetchUrl } = resolveKifuUrl(rawUrl);
   const fetchFn = options.fetchImpl ?? fetch;
+  const resolveDns = !options.fetchImpl;
+  await assertSafeRemoteUrl(fetchUrl, { resolveDns });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
 
@@ -157,6 +160,7 @@ export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOption
     let resp: Response | undefined;
     for (let hop = 0; hop < 4; hop++) {
       assertPublicHttpUrl(target);
+      await assertSafeRemoteUrl(target, { resolveDns });
       resp = await fetchFn(target, {
         signal: controller.signal,
         redirect: 'manual',

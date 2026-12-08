@@ -39,6 +39,8 @@ export function LibraryPage(props: LibraryPageProps) {
   const [urlDraft, setUrlDraft] = React.useState('');
   const [urlNameDraft, setUrlNameDraft] = React.useState('');
   const [urlBusy, setUrlBusy] = React.useState(false);
+  const [urlNotice, setUrlNotice] = React.useState('');
+  const urlAttemptRef = React.useRef(0);
   const q = query.trim().toLowerCase();
 
   const displayName = (item: LibraryEntryItem): string => (aliases[item.id] ?? item.name).trim() || item.name;
@@ -82,15 +84,32 @@ export function LibraryPage(props: LibraryPageProps) {
                 type: 'button', disabled: urlBusy || !urlDraft.trim(),
                 style: { ...primaryButton, minHeight: 34, fontSize: 12 },
                 onClick: async () => {
+                  const attempt = ++urlAttemptRef.current;
+                  setUrlNotice('');
                   setUrlBusy(true);
                   try {
                     await props.onImportUrl!(urlDraft.trim(), urlNameDraft.trim() || undefined);
+                    if (urlAttemptRef.current !== attempt) return;
                     setUrlDraft('');
                     setUrlNameDraft('');
                     setUrlPanelOpen(false);
-                  } finally { setUrlBusy(false); }
+                  } finally {
+                    if (urlAttemptRef.current === attempt) setUrlBusy(false);
+                  }
                 },
-              }, urlBusy ? '转换拉取中…' : '转换并存入')))
+              }, urlBusy ? '拉取转换中（上限 5MB）…' : '转换并存入'),
+              urlBusy
+                ? h('button', {
+                    type: 'button',
+                    style: { ...miniButton, minHeight: 34, fontSize: 12 },
+                    onClick: () => {
+                      urlAttemptRef.current++;
+                      setUrlBusy(false);
+                      setUrlNotice('已取消界面等待；若后台已完成，棋谱仍可能已入库，请刷新列表确认。');
+                    },
+                  }, '取消')
+                : null),
+            urlNotice ? h('div', { style: { fontSize: 11, color: '#fde68a' } }, urlNotice) : null)
         : null,
 
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
