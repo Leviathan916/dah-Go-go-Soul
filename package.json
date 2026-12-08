@@ -1,9 +1,9 @@
 {
-  "name": "gosoul",
-  "version": "0.4.0",
+  "name": "dah-go-go-soul",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "棋魂 GoSoul：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeekHorseshoes 生态）",
+  "description": "棋魂（dah-Go-go Soul）：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeek Harness 生态）",
   "workspaces": [
     "packages/*"
   ],
@@ -36,7 +36,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Leviathan916/gosoul.git"
+    "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
-  "homepage": "https://github.com/Leviathan916/gosoul"
+  "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
+  "license": "MIT"
 }

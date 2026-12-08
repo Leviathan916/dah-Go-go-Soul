@@ -1,9 +1,9 @@
 {
   "name": "dsh-gosoul",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "棋魂 GoSoul：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",
+  "description": "棋魂（dah-Go-go Soul）：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",
   "main": "index.js",
   "dsh": {
     "bundle": {
@@ -33,7 +33,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/Leviathan916/gosoul.git"
+    "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
-  "homepage": "https://github.com/Leviathan916/gosoul"
+  "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
+  "license": "MIT",
+  "dependencies": {
+    "@gosoul/kifu-adapter": "*"
+  }
 }

@@ -1,16 +1,18 @@
-# 棋魂 GoSoul
+# 棋魂 · dah-Go-go Soul
 
-[![CI](https://github.com/Leviathan916/gosoul/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/gosoul/actions/workflows/ci.yml)
+> GitHub 仓库：`dah-Go-go-Soul`（正式名）；包名与代码中的 `@gosoul/*` 保留为历史命名空间，不影响使用。
+
+[![CI](https://github.com/Leviathan916/dah-Go-go-soul/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/dah-Go-go-soul/actions/workflows/ci.yml)
 
 > **把本地 KataGo 的专业分析能力接进对话。** 不用离开聊天，就能读盘、分析局面、复盘整局、研究变化。
 
-棋魂 GoSoul 是 DeepSeek Harness（DSH）的围棋分析插件，也是可独立运行的围棋服务。它解决三件事：
+棋魂（dah-Go-go Soul）是 DeepSeek Harness（DSH）的围棋分析插件，也是可独立运行的围棋服务。它解决三件事：
 
 - **命令行门槛**：不必手敲 GTP / analysis 协议，Agent 直接调用本地引擎；
 - **数据留在本机**：不依赖远程围棋分析服务，棋谱与分析不出设备；
 - **结果可追溯**：每个评估带 `requestId / gameRevision / analysisRevision`，旧结果不会覆盖新局面。
 
-![棋魂 GoSoul 分析工作台预览](plugin-host/docs/preview.svg)
+![棋魂 · dah-Go-go Soul 分析工作台预览](plugin-host/docs/preview.svg)
 
 <sub>界面预览（示意）：棋盘、棋手信息、胜率曲线、候选着法与变化列表。实时 UI 由独立插件提供，不影响分析工具。</sub>
 
@@ -23,6 +25,11 @@
 - **本地引擎**：KataGo 子进程由插件管理；禁用插件即停止，不留下孤儿进程。
 - **双形态**：既能作为 DSH 宿主插件，也能作为独立 HTTP 服务（`@gosoul/service-server`）。
 - **契约稳定**：跨模块/跨进程使用 `@gosoul/contracts` v1，UI 与工具解耦。
+- **Web 工作台**：首页 / 棋谱库 / 复盘 / 死活 / 我的，五页移动端导航；形势判断、死子标记、数子/数目切换。
+- **死活训练**：内置示例题、自适应 Elo、错题间隔重复；支持本地 SGF、collections.json 分片与 Release 题库包。
+- **多平台棋谱导入**：OGS / 野狐 chessid / GIB / NGF / JSON / 分享页 HTML；带 SSRF、DNS rebinding、5MB 与取消保护。
+- **主干/分支**：第一子链为主干，分支摘要、回到最近主干、显式转主线。
+- **Agent 工具**：除局面/分析/复盘/分支外，新增 `import_kifu_url`、`list_library_games`、`list_tsumego_packs`。
 
 ## 快速开始
 
@@ -41,10 +48,10 @@
 ### 安装
 
 ```bash
-git clone https://github.com/Leviathan916/gosoul.git
-cd gosoul
+git clone https://github.com/Leviathan916/dah-Go-go-Soul.git
+cd dah-Go-go-Soul
 npm install
-npm run typecheck && npm test      # 207 项，mock 引擎，无需 KataGo
+npm run typecheck && npm test      # 285 项，mock 引擎，无需 KataGo
 npm run build:bundles              # 生成 plugin-host/index.js 与 plugin-ui/client.js
 ```
 
@@ -174,6 +181,15 @@ KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
 | `tokenFile` | string | `~/.gosoul/token` | 独立服务 Bearer token 文件（0600） |
 
 > 规则只接受能精确映射到 KataGo 的 `chinese / japanese / tromp-taylor`；其它规则会明确报错，不静默回退。
+
+## 开源状态与协议
+
+- **许可证**：MIT，见 [LICENSE](LICENSE)。版权所有 (c) 2026 DeepSeekHorseshoes。
+- **版本**：0.5.0 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
+- **第三方**：KataGo（MPL-2.0）、模型权重、DSH、MakaGO/题库数据分别遵循自身许可；本项目不重新授权，也不在本仓库分发 KataGo/模型/MakaGO 原始题集。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **安全问题**：请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可复现的漏洞。
+- **贡献**：见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+- **内置死活题**：仅作为开箱自检示例，不是职业题库；高段/海量训练请导入用户有权使用的 MakaGO 题集。
 
 ## 与上游项目的关系
 

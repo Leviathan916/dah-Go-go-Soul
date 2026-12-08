@@ -1,6 +1,6 @@
 {
   "name": "dsh-gosoul-ui",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "GoSoul Web UI 插件（独立于宿主；由 Claude 实现）",
@@ -23,5 +23,11 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js"
-  }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
+  },
+  "homepage": "https://github.com/Leviathan916/dah-Go-go-soul"
 }
