@@ -60,7 +60,7 @@ dsh plugin --profile web add github:Leviathan916/dah-Go-go-Soul
 git clone https://github.com/Leviathan916/dah-Go-go-Soul.git
 cd dah-Go-go-Soul
 npm install
-npm run typecheck && npm test      # 285 项，mock 引擎，无需 KataGo
+npm run typecheck && npm test      # 288 项，mock 引擎，无需 KataGo
 npm run build:bundles              # 生成 plugin-host/index.js 与 plugin-ui/client.js
 ```
 
