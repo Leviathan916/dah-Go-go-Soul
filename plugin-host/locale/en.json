@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "GoSoul",
-    "description": "Let AI become your Go study partner. GoSoul is a Go analysis plugin for DeepSeek Harness, powered by a local KataGo engine: read the current board and stones, analyze a position and its candidates, review a whole game to find turning points, and save or compare variation branches. After installing, ask in chat: \"analyze the current position\", \"review this game\", or \"save this variation as a branch\". A local KataGo process starts with the plugin; analysis data stays on this device and no remote Go service is used. Disabling the plugin stops the engine and removes the tools. The visual workbench is a separate optional plugin and does not affect these tools.",
+    "title": "dah-Go-go Soul",
+    "description": "Let AI become your Go study partner. dah-Go-go Soul is a Go analysis plugin for DeepSeek Harness, powered by a local KataGo engine: read the current board and stones, analyze a position and its candidates, review a whole game to find turning points, and save or compare variation branches. After installing, ask in chat: \"analyze the current position\", \"review this game\", or \"save this variation as a branch\". A local KataGo process starts with the plugin; analysis data stays on this device and no remote Go service is used. Disabling the plugin stops the engine and removes the tools. The visual workbench is a separate optional plugin and does not affect these tools. New tools: URL kifu import, library listing, and installed tsumego pack listing.",
     "detail": "docs/DETAIL.md"
   }
 }
