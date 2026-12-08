@@ -144,7 +144,7 @@ export class CommentaryService {
     const built = await this.engine.buildTask({
       ...(payload.nodeId ? { nodeId: payload.nodeId } : {}),
       ...(payload.docEpoch !== undefined ? { docEpoch: payload.docEpoch } : {}),
-      ...(payload.fillMissing !== undefined ? { fillMissing: payload.fillMissing } : {}),
+      fillMissing: payload.fillMissing ?? true,
       ...(payload.minVisits !== undefined ? { minVisits: payload.minVisits } : {}),
     });
 
