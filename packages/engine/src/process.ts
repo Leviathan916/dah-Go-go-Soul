@@ -86,11 +86,18 @@ export class KataGoProcess extends EventEmitter {
     this.emit('exit', info);
   }
 
-  /** 写入一行（自动补 \n）。进程不可写时返回 false */
+  /**
+   * 写入一行（自动补 \n）。
+   * 返回 false 只代表“进程不可写/写入抛错”；stdin.write 返回的 false
+   * 是 Node 的背压信号（数据已被接受、只是缓冲），不能当成未写入回滚重发。
+   */
   write(line: string): boolean {
     const c = this.child;
     if (!c || this.exited || !c.stdin.writable) return false;
-    return c.stdin.write(line.endsWith('\n') ? line : line + '\n');
+    try {
+      c.stdin.write(line.endsWith('\n') ? line : line + '\n');
+      return true;
+    } catch { return false; }
   }
 
   kill(signal: NodeJS.Signals = 'SIGKILL'): void {

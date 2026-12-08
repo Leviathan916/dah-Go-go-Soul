@@ -22,6 +22,7 @@ test('atomic libraryOpen: replaces the game from the entry and advances docEpoch
   const client = new GoRpcClient(createMemoryTransport(host));
   try {
     const saved = await client.call<{ id: string }>('librarySave', { name: 'atomic', sgf: SGF, source: 'review' });
+    game.play({ x: 0, y: 0 }); // dirty the current game before replacing it
     const first = await client.call<{ snapshot: { moveNumber: number }; stamp: { bootId: string; docEpoch: number; rev: number }; sgfHash: string; entry: { id: string } }>('libraryOpen', { id: saved.id });
     assert.equal(first.entry.id, saved.id);
     assert.equal(first.snapshot.moveNumber, 0);
@@ -31,5 +32,7 @@ test('atomic libraryOpen: replaces the game from the entry and advances docEpoch
     assert.ok(second.stamp.docEpoch > first.stamp.docEpoch);
     const sync = await client.call<{ snapshot: { moveNumber: number } }>('sync', { sinceSeq: 0 });
     assert.equal(sync.snapshot.moveNumber, 0);
+    const autosave = await fs.readFile(path.join(dir, '_autosave', 'last-replaced.sgf'), 'utf8').catch(() => '');
+    assert.match(autosave, /B\[aa\]/, 'dirty old game is written to the autosave slot');
   } finally { client.close(); host.close(); await engine.stop(); await fs.rm(dir, { recursive: true, force: true }); }
 });

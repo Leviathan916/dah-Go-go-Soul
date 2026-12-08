@@ -1,6 +1,6 @@
 /** 棋谱库：把打谱/复盘产生的 SGF 持久化到宿主私有目录，UI 只通过 RPC 访问。 */
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Game } from '@gosoul/core';
@@ -148,6 +148,17 @@ export class GameLibrary {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new LibraryError('NOT_FOUND', '棋谱不存在');
       throw new LibraryError('IO_ERROR', '读取棋谱失败');
     }
+  }
+
+  /** 换局前的单槽自动保存；同步写，保证整局替换前落盘。 */
+  autosave(sgf: string): string {
+    const dir = path.join(this.dir, '_autosave');
+    mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, 'last-replaced.sgf');
+    const temp = `${target}.tmp`;
+    writeFileSync(temp, sgf, 'utf8');
+    renameSync(temp, target);
+    return target;
   }
 
   async delete(id: string): Promise<void> {

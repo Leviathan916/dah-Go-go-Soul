@@ -83,6 +83,7 @@ export class GoRpcHost implements RpcPollHostLike {
   private readonly bootId = randomUUID();
   private docEpoch = 0;
   private replacing = false;
+  private savedRev: number;
   private seq = 0;
   private events: GoRpcEvent[] = [];
   private readonly listeners = new Set<(event: GoRpcEvent) => void>();
@@ -100,6 +101,7 @@ export class GoRpcHost implements RpcPollHostLike {
 
   constructor(options: GoRpcHostOptions) {
     this.game = options.game;
+    this.savedRev = this.game.version;
     this.engine = options.engine;
     this.coach = options.coach;
     this.live = options.live;
@@ -238,11 +240,26 @@ export class GoRpcHost implements RpcPollHostLike {
   }
 
   /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
-  private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
+  private cancelAllInFlight(): void {
     this.live?.cancelAnalysis();
+    this.reviewReportService.cancel();
+    for (const controller of this.controllers.values()) controller.abort();
+    this.controllers.clear();
+  }
+
+  private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
+    // 旧局有未保存变更时，先写单槽 autosave；失败不阻塞换局。
+    const old = this.game.getSnapshot();
+    const hasMoves = old.line.some((entry) => !!entry.move) || old.variations.some((v) => !!v.move);
+    if (this.library && this.game.version > this.savedRev && hasMoves) {
+      try { this.library.autosave(this.game.toSgf()); this.pushLog('info', '换局前已写 autosave/last-replaced.sgf'); }
+      catch (e) { this.pushLog('warn', `autosave 失败：${e instanceof Error ? e.message : String(e)}`); }
+    }
+    this.cancelAllInFlight();
     this.docEpoch++;
     this.game.loadSgf(sgf, { mode });
     if (restore === 'start') this.game.goToStart();
+    this.savedRev = this.game.version;
     return this.snapshotPayload();
   }
 
@@ -589,7 +606,11 @@ export class GoRpcHost implements RpcPollHostLike {
   private async librarySave(requestId: string, payload: { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number }): Promise<GoRpcResponse> {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必须是字符串');
-    try { return ok(requestId, await this.library.save(payload)); }
+    try {
+      const entry = await this.library.save(payload);
+      this.savedRev = this.game.version;
+      return ok(requestId, entry);
+    }
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
