@@ -86,6 +86,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       const fmtPct = (v: number): string => `${(v * 100).toFixed(1)}%`;
       const fmtLead = (v: number): string => `${v >= 0 ? '黑' : '白'}+${Math.abs(v).toFixed(1)}`;
 
+      /** 木色由外层容器提供；移除 SVG 里的 wood rect，避免任何 CSS/内联覆盖导致整块变黑。 */
+      function boardHtmlForUi(state: BoardViewState): string {
+        return renderBoardSvg(state).replace(/<rect class="gb-wood"[^>]*\/>/, '');
+      }
+
       function Workbench(props: { onClose: () => void }) {
         const [snap, setSnap] = React.useState<GameSnapshot | null>(null);
         const [evaluation, setEvaluation] = React.useState<Evaluation | null>(null);
@@ -233,6 +238,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const engineAction = (action: 'engineStart' | 'engineStop' | 'engineRestart'): void => {
           void call(action).then((status) => { if (status) setEngine(status as EngineStatusView); });
         };
+        React.useEffect(() => {
+          if (!snap) return;
+          const timer = setTimeout(() => {
+            const wrap = document.querySelector('.gosoul-board') as HTMLElement | null;
+            const rect = wrap?.querySelector('rect.gb-wood') as SVGRectElement | null;
+            diag('board-probe', {
+              wrapBg: wrap ? getComputedStyle(wrap).backgroundColor : 'none',
+              rectFill: rect ? getComputedStyle(rect).fill : 'no-rect',
+              svgCount: wrap?.querySelectorAll('svg').length ?? 0,
+            });
+          }, 50);
+          return () => clearTimeout(timer);
+        }, [snap?.currentId]);
+
         const saveToLibrary = async (): Promise<void> => {
           if (!snap || !rpcRef.current) return;
           const exported = await call<{ sgf: string }>('exportSgf');
@@ -383,7 +402,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   className: 'gosoul-board',
                   onClick: playAt,
                   style: { width: '100%', maxWidth: uiMode === 'desktop' ? 760 : 600, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
-                  dangerouslySetInnerHTML: { __html: renderBoardSvg(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
+                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
                 }),
                 h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
                   h('button', { type: 'button', onClick: () => navigate('start'), style: miniButton }, '⏮'),
