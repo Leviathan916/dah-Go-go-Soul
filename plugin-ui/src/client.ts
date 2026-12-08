@@ -116,6 +116,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           try { return localStorage.getItem('gosoul.uiMode') === 'desktop' ? 'desktop' : 'mobile'; } catch { return 'mobile'; }
         });
         const gameRef = React.useRef<RemoteGame | null>(null);
+        const fileRef = React.useRef<HTMLInputElement | null>(null);
         const rpcRef = React.useRef<UiRpc | null>(null);
         const requestedRef = React.useRef('');
         const dirtyRef = React.useRef(false);
@@ -294,6 +295,33 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (result) { requestedRef.current = ''; setMessage('已新建空棋局'); }
         };
 
+        const importSgf = async (file: File): Promise<void> => {
+          if (file.size > 5 * 1024 * 1024) { setMessage('SGF 超过 5MB'); return; }
+          try {
+            const text = await file.text();
+            const result = await call('loadSgf', { sgf: text, mode: 'lenient' });
+            if (result) { requestedRef.current = ''; setMessage(`已导入 ${file.name}`); }
+          } catch (e) { setMessage(`导入失败：${e instanceof Error ? e.message : String(e)}`); }
+        };
+
+        const exportSgfFile = async (): Promise<void> => {
+          const exported = await call<{ sgf: string }>('exportSgf');
+          if (!exported?.sgf) return;
+          const base = `${snap?.info.playerBlack || '黑'}-${snap?.info.playerWhite || '白'}-${new Date().toISOString().slice(0, 10)}`;
+          const name = `${base.replace(/[\\/:*?"<>|]/g, '_')}.sgf`;
+          try {
+            const blob = new Blob([exported.sgf], { type: 'application/x-go-sgf;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = name; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setMessage(`已导出 ${name}`);
+          } catch {
+            try { await navigator.clipboard.writeText(exported.sgf); setMessage('下载不可用，SGF 已复制到剪贴板'); }
+            catch { setMessage('导出失败'); }
+          }
+        };
+
         const saveToLibrary = async (): Promise<void> => {
           if (!snap || !rpcRef.current) return;
           const exported = await call<{ sgf: string }>('exportSgf');
@@ -462,7 +490,17 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.moveNumber} 手 · ${turn}方`),
                   h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已回到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '回到 0 手'),
                   h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
+                  h('button', { type: 'button', onClick: () => fileRef.current?.click(), style: miniButton }, '导入 SGF'),
+                  h('button', { type: 'button', onClick: () => void exportSgfFile(), style: miniButton }, '导出 SGF'),
                   h('button', { type: 'button', onClick: () => void saveToLibrary(), style: miniButton }, '保存棋谱'),
+                  h('input', {
+                    ref: fileRef, type: 'file', accept: '.sgf,application/x-go-sgf,text/plain', style: { display: 'none' },
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                      const file = e.target.files?.[0];
+                      if (file) void importSgf(file);
+                      e.target.value = '';
+                    },
+                  }),
                   quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
 
                 h('div', { style: { display: 'flex', gap: 4, marginTop: 12, borderBottom: '1px solid var(--dsw-alias-border-l1, #2b4b63)' } },
