@@ -39,7 +39,7 @@ const fail = (code: string, message: string, details?: unknown): ToolResult => (
 const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
 const pct = (x: number) => r1(x * 100);
 const leadText = (lead: number) => (Math.abs(lead) < 0.05 ? '接近平分' : `${lead > 0 ? '黑' : '白'}领先${Math.abs(lead).toFixed(1)}目`);
-const REASON: Record<string, string> = { occupied: '该点已有棋子', suicide: '自杀手', ko: '打劫禁着（需先脱先）', 'out-of-bounds': '超出棋盘', 'no-such-node': '起点节点不存在', empty: '没有着法' };
+const REASON: Record<string, string> = { occupied: '该点已有棋子', suicide: '自杀手', ko: '打劫禁着（需先脱先）', superko: '全局同形再现（中国规则 2002 禁止）', 'out-of-bounds': '超出棋盘', 'no-such-node': '起点节点不存在', empty: '没有着法' };
 const SEVERITY_ZH: Record<Severity, string> = { ok: '正常', inaccuracy: '小失误', mistake: '失误', blunder: '恶手' };
 const gtp = (p: Point | null, size: BoardSize) => pointToGtp(p, size);
 
