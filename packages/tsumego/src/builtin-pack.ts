@@ -2,14 +2,14 @@ import { parseTsumegoSgfCollection } from './sgf-tsumego';
 import type { TsumegoCollectionMeta, TsumegoProblem } from './types';
 
 /**
- * 内置经典入门至高段精选死活题集（10 题经围棋规则树验证，含倒扑、直三、曲四、刀把五、大猪嘴、角部做活与手筋），
- * 同时支持导入完整 MakaGO 2.6 万题库分片或用户本地 SGF 合集。
+ * 内置经典死活与手筋精选（10 题均经围棋规则树校验：无活棋标死、无死棋标活），
+ * 真实高段/海量刷题请通过「本地 SGF / collections.json / Release 下载」导入 MakaGO 题库。
  */
 export const BUILTIN_COLLECTIONS: TsumegoCollectionMeta[] = [
   {
     id: 'builtin-basics',
     name: '死活基础精选（14k–6k）',
-    description: '包含直三点眼、曲四点杀、边路倒扑、刀把五、大猪嘴等经典多步死活。',
+    description: '包含直三点眼、曲四点杀、边路倒扑、刀把五、板六点杀。',
     category: 'life_death',
     rankRange: [-14, -6],
     totalCount: 5,
@@ -17,8 +17,8 @@ export const BUILTIN_COLLECTIONS: TsumegoCollectionMeta[] = [
   },
   {
     id: 'builtin-intermediate',
-    name: '中高级手筋与角部攻杀（4k–3d）',
-    description: '涵盖二路扳点、角部做活、一路立点杀与梅花点杀手筋。',
+    name: '中高级手筋与攻杀（4k–3d）',
+    description: '涵盖大猪嘴、二路托杀、二路扳点破眼、边角聚杀与梅花五点杀。',
     category: 'tesuji',
     rankRange: [-4, 3],
     totalCount: 5,
@@ -38,17 +38,18 @@ export const BUILTIN_COLLECTIONS: TsumegoCollectionMeta[] = [
 
 const BASICS_SGF = `
 (;GM[1]FF[4]SZ[19]GN[入门·直三点眼杀白]RK[14k]PL[B]
-AB[ac][bc][cc][dc][ec][eb][ea]AW[ab][bb][cb][db][da]
+AB[ac][bc][cc][dc][ec][fc][fb][fa]AW[aa][ab][bb][cb][db][eb][ea]
 C[黑先杀白]
-(;B[ba]C[RIGHT 直三点中眼，白净死（正解）])
-(;B[aa]C[WRONG 被白做出两眼（失败）])
-(;B[ca]C[WRONG 被白做活（失败）]))
+(;B[ca]C[RIGHT 直三点中眼，白净死（正解）])
+(;B[ba]C[WRONG 被白点中眼做出两眼（失败）])
+(;B[da]C[WRONG 被白点中眼做出两眼（失败）]))
 
 (;GM[1]FF[4]SZ[19]GN[入门·曲四点杀]RK[12k]PL[B]
-AB[ea][eb][ec][ed][dd][cd][bd][ad]AW[da][db][dc][cc][bc][ac]
+AB[ea][eb][ec][ed][dd][cd][bd][ad]AW[da][db][dc][cc][bc][ac][bb][cb]
 C[黑先杀白]
-(;B[ba];W[ab];B[ca]C[RIGHT 曲四点杀破眼（正解）])
-(;B[ab];W[ba]C[WRONG 白做成活形（失败）]))
+(;B[ba]C[RIGHT 曲四点杀急所，白仅一假眼（正解）])
+(;B[ca]C[WRONG 被白反打成活形（失败）])
+(;B[ab]C[WRONG 被白做成两眼（失败）]))
 
 (;GM[1]FF[4]SZ[19]GN[初级·边路倒扑]RK[10k]PL[B]
 AB[ac][bc][cc][dc][db][da]AW[ab][bb][cb][ca]
@@ -59,46 +60,52 @@ C[黑先吃白四子]
 (;GM[1]FF[4]SZ[19]GN[初级·刀把五点杀]RK[8k]PL[B]
 AB[ea][eb][ec][ed][dd][cd][bd][ad]AW[da][db][dc][cc][bc][ac]
 C[黑先杀白]
-(;B[ba];W[aa];B[ab]C[RIGHT 点杀聚四破眼（正解）])
+(;B[ba]
+  (;W[aa];B[ab]C[RIGHT 点杀聚四破眼（正解）])
+  (;W[ab];B[aa]C[RIGHT 白成聚四净死（正解）]))
 (;B[ca];W[ba]C[WRONG 白做活（失败）]))
 
-(;GM[1]FF[4]SZ[19]GN[中级·大猪嘴点杀]RK[6k]PL[B]
-AB[oa][ob][oc][od][pd][qd][rd][sd]AW[pa][pb][pc][qc][rc][sc][rb][sb]
-C[黑先杀白]
-(;B[qb];W[qa];B[ra]C[RIGHT 点入大猪嘴急所（正解）])
-(;B[qa];W[qb]C[WRONG 白净活（失败）]))
+(;GM[1]FF[4]SZ[19]GN[中级·边路板六点杀]RK[6k]PL[B]
+AB[na][nb][nc][nd][od][pd][qd][rd][sd]AW[oa][ob][oc][pc][qc][rc][sc][sb][sa]
+C[黑先杀白（无外气板六）]
+(;B[qb]
+  (;W[pb];B[rb]C[RIGHT 板六点中眼，白净死（正解）])
+  (;W[qa];B[pb]C[RIGHT 白破眼不成（正解）]))
+(;B[pb];W[qb]C[WRONG 白做成两眼（失败）]))
 `;
 
 const INTERMEDIATE_SGF = `
-(;GM[1]FF[4]SZ[19]GN[进阶·二路扳点破眼]RK[4k]PL[B]
+(;GM[1]FF[4]SZ[19]GN[进阶·大猪嘴点杀]RK[4k]PL[B]
+AB[oa][ob][oc][od][pd][qd][rd][sd]AW[pa][pb][pc][qc][rc][sc][rb][sb]
+C[黑先杀白]
+(;B[qb]
+  (;W[qa];B[ra]C[RIGHT 点入大猪嘴急所（正解）])
+  (;W[ra];B[qa]C[RIGHT 白破眼失败（正解）]))
+(;B[ra];W[qb]C[WRONG 白净活（失败）]))
+
+(;GM[1]FF[4]SZ[19]GN[进阶·二路托杀]RK[2k]PL[B]
+AB[na][nb][nc][nd][od][pd][qd][rd][sd]AW[ob][oc][pc][qc][rc][sc][ra][sb]
+C[黑先杀白]
+(;B[qb];W[qa];B[pb]C[RIGHT 托杀破眼（正解）])
+(;B[qa];W[qb]C[WRONG 白做活（失败）]))
+
+(;GM[1]FF[4]SZ[19]GN[高级·二路扳点破眼]RK[1k]PL[B]
 AB[nc][nd][od][pd][qd][rd][sd][oa]AW[ob][oc][pc][qc][rc][sc]
 C[黑先破眼]
 (;B[pb];W[qa];B[pa]C[RIGHT 扳点破眼（正解）])
 (;B[pa];W[pb]C[WRONG 白团成活形（失败）]))
 
-(;GM[1]FF[4]SZ[19]GN[进阶·角部立下做活]RK[2k]PL[B]
-AB[qc][qd][rd][sd][qb][rb]AW[oa][ob][oc][od][pd][pe][qe][re][se][pc]
-C[黑先净活]
-(;B[ra];W[pb];B[sb]C[RIGHT 立下做活（正解）])
-(;B[sa];W[ra]C[WRONG 被点杀（失败）]))
-
-(;GM[1]FF[4]SZ[19]GN[高级·角部小尖做活]RK[1k]PL[B]
-AB[bb][cb][db][eb][ea][ca]AW[ac][bc][cc][dc][ec][fc][fb][fa]
-C[黑先做活]
-(;B[ba];W[aa];B[ab]C[RIGHT 小尖做活（正解）])
-(;B[aa];W[ba]C[WRONG 眼位不足（失败）]))
-
-(;GM[1]FF[4]SZ[19]GN[高段·一路立点杀]RK[1d]PL[B]
-AB[oa][ob][oc][pc][qc][rc][rd][sd]AW[pa][pb][qb][rb][sb][ra]
+(;GM[1]FF[4]SZ[19]GN[高段·边角聚杀]RK[1d]PL[B]
+AB[na][nb][nc][nd][od][pd][qd][rd][sd]AW[oa][ob][oc][pc][qc][rc][sc][ra][sb]
 C[黑先净杀]
-(;B[sc];W[sa];B[qa]C[RIGHT 紧气点杀急所（正解）])
-(;B[sa];W[sc]C[WRONG 白活角（失败）]))
+(;B[qb];W[pb];B[qa]C[RIGHT 聚杀破眼（正解）])
+(;B[pb];W[qb]C[WRONG 白活棋（失败）]))
 
-(;GM[1]FF[4]SZ[19]GN[高段·角部点杀手筋]RK[3d]PL[B]
-AB[ea][eb][ec][ed][dd][cd][bd][ad]AW[da][db][dc][cb][bb][aa][ab]
+(;GM[1]FF[4]SZ[19]GN[高段·梅花五点杀]RK[3d]PL[B]
+AB[fa][fb][fc][fd][ed][dd][cd][bd][ad]AW[ea][eb][ec][dc][cc][bc][ac][aa]
 C[黑先杀白]
-(;B[ba];W[ca];B[bc]C[RIGHT 点杀角部急所（正解）])
-(;B[ca];W[ba]C[WRONG 白净活（失败）]))
+(;B[cb];W[ba];B[ca]C[RIGHT 点杀梅花五中眼（正解）])
+(;B[ba];W[cb]C[WRONG 白做活（失败）]))
 `;
 
 export function loadBuiltinTsumegoProblems(): TsumegoProblem[] {
