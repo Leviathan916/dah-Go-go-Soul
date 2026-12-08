@@ -82,7 +82,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           h('circle', { cx: 20.1, cy: 13.2, r: 0.8, fill: '#bfefff' }));
       }
 
-      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, showPv?: boolean): BoardViewState {
+      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
         const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
@@ -93,23 +93,32 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
           perspective: 'black', interactive: behavior.allowPlay && snap.trusted, uid,
           ...(quality && quality.kind !== 'best' ? { qualityColor: quality.color } : {}),
-          ...(showPv && evaluation ? { pvIndex: 0 } : {}),
+          ...(pvIndex !== null && pvIndex !== undefined && evaluation ? { pvIndex } : {}),
         };
       }
 
       const fmtPct = (v: number): string => `${(v * 100).toFixed(1)}%`;
       const fmtLead = (v: number): string => `${v >= 0 ? '黑' : '白'}+${Math.abs(v).toFixed(1)}`;
 
-      function resolvePlayers(info: GameInfo): { black: string; white: string } {
-        let black = (info.playerBlack || info.extra?.PB?.[0] || '').trim();
-        let white = (info.playerWhite || info.extra?.PW?.[0] || '').trim();
+      function splitMatchTitle(title: string): { black?: string; white?: string } {
+        const clean = title.replace(/\.sgf$/i, '').trim();
+        const m = clean.match(/^(.+?)\s*(?:vs\.?|VS\.?|对|[-—])\s*(.+)$/);
+        return m ? { black: m[1]!.trim(), white: m[2]!.trim() } : {};
+      }
+
+      function resolvePlayers(
+        info: GameInfo,
+        meta?: { black?: string; white?: string; fallbackBlack?: string; fallbackWhite?: string },
+      ): { black: string; white: string } {
+        let black = (meta?.black || info.playerBlack || info.extra?.PB?.[0] || info.extra?.BT?.[0] || '').trim();
+        let white = (meta?.white || info.playerWhite || info.extra?.PW?.[0] || info.extra?.WT?.[0] || '').trim();
         if ((!black || !white) && info.name) {
-          const m = info.name.match(/^(.+?)\s*(?:vs\.?|VS\.?|对|[-—])\s*(.+)$/);
-          if (m) {
-            if (!black) black = m[1]!.trim();
-            if (!white) white = m[2]!.trim();
-          }
+          const parsed = splitMatchTitle(info.name);
+          if (!black && parsed.black) black = parsed.black;
+          if (!white && parsed.white) white = parsed.white;
         }
+        if (!black && meta?.fallbackBlack) black = meta.fallbackBlack;
+        if (!white && meta?.fallbackWhite) white = meta.fallbackWhite;
         return { black: black || '黑方', white: white || '白方' };
       }
 
@@ -176,7 +185,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [komiDraft, setKomiDraft] = React.useState('7.5');
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
         const [dirty, setDirty] = React.useState(false);
-        const [showPv, setShowPv] = React.useState(false);
+        const [pvIndex, setPvIndex] = React.useState<number | null>(null);
+        const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
+        const [editingMatch, setEditingMatch] = React.useState(false);
+        const [editBlack, setEditBlack] = React.useState('');
+        const [editWhite, setEditWhite] = React.useState('');
+        const [editResult, setEditResult] = React.useState('');
+        const [savePromptOpen, setSavePromptOpen] = React.useState(false);
+        const [saveNameDraft, setSaveNameDraft] = React.useState('');
+        const [libAliases, setLibAliases] = React.useState<Record<string, string>>(() => {
+          try {
+            const raw = localStorage.getItem('gosoul.libAliases');
+            return raw ? JSON.parse(raw) as Record<string, string> : {};
+          } catch { return {}; }
+        });
 
         // 复盘报告状态
         const [reportResult, setReportResult] = React.useState<ReviewReportRpcResult | null>(null);
@@ -290,6 +312,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             transport.close?.();
           };
         }, []);
+
+        React.useEffect(() => {
+          setPvIndex(null);
+        }, [snap?.currentId]);
 
         React.useEffect(() => {
           if (!snap || !auto || mode === 'kifu' || page !== 'review') return;
@@ -409,7 +435,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (typeof window !== 'undefined' && !window.confirm('新建空棋局会清空当前变化树，确定？')) return;
           const blank = `(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[${snap.info.komi}]RU[${snap.info.rules}])`;
           const result = await call('loadSgf', { sgf: blank });
-          if (result) { requestedRef.current = ''; setReportResult(null); setMessage('已新建空棋局'); setPage('review'); }
+          if (result) { requestedRef.current = ''; setReportResult(null); setMatchMeta({}); setEditingMatch(false); setSavePromptOpen(false); setMessage('已新建空棋局'); setPage('review'); }
         };
 
         const importSgf = async (file: File): Promise<void> => {
@@ -417,7 +443,17 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           try {
             const text = await file.text();
             const result = await call('loadSgf', { sgf: text, mode: 'lenient' });
-            if (result) { requestedRef.current = ''; setReportResult(null); setMessage(`已导入 ${file.name}`); setPage('review'); }
+            if (result) {
+              const title = file.name.replace(/\.sgf$/i, '').trim();
+              const parsed = splitMatchTitle(title);
+              setMatchMeta({ fallbackBlack: parsed.black, fallbackWhite: parsed.white, title });
+              setEditingMatch(false);
+              setSavePromptOpen(false);
+              requestedRef.current = '';
+              setReportResult(null);
+              setMessage(`已导入 ${file.name}`);
+              setPage('review');
+            }
           } catch (e) { setMessage(`导入失败：${e instanceof Error ? e.message : String(e)}`); }
         };
 
@@ -444,16 +480,46 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (res) setLibEntries(res.entries);
         };
 
-        const saveToLibrary = async (): Promise<void> => {
+        const saveToLibrary = async (customName?: string): Promise<void> => {
           if (!snap || !rpcRef.current) return;
           const exported = await call<{ sgf: string }>('exportSgf');
           if (!exported?.sgf) return;
-          const name = `${snap.info.playerBlack || '黑'} vs ${snap.info.playerWhite || '白'}`;
+          const curPlayers = resolvePlayers(snap.info, matchMeta);
+          const fallbackName = matchMeta.title || `${curPlayers.black} vs ${curPlayers.white}`;
+          const name = (customName ?? fallbackName).trim() || fallbackName;
           const byId = new Map(snap.line.map((entry) => [entry.id, entry]));
           const cursorPath = snap.path.slice(1).map((id) => byId.get(id)?.move).filter((move): move is NonNullable<typeof move> => !!move)
             .map((move) => ({ color: move.color, point: move.point }));
           const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review', cursorNodeId: snap.currentId, cursorPath, cursorMoveNumber: snap.path.length - 1 });
-          if (entry) { setMessage('已保存到棋谱库'); void refreshLibrary(); }
+          if (entry) { setSavePromptOpen(false); setMessage(`已保存「${name}」到棋谱库`); void refreshLibrary(); }
+        };
+
+        const applyMatchMeta = async (): Promise<void> => {
+          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', {
+            playerBlack: editBlack.trim(),
+            playerWhite: editWhite.trim(),
+            result: editResult.trim(),
+          });
+          if (result) {
+            setMatchMeta((prev) => ({ ...prev, black: editBlack.trim() || undefined, white: editWhite.trim() || undefined, result: editResult.trim() || undefined }));
+            setEditingMatch(false);
+            setMessage('对局信息已更新');
+          }
+        };
+
+        const renameLibraryEntry = async (id: string, nextName: string): Promise<void> => {
+          const name = nextName.trim();
+          if (!name) return;
+          const updated = await call<LibraryEntryItem>('libraryRename', { id, name });
+          if (updated) {
+            setLibEntries((list) => list.map((entry) => entry.id === id ? { ...entry, name: updated.name } : entry));
+            setLibAliases((prev) => {
+              const next = { ...prev, [id]: updated.name };
+              try { localStorage.setItem('gosoul.libAliases', JSON.stringify(next)); } catch { /* 忽略 */ }
+              return next;
+            });
+            setMessage(`已将棋谱重命名为「${updated.name}」`);
+          }
         };
 
         const openFromLibrary = async (id: string, title: string): Promise<void> => {
@@ -462,6 +528,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const res = await call('libraryOpen', { id, restore: 'start' });
           setLibBusy('');
           if (res) {
+            const parsed = splitMatchTitle(title);
+            setMatchMeta({ fallbackBlack: parsed.black, fallbackWhite: parsed.white, title });
+            setEditingMatch(false);
+            setSavePromptOpen(false);
             requestedRef.current = '';
             setReportResult(null);
             setMessage(`已打开「${title}」（第 0 手主干）`);
@@ -519,7 +589,6 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const parts: any[] = [
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
               h('button', { type: 'button', onClick: analyzeNow, style: primaryButton, disabled: engineState !== 'ready' }, '分析当前'),
-              h('button', { type: 'button', onClick: () => setShowPv((v) => !v), style: miniButton, disabled: !evaluation }, showPv ? '收起正解' : '正解图'),
               mode === 'review' ? h('button', { type: 'button', onClick: () => { setMode('research'); setMessage('已进入研究模式：可在棋盘落子，主干保留'); }, style: miniButton }, '深入研究') : null,
               h('button', {
                 type: 'button', onClick: () => { void call('cancelAnalysis'); }, style: miniButton,
@@ -541,10 +610,28 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               h('span', null, '目差 ', h('b', null, fmtLead(evaluation.scoreLead))),
               h('span', { style: { fontSize: 12, opacity: 0.68 } }, `${evaluation.visits} visits · ${evaluation.isFinal ? '完成' : '搜索中'}`)));
             if (candidateList.length) {
-              rows.push(h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
-                ...candidateList.map((c, i) => h('span', {
-                  key: c.gtp, style: { padding: '5px 8px', borderRadius: 7, background: 'rgba(2, 6, 23, 0.45)', border: `1px solid ${RANK_COLORS[i] ?? '#7f8ea3'}`, color: RANK_COLORS[i] ?? 'inherit', fontSize: 12 },
-                }, `${i === 0 ? '一选' : i === 1 ? '二选' : i === 2 ? '三选' : `${i + 1}选`} ${c.gtp} · ${fmtPct(c.winrate)} · ${fmtLead(c.scoreLead)}`))));
+              rows.push(h('div', { style: { fontSize: 11, opacity: 0.7, marginTop: 6 } },
+                pvIndex !== null
+                  ? `已显示第 ${pvIndex + 1} 选变化图（再点一次收起，或点其他选点切换）`
+                  : '点击下方选点查看对应变化图，再次点击收起'));
+              rows.push(h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 } },
+                ...candidateList.map((c, i) => {
+                  const active = pvIndex === i;
+                  const cColor = RANK_COLORS[i] ?? '#7f8ea3';
+                  return h('button', {
+                    key: c.gtp,
+                    type: 'button',
+                    'aria-pressed': active,
+                    onClick: () => setPvIndex((cur) => (cur === i ? null : i)),
+                    style: {
+                      padding: '6px 9px', borderRadius: 7, cursor: 'pointer', fontSize: 12,
+                      background: active ? THEME_TOKENS.accentBg : 'rgba(2, 6, 23, 0.45)',
+                      border: `${active ? '1.5px' : '1px'} solid ${cColor}`,
+                      color: cColor,
+                      fontWeight: active ? 700 : 500,
+                    },
+                  }, `${i === 0 ? '一选' : i === 1 ? '二选' : i === 2 ? '三选' : `${i + 1}选`} ${c.gtp} · ${fmtPct(c.winrate)} · ${fmtLead(c.scoreLead)}`);
+                })));
             }
             parts.push(h('div', { style: { ...glassCard, marginTop: 10 } }, ...rows));
           }
@@ -595,24 +682,59 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   : null)
             : null;
 
-          const players = resolvePlayers(snap.info);
+          const players = resolvePlayers(snap.info, matchMeta);
           const totalMoves = Math.max(0, snap.line.length - 1);
-          const resultText = formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves);
+          const resultText = matchMeta.result || formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves);
           const metaSub = [
             snap.info.rules,
             `贴 ${snap.info.komi}`,
             snap.info.date ? snap.info.date.trim() : '',
           ].filter(Boolean).join(' · ');
-          const matchHeader = h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8, padding: '7px 10px', fontSize: 12 } },
-            h('div', { style: { minWidth: 0 } },
-              h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `● ${players.black}`),
-              h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankBlack || snap.info.extra?.BR?.[0], snap.captures.B))),
-            h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.85 } },
-              h('div', { style: { fontWeight: 600, color: THEME_TOKENS.accentBright } }, resultText),
-              h('div', { style: { fontSize: 10, opacity: 0.78 } }, metaSub)),
-            h('div', { style: { textAlign: 'right', minWidth: 0 } },
-              h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${players.white} ○`),
-              h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankWhite || snap.info.extra?.WR?.[0], snap.captures.W))));
+          const matchHeader = h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: '7px 10px', fontSize: 12 } },
+            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8 } },
+              h('div', { style: { minWidth: 0 } },
+                h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `● ${players.black}`),
+                h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankBlack || snap.info.extra?.BR?.[0], snap.captures.B))),
+              h('div', { style: { textAlign: 'center', fontSize: 11, opacity: 0.88 } },
+                h('div', { style: { fontWeight: 600, color: THEME_TOKENS.accentBright, display: 'inline-flex', alignItems: 'center', gap: 4 } },
+                  resultText,
+                  h('button', {
+                    type: 'button',
+                    title: '编辑对局双方与结果',
+                    onClick: () => {
+                      setEditBlack(players.black === '黑方' ? '' : players.black);
+                      setEditWhite(players.white === '白方' ? '' : players.white);
+                      setEditResult(resultText === '对局结果未标' || resultText === '进行中' ? '' : resultText);
+                      setEditingMatch((v) => !v);
+                    },
+                    style: { border: 0, background: 'transparent', color: 'inherit', opacity: 0.7, cursor: 'pointer', fontSize: 11, padding: '0 2px' },
+                  }, '✎')),
+                h('div', { style: { fontSize: 10, opacity: 0.78 } }, metaSub)),
+              h('div', { style: { textAlign: 'right', minWidth: 0 } },
+                h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${players.white} ○`),
+                h('div', { style: { fontSize: 10, opacity: 0.72 } }, formatRankAndCaptures(snap.info.rankWhite || snap.info.extra?.WR?.[0], snap.captures.W)))),
+            editingMatch
+              ? h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: THEME_TOKENS.borderSubtle } },
+                  h('input', {
+                    value: editBlack, placeholder: '黑方昵称',
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditBlack(e.target.value),
+                    style: { flex: '1 1 85px', minHeight: 32, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 8px', fontSize: 11 },
+                  }),
+                  h('input', {
+                    value: editWhite, placeholder: '白方昵称',
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditWhite(e.target.value),
+                    style: { flex: '1 1 85px', minHeight: 32, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 8px', fontSize: 11 },
+                  }),
+                  h('input', {
+                    value: editResult, placeholder: '结果（如 黑中盘胜）',
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditResult(e.target.value),
+                    style: { flex: '1 1 110px', minHeight: 32, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 8px', fontSize: 11 },
+                  }),
+                  h('button', {
+                    type: 'button', style: { ...primaryButton, minHeight: 32, padding: '0 10px', fontSize: 11 },
+                    onClick: () => void applyMatchMeta(),
+                  }, '确定'))
+              : null);
 
           return h('div', {
             style: isDesktop
@@ -636,23 +758,50 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               className: 'gosoul-board',
               onClick: playAt,
               style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-              dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
+              dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex)) },
             }),
 
-            h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: 8 } },
-              h('button', { type: 'button', onClick: () => navigate('start'), style: miniButton }, '⏮'),
-              h('button', { type: 'button', onClick: () => navigate('prev'), style: miniButton }, '上一手'),
-              h('button', { type: 'button', onClick: () => navigate('next'), style: miniButton }, '下一手'),
-              h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
-              h('span', { style: { flex: 1 } }),
-              quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
+            h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px' } },
+              h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.85, flexShrink: 0 } }, '全局'),
+              h('input', {
+                type: 'range', min: 0, max: totalMoves, value: snap.moveNumber, disabled: totalMoves === 0,
+                onChange: (e: React.ChangeEvent<HTMLInputElement>) => jumpToTurn(Number(e.target.value)),
+                style: { flex: 1, minWidth: 80, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
+              }),
+              h('span', { style: { fontSize: 12, opacity: 0.85, flexShrink: 0, fontVariantNumeric: 'tabular-nums' } }, `第${snap.moveNumber}/${totalMoves}手`),
+              h('button', {
+                type: 'button', onClick: () => navigate('prev'), disabled: snap.moveNumber <= 0, 'aria-label': '上一手',
+                style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
+              }, '‹'),
+              h('button', {
+                type: 'button', onClick: () => navigate('next'), disabled: snap.moveNumber >= totalMoves, 'aria-label': '下一手',
+                style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
+              }, '›'),
+              quality ? h('span', { style: { fontSize: 11, color: quality.color, fontWeight: 600, flexShrink: 0 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · -${quality.loss.toFixed(1)}`}`) : null),
 
             h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-              h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已回到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '回到 0 手'),
               h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
-              h('button', { type: 'button', onClick: () => fileRef.current?.click(), style: miniButton }, '导入 SGF'),
               h('button', { type: 'button', onClick: () => void exportSgfFile(), style: miniButton }, '导出 SGF'),
-              h('button', { type: 'button', onClick: () => void saveToLibrary(), style: primaryButton }, '保存棋谱'))),
+              h('button', {
+                type: 'button',
+                onClick: () => {
+                  const defaultName = matchMeta.title || `${players.black} vs ${players.white}`;
+                  setSaveNameDraft(defaultName);
+                  setSavePromptOpen((v) => !v);
+                },
+                style: primaryButton,
+              }, '保存棋谱')),
+            savePromptOpen
+              ? h('div', { style: { ...glassCard, display: 'flex', gap: 6, alignItems: 'center', padding: 8 } },
+                  h('input', {
+                    value: saveNameDraft,
+                    placeholder: '输入自定义棋谱昵称…',
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSaveNameDraft(e.target.value),
+                    style: { flex: 1, minHeight: 36, borderRadius: 7, border: `1px solid ${THEME_TOKENS.accent}`, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 10px', fontSize: 12 },
+                  }),
+                  h('button', { type: 'button', onClick: () => void saveToLibrary(saveNameDraft), style: { ...primaryButton, minHeight: 36, fontSize: 12 } }, '确认保存'),
+                  h('button', { type: 'button', onClick: () => setSavePromptOpen(false), style: { ...miniButton, minHeight: 36, fontSize: 12 } }, '取消'))
+              : null),
 
           // 右侧 / 下方控制台
           h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
@@ -680,24 +829,26 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const renderActivePage = () => {
           if (page === 'home') {
             return h(HomePage, {
-              h, snap, engine, deployStatus: deploy,
+              h, snap,
+              displayPlayers: snap ? resolvePlayers(snap.info, matchMeta) : undefined,
+              engine, deployStatus: deploy,
               recentReport: reportResult ? { payload: reportResult.payload, gameId: reportResult.report.gameId } : null,
               libraryCount: libEntries.length,
               onGoReview: () => setPage('review'),
               onGoLibrary: () => setPage('library'),
               onGoMine: () => setPage('mine'),
               onNewGame: () => void newGame(),
-              onImportClick: () => fileRef.current?.click(),
             });
           }
           if (page === 'library') {
             return h(LibraryPage, {
-              h, entries: libEntries, busyId: libBusy,
+              React, h, entries: libEntries, aliases: libAliases, busyId: libBusy,
               query: libQuery, sourceFilter: libSource, sortBy: libSort,
               onQueryChange: setLibQuery, onSourceFilterChange: setLibSource, onSortByChange: setLibSort,
               onRefresh: () => void refreshLibrary(),
               onImportClick: () => fileRef.current?.click(),
               onOpen: (id, name) => void openFromLibrary(id, name),
+              onRename: (id, name) => void renameLibraryEntry(id, name),
               onDelete: (id, name) => void deleteFromLibrary(id, name),
             });
           }
@@ -712,9 +863,6 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onDeployInstall: () => void installDeploy(),
               onRefreshDeploy: () => void refreshDeploy(),
               onUiModeChange: switchUiMode,
-              onGoLibrary: () => setPage('library'),
-              onImportClick: () => fileRef.current?.click(),
-              onExportClick: () => void exportSgfFile(),
             });
           }
           return renderReviewPage();

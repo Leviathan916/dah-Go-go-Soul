@@ -25,6 +25,10 @@ test('rpc: library save/list/load/delete', async () => {
     assert.equal(saved.name, '测试');
     const listed = await client.call<{ entries: Array<{ id: string }> }>('libraryList');
     assert.equal(listed.entries[0]!.id, saved.id);
+    const renamed = await client.call<{ name: string }>('libraryRename', { id: saved.id, name: '新昵称' });
+    assert.equal(renamed.name, '新昵称');
+    const listedAfterRename = await client.call<{ entries: Array<{ name: string }> }>('libraryList');
+    assert.equal(listedAfterRename.entries[0]!.name, '新昵称');
     const loaded = await client.call<{ sgf: string }>('libraryLoad', { id: saved.id });
     assert.equal(loaded.sgf, SGF);
     await client.call('libraryDelete', { id: saved.id });

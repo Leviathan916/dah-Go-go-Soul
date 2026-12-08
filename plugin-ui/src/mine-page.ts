@@ -18,9 +18,6 @@ export interface MinePageProps {
   onDeployInstall: () => void;
   onRefreshDeploy: () => void;
   onUiModeChange: (m: 'mobile' | 'desktop') => void;
-  onGoLibrary: () => void;
-  onImportClick: () => void;
-  onExportClick: () => void;
 }
 
 export function MinePage(props: MinePageProps) {
@@ -74,16 +71,12 @@ export function MinePage(props: MinePageProps) {
         h('button', { type: 'button', style: primaryButton, disabled: !dirty, onClick: props.onApplyRules }, '应用设置'),
         h('button', { type: 'button', style: miniButton, onClick: props.onResetRules }, '还原'))),
 
-    // 4. 界面布局与数据管理
+    // 4. 界面布局
     h('div', { style: glassCard },
-      h('strong', { style: { fontSize: 14, display: 'block', marginBottom: 8 } }, '界面布局与数据'),
-      h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
-        h('button', { type: 'button', style: uiMode === 'mobile' ? primaryButton : miniButton, onClick: () => props.onUiModeChange('mobile') }, '移动单栏'),
-        h('button', { type: 'button', style: uiMode === 'desktop' ? primaryButton : miniButton, onClick: () => props.onUiModeChange('desktop') }, '桌面双栏')),
+      h('strong', { style: { fontSize: 14, display: 'block', marginBottom: 8 } }, '界面布局模式'),
       h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-        h('button', { type: 'button', style: miniButton, onClick: props.onGoLibrary }, '打开棋谱库'),
-        h('button', { type: 'button', style: miniButton, onClick: props.onImportClick }, '导入 SGF'),
-        h('button', { type: 'button', style: miniButton, onClick: props.onExportClick }, '导出 SGF'))),
+        h('button', { type: 'button', style: uiMode === 'mobile' ? primaryButton : miniButton, onClick: () => props.onUiModeChange('mobile') }, '移动单栏'),
+        h('button', { type: 'button', style: uiMode === 'desktop' ? primaryButton : miniButton, onClick: () => props.onUiModeChange('desktop') }, '桌面双栏'))),
 
     // 5. 实验性说明
     h('div', { style: { ...glassCard, fontSize: 12, opacity: 0.72, lineHeight: 1.55 } },

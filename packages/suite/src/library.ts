@@ -161,6 +161,22 @@ export class GameLibrary {
     return target;
   }
 
+  async rename(id: string, nextName: unknown): Promise<LibraryEntry> {
+    this.assertId(id);
+    try {
+      const entry = JSON.parse(await fs.readFile(this.file(id, 'json'), 'utf8')) as LibraryEntry;
+      entry.name = safeName(nextName);
+      const tmp = `${this.file(id, 'json')}.tmp`;
+      await fs.writeFile(tmp, `${JSON.stringify(entry, null, 2)}\n`, 'utf8');
+      await fs.rename(tmp, this.file(id, 'json'));
+      return entry;
+    } catch (e) {
+      if (e instanceof LibraryError) throw e;
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new LibraryError('NOT_FOUND', '棋谱不存在');
+      throw new LibraryError('IO_ERROR', '重命名棋谱失败');
+    }
+  }
+
   async delete(id: string): Promise<void> {
     this.assertId(id);
     try {

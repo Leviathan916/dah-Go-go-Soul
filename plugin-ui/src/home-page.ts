@@ -6,6 +6,7 @@ import { ENGINE_LABEL, ENGINE_TONE, glassCard, miniButton, primaryButton, subCar
 export interface HomePageProps {
   h: typeof import('react').createElement;
   snap: GameSnapshot | null;
+  displayPlayers?: { black: string; white: string };
   engine?: EngineStatusView;
   deployStatus?: { status: string; message: string; version?: string } | null;
   recentReport: { payload: ReviewUiReportPayload; gameId: string } | null;
@@ -14,12 +15,13 @@ export interface HomePageProps {
   onGoLibrary: () => void;
   onGoMine: () => void;
   onNewGame: () => void;
-  onImportClick: () => void;
 }
 
 export function HomePage(props: HomePageProps) {
-  const { h, snap, engine, deployStatus, recentReport, libraryCount } = props;
+  const { h, snap, displayPlayers, engine, deployStatus, recentReport, libraryCount } = props;
   const engineState = engine?.state ?? 'stopped';
+  const blackName = displayPlayers?.black || snap?.info.playerBlack || '黑方';
+  const whiteName = displayPlayers?.white || snap?.info.playerWhite || '白方';
 
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
     // 1. 继续上次 / 当前棋局卡片
@@ -30,17 +32,16 @@ export function HomePage(props: HomePageProps) {
       snap
         ? h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
             h('div', { style: { fontSize: 13, lineHeight: 1.5 } },
-              h('div', { style: { fontWeight: 600 } }, `${snap.info.playerBlack || '黑方'} vs ${snap.info.playerWhite || '白方'}`),
+              h('div', { style: { fontWeight: 600 } }, `${blackName} vs ${whiteName}`),
               h('div', { style: { fontSize: 12, opacity: 0.72 } }, `当前第 ${snap.moveNumber} 手 · 主线共 ${Math.max(0, snap.line.length - 1)} 手`)),
             h('button', { type: 'button', style: primaryButton, onClick: props.onGoReview }, '继续复盘 / 研究'))
         : h('div', { style: { fontSize: 13, opacity: 0.7 } }, '正在同步当前棋局…')),
 
-    // 2. 快速开始
+    // 2. 快速开始（精简：导入 SGF 统一归口到「棋谱库」）
     h('div', { style: glassCard },
       h('strong', { style: { fontSize: 14, display: 'block', marginBottom: 8 } }, '快速开始'),
-      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 } },
+      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 } },
         h('button', { type: 'button', style: miniButton, onClick: props.onNewGame }, '新建棋局'),
-        h('button', { type: 'button', style: miniButton, onClick: props.onImportClick }, '导入 SGF'),
         h('button', { type: 'button', style: miniButton, onClick: props.onGoLibrary }, `棋谱库 (${libraryCount})`))),
 
     // 3. 引擎与部署状态卡

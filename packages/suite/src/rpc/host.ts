@@ -195,6 +195,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'librarySave': return await this.librarySave(request.requestId, payload as unknown as { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number });
         case 'libraryLoad': return await this.libraryLoad(request.requestId, payload as unknown as { id: string });
         case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
+        case 'libraryRename': return await this.libraryRename(request.requestId, payload as unknown as { id: string; name: string });
         case 'libraryOpen': return await this.libraryOpen(request.requestId, payload as unknown as LibraryOpenPayload);
         case 'deployStatus': return await this.deployStatus(request.requestId);
         case 'deployInstall': return await this.deployInstall(request.requestId);
@@ -428,7 +429,7 @@ export class GoRpcHost implements RpcPollHostLike {
 
   private setInfo(requestId: string, payload: SetInfoPayload): GoRpcResponse {
     if (!payload || typeof payload !== 'object') return fail(requestId, 'BAD_REQUEST', '设置内容必填');
-    const patch: { komi?: number; rules?: string } = {};
+    const patch: Partial<Omit<GameInfo, 'size'>> = {};
     if (payload.komi !== undefined) {
       const komi = payload.komi;
       if (typeof komi !== 'number' || !Number.isFinite(komi) || komi < -100 || komi > 100) {
@@ -446,7 +447,13 @@ export class GoRpcHost implements RpcPollHostLike {
         return fail(requestId, 'RULES_UNSUPPORTED', error instanceof Error ? error.message : String(error));
       }
     }
-    if (patch.komi === undefined && patch.rules === undefined) {
+    for (const field of ['playerBlack', 'playerWhite', 'result', 'name', 'date', 'event'] as const) {
+      const value = payload[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'string' || value.length > 200) return fail(requestId, 'BAD_REQUEST', `${field} 必须是不超过 200 字的字符串`);
+      patch[field] = value;
+    }
+    if (Object.keys(patch).length === 0) {
       return fail(requestId, 'BAD_REQUEST', '没有要应用的棋局设置');
     }
     this.live?.cancelAnalysis();
@@ -617,6 +624,13 @@ export class GoRpcHost implements RpcPollHostLike {
   private async libraryLoad(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     try { return ok(requestId, await this.library.load(payload?.id)); }
+    catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async libraryRename(requestId: string, payload: { id: string; name: string }): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    if (!payload || typeof payload.id !== 'string' || typeof payload.name !== 'string') return fail(requestId, 'BAD_REQUEST', 'id/name 必填');
+    try { return ok(requestId, await this.library.rename(payload.id, payload.name)); }
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 

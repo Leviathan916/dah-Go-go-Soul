@@ -86,6 +86,22 @@ test('rpc: cancel propagates to the engine and prevents a late cache write', asy
   }
 });
 
+test('rpc: setInfo persists player names and result for SGF export', async () => {
+  const { game, engine, host, client } = await setup();
+  try {
+    const result = await client.call<{ info: { playerBlack: string; playerWhite: string; result: string } }>('setInfo', {
+      playerBlack: '柯洁', playerWhite: '李东方', result: 'B+R',
+    });
+    assert.equal(result.info.playerBlack, '柯洁');
+    assert.equal(result.info.playerWhite, '李东方');
+    assert.equal(result.info.result, 'B+R');
+    const exported = await client.call<{ sgf: string }>('exportSgf');
+    assert.match(exported.sgf, /PB\[柯洁\]/);
+    assert.match(exported.sgf, /RE\[B\+R\]/);
+    assert.equal(game.info.playerBlack, '柯洁');
+  } finally { client.close(); host.close(); await engine.stop(); }
+});
+
 test('rpc: duplicate request ids are rejected', async () => {
   const { engine, host, transport } = await setup();
   try {

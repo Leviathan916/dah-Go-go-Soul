@@ -39,6 +39,7 @@ export type GoRpcMethod =
   | 'librarySave'
   | 'libraryLoad'
   | 'libraryDelete'
+  | 'libraryRename'
   | 'libraryOpen'
   | 'deployStatus'
   | 'deployInstall';
@@ -96,7 +97,16 @@ export interface SyncPayload extends SnapshotPayload {
   engine: EngineStatusPayload;
 }
 
-export interface SetInfoPayload { komi?: number; rules?: string }
+export interface SetInfoPayload {
+  komi?: number;
+  rules?: string;
+  playerBlack?: string;
+  playerWhite?: string;
+  result?: string;
+  name?: string;
+  date?: string;
+  event?: string;
+}
 
 export interface SetInfoResult extends SnapshotPayload {
   /** 生效之后的棋局信息 */
@@ -167,6 +177,7 @@ export interface ReviewPayload {
 
 export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }
 export interface LibraryIdPayload { id: string }
+export interface LibraryRenamePayload { id: string; name: string }
 export interface LibraryEntryPayload {
   id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; mainlineCount?: number; boardSize: number; black: string; white: string; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>;
   cursorMoveNumber?: number;
