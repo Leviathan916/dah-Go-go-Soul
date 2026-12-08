@@ -39,5 +39,23 @@
     "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
   "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
-  "license": "MIT"
+  "license": "MIT",
+  "main": "plugin-host/index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./plugin-host/cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./plugin-host/index.js",
+    "./client": "./plugin-ui/client.js"
+  },
+  "files": [
+    "plugin-host/index.js",
+    "plugin-host/cordis.patch.yml",
+    "plugin-host/icon.svg",
+    "plugin-host/locale",
+    "plugin-host/docs",
+    "plugin-ui/client.js"
+  ]
 }

@@ -1,5 +1,7 @@
 # 棋魂 · dah-Go-go Soul
 
+> This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+>
 > GitHub 仓库：`dah-Go-go-Soul`（正式名）；包名与代码中的 `@gosoul/*` 保留为历史命名空间，不影响使用。
 
 [![CI](https://github.com/Leviathan916/dah-Go-go-soul/actions/workflows/ci.yml/badge.svg)](https://github.com/Leviathan916/dah-Go-go-soul/actions/workflows/ci.yml)
@@ -45,8 +47,15 @@
 
 > ⚠️ **仓库不内置已验证的公网 KataGo/模型下载清单。** 安装器本身支持 `local` 与 `http(s)` 资源、SHA-256 与自检；「我的」页的一键部署使用配置里指定的本地 KataGo/模型源。未配置资源时，分析类工具会明确返回 `ENGINE_NOT_READY`，不会假装下载成功。
 
-### 安装
+### 安装（DSH 社区版）
 
+```bash
+dsh plugin --profile web add github:Leviathan916/dah-Go-go-Soul
+```
+
+这会把宿主插件装进当前 profile；Web UI 可选，Release 里有单独离线包。安装后重启 DSH。
+
+### 安装
 ```bash
 git clone https://github.com/Leviathan916/dah-Go-go-Soul.git
 cd dah-Go-go-Soul
