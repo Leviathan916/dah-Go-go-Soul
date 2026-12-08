@@ -14,6 +14,7 @@ export interface LibraryEntry {
   createdAt: string;
   size: number;
   moveCount: number;
+  mainlineCount?: number;
   boardSize: number;
   black: string;
   white: string;
@@ -92,7 +93,12 @@ export class GameLibrary {
       source: safeSource(payload.source),
       createdAt: new Date().toISOString(),
       size: Buffer.byteLength(sgf, 'utf8'),
-      moveCount: game.lineThrough().length - 1,
+      moveCount: (() => {
+        const count = (node: { move: unknown; children: Array<typeof node> }): number =>
+          (node.move ? 1 : 0) + node.children.reduce((sum, child) => sum + count(child), 0);
+        return count(game.getSnapshot().tree);
+      })(),
+      mainlineCount: game.lineThrough().length - 1,
       boardSize: game.info.size.w,
       black: game.info.playerBlack,
       white: game.info.playerWhite,

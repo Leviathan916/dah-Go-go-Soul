@@ -286,6 +286,14 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           return () => clearTimeout(timer);
         }, [snap?.currentId]);
 
+        const newGame = async (): Promise<void> => {
+          if (!snap) return;
+          if (typeof window !== 'undefined' && !window.confirm('新建空棋局会清空当前变化树，确定？')) return;
+          const blank = `(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[${snap.info.komi}]RU[${snap.info.rules}])`;
+          const result = await call('loadSgf', { sgf: blank });
+          if (result) { requestedRef.current = ''; setMessage('已新建空棋局'); }
+        };
+
         const saveToLibrary = async (): Promise<void> => {
           if (!snap || !rpcRef.current) return;
           const exported = await call<{ sgf: string }>('exportSgf');
@@ -452,7 +460,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
                   h('span', { style: { flex: 1 } }),
                   h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.moveNumber} 手 · ${turn}方`),
-                  h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已重置到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '重置棋盘'),
+                  h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已回到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '回到 0 手'),
+                  h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
                   h('button', { type: 'button', onClick: () => void saveToLibrary(), style: miniButton }, '保存棋谱'),
                   quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
 
