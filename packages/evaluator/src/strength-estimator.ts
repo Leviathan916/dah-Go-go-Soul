@@ -8,6 +8,7 @@ import type {
 } from './types';
 
 export const MIN_EFFECTIVE_MOVES_FOR_STRENGTH = 30;
+export const MIN_CALIBRATION_SAMPLES = 30;
 
 const DEFAULT_EXPERIMENTAL_BUCKETS: StrengthCalibrationBucket[] = [
   { rankRange: '业余 6段 – 职业初段', maxAvgScoreLoss: 0.7, minGoodRate: 0.75, sampleCount: 0 },
@@ -26,10 +27,11 @@ export function calibrateStrengthProfile(
   corpusName: string,
   samples: CalibrationSample[],
   calibratedAt = Date.now(),
+  minSamples = MIN_CALIBRATION_SAMPLES,
 ): StrengthCalibrationProfile {
   const valid = samples.filter((s) => s.effectiveMoves >= MIN_EFFECTIVE_MOVES_FOR_STRENGTH && Number.isFinite(s.avgScoreLoss));
-  if (valid.length === 0) {
-    throw new Error('校准失败：没有满足 >= 30 手有效局面的真实对局样本');
+  if (valid.length < minSamples) {
+    throw new Error(`校准失败：有效样本 ${valid.length} 个，低于最低要求 ${minSamples} 个（不要用玩具样本生成“已校准”档案）`);
   }
 
   const byRank = new Map<string, CalibrationSample[]>();
