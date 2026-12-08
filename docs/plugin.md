@@ -35,7 +35,7 @@
 
 ## 一键部署
 
-安装器支持 `local` 与 `http(s)` 资源，并做 SHA-256、配置生成与引擎自检。当前两条可用路径：
+安装器支持 `local` 与 `http(s)` 资源，并做 SHA-256、配置生成与引擎自检。宿主 App 的「配置终端」另有一键下载 KataGo 的入口，属于 App 侧能力；本仓库不否定、不冒充它。当前两条仓库内路径：
 
 - 配置终端/脚本：`./scripts/install-katago-local.sh`，从本机 KataGo 与模型生成 Manifest 并安装；
 - CLI 联网：准备带真实 URL/size/sha256/license 的 Manifest，执行

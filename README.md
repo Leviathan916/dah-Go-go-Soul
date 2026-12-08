@@ -133,6 +133,8 @@ curl -s http://127.0.0.1:34102/health
 
 安装器支持本地资产与 `http(s)` Manifest 两种来源；下载、Range 续传、SHA-256、配置生成、引擎自检与注册都在 `@gosoul/deploy` 内完成。
 
+> 补充：Tdsh/DSH 的「配置终端」里另有一键下载 KataGo 的入口，属于 App 侧能力；本仓库不否定、也不冒充该入口。本仓库提供的是可审计的 local/http(s) Manifest 安装器。
+
 本仓库包含独立的 KataGo 部署系统（`@gosoul/deploy`），负责平台检测、Manifest、下载/校验、安装、配置生成、自检与注册。
 
 ### 本机资产一键安装（配置终端/脚本）
