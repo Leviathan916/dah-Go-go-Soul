@@ -102,6 +102,20 @@ test('rpc: setInfo persists player names and result for SGF export', async () =>
   } finally { client.close(); host.close(); await engine.stop(); }
 });
 
+test('rpc: promoteVariation makes the selected child the main line', async () => {
+  const { engine } = await setup();
+  const game = Game.fromSgf('(;GM[1]SZ[19](;B[pd];W[dd])(;B[dp];W[pq]))');
+  const coach = createGoCoachTools({ game, engine });
+  const host = createGoRpcHost({ game, engine, coach });
+  const client = new GoRpcClient(createMemoryTransport(host));
+  try {
+    const branch = game.getSnapshot().tree.children[1]!;
+    const res = await client.call<{ snapshot: { tree: { children: Array<{ id: string }> } } }>('promoteVariation', { nodeId: branch.id });
+    assert.equal(res.snapshot.tree.children[0]!.id, branch.id);
+    assert.equal(game.getSnapshot().tree.children[0]!.id, branch.id);
+  } finally { client.close(); host.close(); await engine.stop(); }
+});
+
 test('rpc: duplicate request ids are rejected', async () => {
   const { engine, host, transport } = await setup();
   try {

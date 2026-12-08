@@ -180,6 +180,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'loadSgf': return this.loadSgf(request.requestId, payload as unknown as LoadSgfPayload);
         case 'setName': return this.setName(request.requestId, payload as unknown as SetNamePayload);
         case 'deleteNode': return this.deleteNode(request.requestId, payload as unknown as DeleteNodePayload);
+        case 'promoteVariation': return this.promoteVariation(request.requestId, payload as unknown as { nodeId: string });
         case 'exportSgf': return ok(request.requestId, { sgf: this.game.toSgf() } satisfies ExportSgfPayload);
         case 'analyze': return await this.analyze(request.requestId, payload as unknown as AnalyzePayload);
         case 'cancel': return this.cancel(payload as unknown as CancelPayload);
@@ -438,6 +439,14 @@ export class GoRpcHost implements RpcPollHostLike {
     const count = this.controllers.size;
     this.cancelAllInFlight();
     return ok(requestId, { cancelled: true, count });
+  }
+
+  private promoteVariation(requestId: string, payload: { nodeId: string }): GoRpcResponse {
+    if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
+    if (!this.game.promoteVariation(payload.nodeId)) return fail(requestId, 'MAINLINE', '该分支不存在或已经是主线');
+    const next = this.snapshotPayload();
+    this.emit('snapshot', next);
+    return ok(requestId, next);
   }
 
   private setInfo(requestId: string, payload: SetInfoPayload): GoRpcResponse {

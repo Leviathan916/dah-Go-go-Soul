@@ -21,6 +21,7 @@ export type GoRpcMethod =
   | 'exportSgf'
   | 'setName'
   | 'deleteNode'
+  | 'promoteVariation'
   | 'analyze'
   | 'cancel'
   | 'cancelAll'

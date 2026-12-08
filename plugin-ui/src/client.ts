@@ -6,7 +6,7 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, parseKomi, renderBoardSvg,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, parseKomi, renderBoardSvg, isBranchRoute, nearestTrunkNode,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import type { Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
@@ -360,6 +360,18 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (entry) { game.selectNode(entry.id); setMessage(`已跳转到第 ${turn} 手`); }
         };
 
+        const promoteVariation = async (nodeId: string): Promise<void> => {
+          const result = await call('promoteVariation', { nodeId });
+          if (result) { setMessage('已将该分支设为主线'); setPvIndex(null); }
+        };
+
+        const returnToTrunk = (): void => {
+          if (!snap || !gameRef.current) return;
+          const target = nearestTrunkNode(snap);
+          if (target) gameRef.current.selectNode(target);
+          setMessage('已回到主干');
+        };
+
         const playAt = (event: React.MouseEvent<HTMLDivElement>): void => {
           if (!snap || !MODE_BEHAVIOR[mode].allowPlay) return;
           const target = (event.target as Element).closest?.('[data-x]') as HTMLElement | null;
@@ -662,10 +674,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 snap.variations.length > 0
                   ? h('div', { style: { borderTop: THEME_TOKENS.borderSubtle, paddingTop: 8, marginTop: 4 } },
                       h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 4 } }, '后续分支'),
-                      ...snap.variations.map((v, idx) => h('button', {
-                        key: v.id, type: 'button', onClick: () => gameRef.current?.selectNode(v.id),
-                        style: { ...miniButton, width: '100%', minHeight: 32, textAlign: 'left', marginBottom: 4, fontSize: 11 },
-                      }, v.name || `分支 ${String.fromCharCode(65 + idx)}`)))
+                      ...snap.variations.map((v, idx) => h('div', { key: v.id, style: { display: 'flex', gap: 4, marginBottom: 4 } },
+                        h('button', {
+                          type: 'button', onClick: () => gameRef.current?.selectNode(v.id),
+                          style: { ...miniButton, flex: 1, minHeight: 32, textAlign: 'left', fontSize: 11 },
+                        }, v.name || `分支 ${String.fromCharCode(65 + idx)}`),
+                        h('button', {
+                          type: 'button', title: '设为主线',
+                          onClick: () => void promoteVariation(v.id),
+                          style: { ...miniButton, minHeight: 32, padding: '0 7px', fontSize: 11 },
+                        }, '主线'))))
                   : null)
             : null;
 
@@ -935,9 +953,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               h('span', { style: { fontSize: 10, opacity: 0.6 } }, 'GoSoul')),
             snap ? h('button', {
               type: 'button',
-              onClick: () => { navigate('start'); setPage('review'); setMessage('已回到主干起点'); },
+              onClick: () => { returnToTrunk(); setPage('review'); },
               style: { marginLeft: 6, padding: '3px 8px', borderRadius: 99, fontSize: 11, cursor: 'pointer', border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.4)', color: '#cbd5e1' },
-            }, mode === 'research' ? '研究中 · 回到主干' : (hasVariations ? '含分支 · 主干' : '主干')) : null,
+            }, isBranchRoute(snap) ? '研究中 · 回到主干' : (hasVariations ? '含分支 · 主干' : '主干')) : null,
             h('span', { style: { flex: 1 } }),
             h('span', { title: engine?.error ?? engineState, style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, opacity: 0.85 } },
               h('i', { style: { width: 8, height: 8, borderRadius: 4, background: ENGINE_TONE[engineState] } }),
