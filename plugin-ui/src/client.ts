@@ -695,7 +695,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
         const renderNotesTab = (): any => {
           const branches = snap ? listBranches(snap) : [];
+          const near = snap ? snap.line.slice(Math.max(0, snap.moveNumber - 5), Math.min(snap.line.length, snap.moveNumber + 10)) : [];
           return h('div', { style: { paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('div', { style: glassCard },
+              h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, `棋谱树（${Math.max(0, (snap?.line.length ?? 1) - 1)} 手）`),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 220, overflowY: 'auto' } },
+                ...near.map((nd) => h('button', {
+                  key: nd.id, type: 'button', onClick: () => gameRef.current?.selectNode(nd.id),
+                  style: {
+                    textAlign: 'left', padding: '4px 7px', borderRadius: 5, fontSize: 11, cursor: 'pointer',
+                    border: nd.id === snap?.currentId ? `1px solid ${THEME_TOKENS.accent}` : '1px solid transparent',
+                    background: nd.id === snap?.currentId ? THEME_TOKENS.accentBg : 'rgba(2,6,23,0.35)',
+                    color: nd.id === snap?.currentId ? THEME_TOKENS.accentBright : 'inherit',
+                  },
+                }, nd.moveNumber === 0 ? '开局（第 0 手）' : `第 ${nd.moveNumber} 手 · ${nd.move?.color === 'W' ? '白' : '黑'}`)))),
             h('div', { style: glassCard },
               h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '当前节点注释'),
               h('div', { style: { fontSize: 13, opacity: 0.8, lineHeight: 1.5 } }, snap?.comment ? snap.comment : '当前手暂无棋谱注释。')),
@@ -821,10 +834,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
           return h('div', {
             style: isDesktop
-              ? { display: 'grid', gridTemplateColumns: '210px minmax(0, 1fr) 390px', gap: 14, alignItems: 'start' }
+              ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 390px', gap: 14, alignItems: 'start' }
               : { display: 'flex', flexDirection: 'column', gap: 10 },
           },
-          leftTreePanel,
           // 棋盘主舞台
           h('div', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
             matchHeader,
@@ -920,7 +932,14 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               : null),
 
           // 右侧 / 下方控制台
-          h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+          h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, gap: 8 } },
+            isDesktop ? h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: 8, fontSize: 11 } },
+              h('div', null,
+                h('div', { style: { fontSize: 10, opacity: 0.55, marginBottom: 3 } }, '规则 / 贴目'),
+                h('div', { style: { fontWeight: 600 } }, `${snap.info.rules} · 贴 ${snap.info.komi}`)),
+              h('div', null,
+                h('div', { style: { fontSize: 10, opacity: 0.55, marginBottom: 3 } }, '引擎状态'),
+                h('div', { style: { fontWeight: 600 } }, `${ENGINE_LABEL[engineState]}${evaluation ? ` · ${evaluation.visits} visits` : ''}`))) : null,
             h('div', { style: { display: 'flex', borderBottom: THEME_TOKENS.border } },
               subTabBtn('analysis', '推荐', reviewTab, setReviewTab),
               subTabBtn('report', '复盘报告', reviewTab, setReviewTab),
@@ -1046,12 +1065,15 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           message ? h('div', { style: { marginBottom: 10, padding: '7px 10px', borderRadius: 8, background: 'rgba(232,196,121,0.14)', border: '1px solid rgba(232,196,121,0.35)', fontSize: 12, color: '#fde68a' } }, message) : null,
 
           isDesktop
-            ? h('div', { style: { display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 14, alignItems: 'start' } },
-                // 桌面端左侧导航 Rail
-                h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, position: 'sticky', top: 12 } },
+            ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+                // 桌面端顶部横向导航
+                h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 6, padding: 6, position: 'sticky', top: 10, zIndex: 8 } },
                   ...NAV_ITEMS.map((item) => h('button', {
                     key: item.id, type: 'button', onClick: () => setPage(item.id),
-                    style: { ...(page === item.id ? primaryButton : miniButton), textAlign: 'left', padding: '0 12px' },
+                    style: {
+                      ...(page === item.id ? primaryButton : miniButton),
+                      flex: 1, minHeight: 34, textAlign: 'center',
+                    },
                   }, item.label))),
                 h('div', { style: { minWidth: 0 } }, renderActivePage()))
             : renderActivePage()),

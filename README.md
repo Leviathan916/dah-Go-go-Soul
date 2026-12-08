@@ -230,5 +230,6 @@ KataGo、模型权重、第三方平台数据与 DSH 分别遵循各自许可证
 - 架构：[docs/architecture.md](docs/architecture.md)
 - 插件说明：[docs/plugin.md](docs/plugin.md)
 - 接口契约：[docs/contracts.md](docs/contracts.md)、[docs/ui-api.md](docs/ui-api.md)
+- 桌面设计：[docs/desktop-workbench.md](docs/desktop-workbench.md)
 - 路线图：[docs/roadmap.md](docs/roadmap.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
