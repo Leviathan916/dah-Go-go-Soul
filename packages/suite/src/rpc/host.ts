@@ -9,6 +9,7 @@ import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine
 import type { GoCoachTools } from '@gosoul/coach';
 import type { GameLibrary } from '../library';
 import type { DeployService } from '../deploy-service';
+import { ReviewReportError, ReviewReportService } from '../review-report';
 import {
   fail, ok, type GoRpcEvent, type GoRpcRequest, type GoRpcResponse, type RpcPollHostLike,
 } from '@gosoul/dsh-adapter';
@@ -18,6 +19,7 @@ import type {
   ExportSgfPayload, LiveOptionsView, LoadSgfPayload, NavigatePayload, PlayPayload, RequestAnalysisPayload,
   RequestAnalysisResult, ReviewPayload, SetAutoAnalyzePayload, SetInfoPayload, SetInfoResult,
   SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
+  ReviewReportPayload, CancelReviewReportPayload, ReviewReportResult,
 } from './protocol';
 
 /** 宿主实时分析控制器的结构（LiveAnalysisController 实现它；单测可传假实现） */
@@ -94,6 +96,7 @@ export class GoRpcHost implements RpcPollHostLike {
   private engineVersion = '';
   private readonly onState: (state: EngineState, previous: EngineState) => void;
   private readonly onLog: (level: 'info' | 'warn' | 'error', message: string) => void;
+  private readonly reviewReportService: ReviewReportService;
 
   constructor(options: GoRpcHostOptions) {
     this.game = options.game;
@@ -108,6 +111,12 @@ export class GoRpcHost implements RpcPollHostLike {
     this.deploy = options.deploy;
     this.maxEvents = options.maxEvents ?? 500;
     this.maxSeenRequests = options.maxSeenRequests ?? 2000;
+    this.reviewReportService = new ReviewReportService({
+      game: this.game,
+      engine: this.engine,
+      configHash: this.modelLabel ?? 'default',
+      getStamp: () => this.stamp(),
+    });
 
     this.onState = (state, previous) => {
       this.pushLog(state === 'failed' ? 'error' : 'info', `引擎状态 ${previous} → ${state}`);
@@ -169,6 +178,8 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'analyze': return await this.analyze(request.requestId, payload as unknown as AnalyzePayload);
         case 'cancel': return this.cancel(payload as unknown as CancelPayload);
         case 'review': return await this.review(request.requestId, payload as unknown as ReviewPayload);
+        case 'reviewReport': return await this.handleReviewReport(request.requestId, payload as unknown as ReviewReportPayload);
+        case 'cancelReviewReport': return this.handleCancelReviewReport(request.requestId, payload as unknown as CancelReviewReportPayload);
         case 'engineStatus': return ok(request.requestId, await this.statusFresh());
         case 'engineStart': return await this.engineAction(request.requestId, 'start');
         case 'engineStop': return await this.engineAction(request.requestId, 'stop');
@@ -196,6 +207,7 @@ export class GoRpcHost implements RpcPollHostLike {
     this.unsubscribeGame();
     this.engine.off('state', this.onState);
     this.engine.off('log', this.onLog);
+    this.reviewReportService.cancel();
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
     for (const waiter of this.waiters) { clearTimeout(waiter.timer); waiter.resolve(null); }
@@ -487,6 +499,49 @@ export class GoRpcHost implements RpcPollHostLike {
     this.live?.setOptions?.(this.liveOptions);
     this.emit('engineStatus', this.statusView());
     return ok(requestId, { ...this.liveOptions });
+  }
+
+  private async handleReviewReport(requestId: string, payload: ReviewReportPayload): Promise<GoRpcResponse> {
+    if (payload !== undefined && payload !== null && !isObj(payload)) {
+      return fail(requestId, 'BAD_REQUEST', 'payload 必须是对象');
+    }
+    const p = (payload ?? {}) as Record<string, unknown>;
+    if (p.targetNodeId !== undefined && typeof p.targetNodeId !== 'string') {
+      return fail(requestId, 'BAD_REQUEST', 'targetNodeId 必须是字符串');
+    }
+    if (p.maxVisits !== undefined && (typeof p.maxVisits !== 'number' || !Number.isFinite(p.maxVisits) || p.maxVisits < 1)) {
+      return fail(requestId, 'BAD_REQUEST', 'maxVisits 必须是正整数');
+    }
+    try {
+      const res = await this.reviewReportService.build({
+        requestId,
+        targetNodeId: typeof p.targetNodeId === 'string' ? p.targetNodeId : undefined,
+        maxVisits: typeof p.maxVisits === 'number' ? Math.round(p.maxVisits) : undefined,
+        onProgress: (p) => this.emit('reviewProgress', { requestId, ...p }),
+      });
+      const result: ReviewReportResult = { ...res, requestId };
+      return ok(requestId, result);
+    } catch (error) {
+      if (error instanceof ReviewReportError) {
+        return fail(requestId, error.code, error.message);
+      }
+      if (isCancelled(error)) {
+        return fail(requestId, 'CANCELLED', '复盘报告已取消');
+      }
+      return fail(requestId, 'ENGINE_ERROR', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private handleCancelReviewReport(requestId: string, payload: CancelReviewReportPayload): GoRpcResponse {
+    if (payload !== undefined && payload !== null && !isObj(payload)) {
+      return fail(requestId, 'BAD_REQUEST', 'payload 必须是对象');
+    }
+    const p = (payload ?? {}) as Record<string, unknown>;
+    if (p.targetRequestId !== undefined && typeof p.targetRequestId !== 'string') {
+      return fail(requestId, 'BAD_REQUEST', 'targetRequestId 必须是字符串');
+    }
+    const cancelled = this.reviewReportService.cancel(typeof p.targetRequestId === 'string' ? p.targetRequestId : undefined);
+    return ok(requestId, { cancelled });
   }
 
   private async review(requestId: string, payload: ReviewPayload): Promise<GoRpcResponse> {

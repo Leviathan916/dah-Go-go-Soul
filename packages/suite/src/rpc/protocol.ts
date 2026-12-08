@@ -7,6 +7,7 @@
 
 import type { Color, Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
 import type { EngineState } from '@gosoul/engine';
+import type { EvaluationReport, ReviewUiReportPayload } from '@gosoul/evaluator';
 import type { GoRpcEvent, GoRpcRequest, GoRpcResponse } from '@gosoul/dsh-adapter';
 
 export type { GoRpcEvent, GoRpcRequest, GoRpcResponse };
@@ -23,6 +24,8 @@ export type GoRpcMethod =
   | 'analyze'
   | 'cancel'
   | 'review'
+  | 'reviewReport'
+  | 'cancelReviewReport'
   | 'engineStatus'
   | 'engineStart'
   | 'engineStop'
@@ -171,3 +174,27 @@ export interface LibraryEntryPayload {
 export interface LibraryLoadResult { entry: LibraryEntryPayload; sgf: string }
 
 export interface DeployStatusPayload { status: string; task_id: string | null; version?: string; installDir?: string; executable?: string; modelPath?: string; error?: string; message: string }
+
+export interface ReviewReportPayload {
+  targetNodeId?: string;
+  maxVisits?: number;
+}
+
+export interface CancelReviewReportPayload {
+  targetRequestId?: string;
+}
+
+export interface ReviewReportResult {
+  report: EvaluationReport;
+  payload: ReviewUiReportPayload;
+  analysisRevision: number;
+  stamp: SnapshotStamp;
+  requestId: string;
+}
+
+export interface ReviewProgressEventPayload {
+  requestId: string;
+  phase: 'analysis' | 'supplement' | 'done';
+  done: number;
+  total: number;
+}

@@ -1,5 +1,13 @@
 export { GoGameService, type GameServiceOptions } from './game-service';
 export { LiveAnalysisController, DEFAULT_LIVE, type LiveOptions } from './live-analysis';
+export {
+  ReviewReportService,
+  ReviewReportError,
+  type ReviewReportErrorCode,
+  type ReviewReportServiceOptions,
+  type ReviewReportBuildOptions,
+  type ReviewReportBuildResult,
+} from './review-report';
 export { createGoSuite, type GoSuite, type SuiteOptions } from './suite';
 export { apply, name, inject, using, Config, plugin, type GoSuiteConfig, type WorkbenchService } from './plugin';
 
