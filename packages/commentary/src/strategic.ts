@@ -8,20 +8,24 @@ export interface StrategicAnalysis {
 }
 
 /**
- * 只根据 evidence 中真实存在的 ownership / 候选差异说客观话。
- * 没有 ownership 时不做“厚薄/死活/外势”结论。
+ * 将领地归属与候选差异翻译为棋友能理解的客观战略说明，避免输出原始浮点小数或调试术语。
  */
 export function analyzeStrategicContext(evidence: AnalysisEvidence): StrategicAnalysis {
   const notes: string[] = [];
   const limitations = [...evidence.limitations];
 
   if (evidence.ownershipSummary) {
-    const { localShift, globalBalance } = evidence.ownershipSummary;
-    notes.push(`局部归属变化 ${localShift >= 0 ? '+' : ''}${localShift.toFixed(3)}（正=更偏黑）。`);
-    notes.push(`全局归属均值变化 ${globalBalance >= 0 ? '+' : ''}${globalBalance.toFixed(3)}（正=更偏黑）。`);
-    notes.push('以上是 ownership 数值变化，不等于“实地/外势”或“厚薄”结论。');
+    const { localShift } = evidence.ownershipSummary;
+    const towardPlayer = evidence.player === 'B' ? localShift : -localShift;
+    if (towardPlayer >= 0.08) {
+      notes.push('局部实地归属明显向行棋方巩固。');
+    } else if (towardPlayer <= -0.08) {
+      notes.push('局部归属向对方倾斜，此处可能留有薄味或被利用空间。');
+    } else {
+      notes.push('局部领地归属变化不大，主要影响全局方向与后续选择。');
+    }
   } else {
-    limitations.push('未含 ownership，无法计算局部/全局领地变化；只保留候选对比。');
+    limitations.push('未含领地归属数据，战略对比仅基于候选变化。');
   }
 
   const before = evidence.before;
@@ -29,11 +33,15 @@ export function analyzeStrategicContext(evidence: AnalysisEvidence): StrategicAn
     const a = before.candidates[0]!;
     const b = before.candidates[1]!;
     const gap = Math.abs(a.scoreLeadBlack - b.scoreLeadBlack);
-    notes.push(`前二候选目差差 ${gap.toFixed(1)} 目（${a.gtp} / ${b.gtp}）。`);
+    if (gap <= 0.8) {
+      notes.push(`前两选（${a.gtp} 与 ${b.gtp}）目差仅差 ${gap.toFixed(1)} 目，均为可行下法。`);
+    } else {
+      notes.push(`一选 ${a.gtp} 明显优于次选 ${b.gtp}（约差 ${gap.toFixed(1)} 目）。`);
+    }
   }
 
-  // 绝不能仅凭 ownership 或目差判断死活。
-  const actual = gtpToPoint(evidence.actualMoveGtp, evidence.boardSize);
+  const boardSize = (evidence as { boardSize?: { w: number; h: number } }).boardSize ?? { w: 19, h: 19 };
+  const actual = gtpToPoint(evidence.actualMoveGtp, boardSize);
   if (actual === undefined) limitations.push('实战着法坐标无法解析，战略对照仅限候选数据。');
 
   return {

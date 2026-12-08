@@ -8,6 +8,10 @@ import {
   analyzeStrategicContext,
   extractAnalysisEvidence,
   validateCommentaryResult,
+  buildNaturalCommentaryPrompt,
+  renderNaturalFallback,
+  validateNaturalStyle,
+  type CommentaryDepth,
   type AnalysisEvidence,
   type CommentaryResult,
   type CommentaryTask,
@@ -21,6 +25,7 @@ export interface CommentaryExplainPayload {
   docEpoch?: number;
   fillMissing?: boolean;
   minVisits?: number;
+  depth?: CommentaryDepth;
 }
 
 export interface CommentaryExplainResult {
@@ -75,19 +80,22 @@ export class CommentaryServiceError extends Error {
   }
 }
 
-const resultShapeOk = (raw: unknown): raw is CommentaryResult => {
+interface NaturalAnswer {
+  observation: string;
+  reasoning: string;
+  alternative: string;
+  teachingPoint: string;
+  scope: 'local' | 'global';
+  limitations: string[];
+}
+
+const naturalAnswerShapeOk = (raw: unknown): raw is NaturalAnswer => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
   const r = raw as Record<string, unknown>;
-  const e = r.explanation as Record<string, unknown> | null;
-  const ref = r.evidenceRef as Record<string, unknown> | null;
-  return typeof r.gameId === 'string' && typeof r.nodeId === 'string'
-    && typeof r.moveNumber === 'number' && typeof r.analysisRevision === 'number'
-    && typeof r.actualMove === 'string' && (typeof r.recommendedMove === 'string' || r.recommendedMove === null)
-    && typeof r.topic === 'string' && typeof r.severity === 'string'
-    && typeof r.scope === 'string' && typeof r.confidence === 'string'
+  return ['observation', 'reasoning', 'alternative', 'teachingPoint'].every((k) => typeof r[k] === 'string')
+    && (r.scope === 'local' || r.scope === 'global')
     && Array.isArray(r.limitations)
-    && !!e && ['observation', 'reasoning', 'alternative', 'teachingPoint'].every((k) => typeof e[k] === 'string')
-    && !!ref && ref.source === 'KataGo' && typeof ref.visits === 'number' && typeof ref.analysisRevision === 'number';
+    && r.limitations.every((x) => typeof x === 'string');
 };
 
 /**
@@ -182,21 +190,6 @@ export class CommentaryService {
     }
   }
 
-  private promptForTask(task: CommentaryTask): string {
-    const visits = task.evidence.before?.visits ?? 0;
-    const evidenceRef = JSON.stringify({ source: 'KataGo', visits, analysisRevision: task.evidence.analysisRevision });
-    const recommended = task.evidence.recommendedMoveGtp ? JSON.stringify(task.evidence.recommendedMoveGtp) : 'null';
-    const template = `{"schemaVersion":1,"gameId":${JSON.stringify(task.evidence.gameId)},"nodeId":${JSON.stringify(task.evidence.nodeId)},"moveNumber":${task.evidence.moveNumber},"analysisRevision":${task.evidence.analysisRevision},"docEpoch":${task.evidence.docEpoch ?? 0},"topic":"MISTAKE","severity":"MISTAKE","actualMove":${JSON.stringify(task.evidence.actualMoveGtp)},"recommendedMove":${recommended},"evidenceRef":${evidenceRef},"explanation":{"observation":"...","reasoning":"...","alternative":"...","teachingPoint":"..."},"scope":"local","confidence":"MEDIUM","limitations":["..."]}`;
-    return [
-      '你是围棋讲解器。只能使用 task 中已有的 evidence/facts/inferences，不得新增胜率、目差、坐标、PV 或棋手信息。',
-      '只输出一个 JSON 对象，不要 Markdown、不要解释、不要代码围栏。evidenceRef 必须是对象，不能是字符串。',
-      '输出模板（字段必须齐全）：',
-      template,
-      '约束：scope 只能是 "local" 或 "global"；limitations 必须保留 task 的局限并追加“基于 KataGo 搜索估算，仅供参考，不代表绝对结论。”；evidenceRef.visits 必须等于 task.evidence.before.visits。',
-      `TASK:\n${JSON.stringify(task)}`,
-    ].join('\n');
-  }
-
   private expectedFor(evidence: AnalysisEvidence) {
     return {
       gameId: evidence.gameId,
@@ -211,6 +204,47 @@ export class CommentaryService {
     };
   }
 
+  private assembleResult(task: CommentaryTask, answer: NaturalAnswer): CommentaryResult {
+    const visits = task.evidence.before?.visits ?? 0;
+    return {
+      schemaVersion: 1,
+      gameId: task.evidence.gameId,
+      nodeId: task.evidence.nodeId,
+      moveNumber: task.evidence.moveNumber,
+      analysisRevision: task.evidence.analysisRevision,
+      ...(task.evidence.docEpoch !== undefined ? { docEpoch: task.evidence.docEpoch } : {}),
+      topic: task.topic,
+      severity: task.severity,
+      actualMove: task.evidence.actualMoveGtp,
+      recommendedMove: task.evidence.recommendedMoveGtp,
+      evidenceRef: { source: 'KataGo', visits, analysisRevision: task.evidence.analysisRevision },
+      explanation: {
+        observation: answer.observation,
+        reasoning: answer.reasoning,
+        alternative: answer.alternative,
+        teachingPoint: answer.teachingPoint,
+      },
+      scope: answer.scope,
+      confidence: task.confidence,
+      limitations: [...new Set([...task.limitations, ...answer.limitations, '基于 KataGo 搜索估算，仅供参考，不代表绝对结论。'])],
+    };
+  }
+
+  private fallbackResult(task: CommentaryTask, depth: CommentaryDepth): { result?: CommentaryResult; validation: EvidenceValidationResult } {
+    const f = renderNaturalFallback(task, depth);
+    const answer: NaturalAnswer = {
+      observation: f.observation,
+      reasoning: f.reasoning,
+      alternative: f.alternative,
+      teachingPoint: f.teachingPoint,
+      scope: 'local',
+      limitations: task.limitations,
+    };
+    const result = this.assembleResult(task, answer);
+    const validation = validateCommentaryResult(result, task.evidence, this.expectedFor(task.evidence));
+    return validation.valid ? { result, validation } : { validation };
+  }
+
   async explainMove(payload: CommentaryExplainPayload = {}): Promise<CommentaryExplainResult> {
     this.checkEpoch(payload.docEpoch);
     const built = await this.engine.buildTask({
@@ -220,19 +254,41 @@ export class CommentaryService {
       ...(payload.minVisits !== undefined ? { minVisits: payload.minVisits } : {}),
     });
 
+    const depth = payload.depth ?? 'amateur_dan';
     const llm = this.getLlm();
-    if (!llm) return { task: built.task, validation: built.validation };
+    if (!llm) {
+      const fb = this.fallbackResult(built.task, depth);
+      return { task: built.task, ...(fb.result ? { result: fb.result } : {}), validation: fb.validation.valid ? fb.validation : built.validation };
+    }
 
-    try {
-      const response = await llm.completeStructured({ prompt: this.promptForTask(built.task), temperature: 0.2, maxTokens: 1800 }, (raw) => {
-        if (!resultShapeOk(raw)) throw new Error('LLM 返回结构不是 CommentaryResult');
-        return raw;
-      });
-      const validation = validateCommentaryResult(response.value, built.evidence, this.expectedFor(built.evidence));
-      if (!validation.valid) return { task: built.task, validation, error: 'LLM 结果未通过证据校验，已降级返回确定性 task' };
-      return { task: built.task, result: response.value, validation };
-    } catch (e) {
-      return { task: built.task, validation: built.validation, error: e instanceof Error ? e.message : String(e) };
+    let lastError = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const natural = buildNaturalCommentaryPrompt({ task: built.task, depth });
+        const prompt = attempt === 0
+          ? natural.prompt
+          : `${natural.prompt}\n\n【上一次输出未通过表达校验】${lastError}\n请换一种更自然的棋理表达，不要复读数据。`;
+        const response = await llm.completeStructured({ system: natural.system, prompt, temperature: attempt === 0 ? 0.2 : 0.1, maxTokens: 1800 }, (raw) => {
+          if (!naturalAnswerShapeOk(raw)) throw new Error('LLM 返回结构不是自然讲解 JSON');
+          return raw;
+        });
+        const result = this.assembleResult(built.task, response.value);
+        const text = Object.values(result.explanation).join(' ');
+        const style = validateNaturalStyle(text);
+        const validation = validateCommentaryResult(result, built.evidence, this.expectedFor(built.evidence));
+        if (style.ok && validation.valid) return { task: built.task, result, validation };
+        lastError = [...style.issues, ...validation.violations.map((x) => x.message)].join('；');
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+      }
+    }
+
+    const fb = this.fallbackResult(built.task, depth);
+    return {
+      task: built.task,
+      ...(fb.result ? { result: fb.result } : {}),
+      validation: fb.validation.valid ? fb.validation : built.validation,
+      error: `LLM 讲解未通过表达/证据校验，已降级：${lastError}`,
     }
   }
 
@@ -264,21 +320,26 @@ export class CommentaryService {
     const issue = classifyMoveIssue({ evidence });
     const strategic = analyzeStrategicContext(evidence);
     const task = buildCommentaryTask(evidence, issue, strategic);
-    const fallback = [...task.facts, ...task.inferences, ...task.limitations].join('\n');
+    const fallback = renderNaturalFallback(task, 'amateur_dan');
+    const fallbackText = [fallback.observation, fallback.reasoning, fallback.alternative, fallback.metricsFooter].join('\n');
     const llm = this.getLlm();
-    if (!llm) return { answer: fallback, task };
+    if (!llm) return { answer: fallbackText, task };
     try {
+      const natural = buildNaturalCommentaryPrompt({ task, question: payload.question });
       const res = await llm.completeStructured({
-        prompt: `只基于以下事实回答追问，不得编造。\n问题：${payload.question}\n上一轮摘要：${payload.priorSummary}\n事实：\n${fallback}`,
+        system: natural.system,
+        prompt: `${natural.prompt}\n\n请只输出 JSON：{"answer":"基于上述事实回答棋友追问，不要复读数据、不要编造"}`,
         temperature: 0.2,
         maxTokens: 900,
       }, (raw) => {
         if (typeof raw !== 'object' || raw === null || typeof (raw as { answer?: unknown }).answer !== 'string') throw new Error('LLM 未返回 answer');
         return raw as { answer: string };
       });
-      return { answer: res.value.answer, task };
+      const answer = res.value.answer;
+      if (!validateNaturalStyle(answer).ok) return { answer: fallbackText, task };
+      return { answer, task };
     } catch {
-      return { answer: fallback, task };
+      return { answer: fallbackText, task };
     }
   }
 

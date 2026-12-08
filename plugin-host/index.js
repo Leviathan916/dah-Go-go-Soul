@@ -6747,6 +6747,324 @@ function createGoRpcHost(options) {
   return new GoRpcHost(options);
 }
 
+// packages/commentary/src/board-context.ts
+function edgeDistance(x, y, size) {
+  return Math.min(x, size.w - 1 - x, y, size.h - 1 - y) + 1;
+}
+function regionName(x, y, size) {
+  const w3 = size.w / 3;
+  const h3 = size.h / 3;
+  const col = x < w3 ? "\u5DE6" : x >= size.w - w3 ? "\u53F3" : "\u4E2D";
+  const row = y < h3 ? "\u4E0A" : y >= size.h - h3 ? "\u4E0B" : "\u4E2D";
+  if (col === "\u4E2D" && row === "\u4E2D") return "\u4E2D\u8179";
+  if (col !== "\u4E2D" && row !== "\u4E2D") return `${col}${row}\u89D2`;
+  if (row === "\u4E0A") return "\u4E0A\u8FB9";
+  if (row === "\u4E0B") return "\u4E0B\u8FB9";
+  if (col === "\u5DE6") return "\u5DE6\u8FB9";
+  return "\u53F3\u8FB9";
+}
+function lineText(line) {
+  if (line === 1) return "\u4E00\u8DEF";
+  if (line === 2) return "\u4E8C\u8DEF";
+  if (line === 3) return "\u4E09\u7EBF";
+  if (line === 4) return "\u56DB\u7EBF";
+  return "\u9AD8\u4F4D";
+}
+function describeBoardPoint(game, beforeNode, point, player) {
+  const size = game.info.size;
+  if (!point) {
+    return { region: "\u5168\u5C40", lineLabel: "\u505C\u4E00\u624B", surroundings: "\u9009\u62E9\u505C\u4E00\u624B" };
+  }
+  const region = regionName(point.x, point.y, size);
+  const lineLabel = lineText(edgeDistance(point.x, point.y, size));
+  const pos = game.positionAt(beforeNode);
+  let ownNear = 0;
+  let oppNear = 0;
+  let ownAdjacent = 0;
+  let oppAdjacent = 0;
+  for (const st of positionStones(pos)) {
+    const dx = Math.abs(st.point.x - point.x);
+    const dy = Math.abs(st.point.y - point.y);
+    const dist = Math.max(dx, dy);
+    const manhattan2 = dx + dy;
+    if (dist === 0 || dist > 2) continue;
+    if (st.color === player) {
+      ownNear++;
+      if (manhattan2 === 1) ownAdjacent++;
+    } else {
+      oppNear++;
+      if (manhattan2 === 1) oppAdjacent++;
+    }
+  }
+  let surroundings = "\u7A7A\u65F7\u5927\u573A\u9644\u8FD1";
+  if (oppAdjacent > 0 && ownAdjacent > 0) surroundings = "\u53CC\u65B9\u7D27\u90BB\u63A5\u89E6\u6218";
+  else if (oppAdjacent > 0) surroundings = "\u7D27\u8D34\u5BF9\u65B9\u68CB\u5B50\uFF08\u9760/\u6273/\u65AD\u7B49\u63A5\u89E6\u6218\uFF09";
+  else if (oppNear > 0 && ownNear > 0) surroundings = "\u9644\u8FD1\u5DF2\u6709\u9ED1\u767D\u4EA4\u950B";
+  else if (oppNear > 0) surroundings = "\u9760\u8FD1\u5BF9\u65B9\u9635\u5730\uFF08\u6302\u89D2/\u6253\u5165/\u903C\u8FD1\uFF09";
+  else if (ownNear > 0) surroundings = "\u9760\u8FD1\u5DF1\u65B9\u68CB\u5B50\uFF08\u62C6\u8FB9/\u8865\u5F3A/\u56F4\u7A7A\uFF09";
+  return { region, lineLabel, surroundings };
+}
+function describeMoveContext(game, beforeNode, actualPoint, recommendedGtp, player) {
+  const actual = describeBoardPoint(game, beforeNode, actualPoint, player);
+  const recPt = recommendedGtp ? gtpToPoint(recommendedGtp, game.info.size) : void 0;
+  const rec = recPt !== void 0 ? describeBoardPoint(game, beforeNode, recPt, player) : void 0;
+  return {
+    actualRegion: `${actual.region}${actual.lineLabel}`,
+    actualContext: actual.surroundings,
+    ...rec ? { recommendedRegion: `${rec.region}${rec.lineLabel}`, recommendedContext: rec.surroundings } : {}
+  };
+}
+
+// packages/commentary/src/language/intent.ts
+function detectCommentaryIntent(input) {
+  if (input.explicitIntent) return input.explicitIntent;
+  const q = (input.question ?? "").trim();
+  if (q) {
+    if (/如果|要是|假如|反击|成立|不行/.test(q)) return "variation_check";
+    if (/后续|接下来|怎么接|怎么走|变化/.test(q)) return "follow_up_pv";
+    if (/为什么推荐|推荐.*为什么|一选|改下/.test(q)) return "why_recommended";
+    if (/厚势|弃子|转换|取舍|外势|实地/.test(q)) return "thickness_sacrifice";
+    if (/攻|守|杀|做活|治孤|打入|侵消/.test(q)) return "attack_defense";
+    if (/棋形|效率|方向|大场|急所|拆|挂/.test(q)) return "direction_shape";
+    if (/对比|区别|二选|备选|哪个好/.test(q)) return "compare_candidates";
+    return "move_quality";
+  }
+  const { evidence, topic, severity } = input.task;
+  const ctx = evidence.boardContext;
+  if (ctx?.actualContext.includes("\u63A5\u89E6\u6218") || topic === "TACTICS") {
+    return "attack_defense";
+  }
+  if (topic === "OPENING" || topic === "SHAPE") {
+    return "direction_shape";
+  }
+  if (severity === "BEST" && evidence.candidates.length >= 2) {
+    return "compare_candidates";
+  }
+  if (evidence.actualMoveGtp !== evidence.recommendedMoveGtp && (severity === "MISTAKE" || severity === "BLUNDER")) {
+    return "why_recommended";
+  }
+  return "move_quality";
+}
+function intentLabel(intent) {
+  switch (intent) {
+    case "move_quality":
+      return "\u8BC4\u4EF7\u5B9E\u6218\u5F97\u5931";
+    case "why_recommended":
+      return "\u89E3\u91CA\u63A8\u8350\u7740\u6CD5\u68CB\u7406";
+    case "direction_shape":
+      return "\u5206\u6790\u68CB\u5F62\u4E0E\u5168\u5C40\u65B9\u5411";
+    case "attack_defense":
+      return "\u5206\u6790\u5C40\u90E8\u653B\u9632\u4E0E\u63A5\u89E6\u6218";
+    case "thickness_sacrifice":
+      return "\u5206\u6790\u539A\u8584\u3001\u5B9E\u5730\u4E0E\u5F03\u5B50\u53D6\u820D";
+    case "compare_candidates":
+      return "\u5BF9\u6BD4\u591A\u9009\u70B9\u6218\u7565\u5DEE\u5F02";
+    case "follow_up_pv":
+      return "\u63A8\u6F14\u540E\u7EED\u5E94\u5BF9\u4E0E\u5B9A\u578B";
+    case "variation_check":
+      return "\u9A8C\u8BC1\u7279\u5B9A\u53D8\u5316\u662F\u5426\u6210\u7ACB";
+  }
+}
+
+// packages/commentary/src/language/semantics.ts
+function buildSemanticBrief(task, intent) {
+  const { evidence, confidence } = task;
+  const isBlack = evidence.player === "B";
+  const playerSide = isBlack ? "\u9ED1\u65B9" : "\u767D\u65B9";
+  const opponentSide = isBlack ? "\u767D\u65B9" : "\u9ED1\u65B9";
+  const hasSufficientEvidence = confidence !== "INSUFFICIENT_EVIDENCE" && !!evidence.before;
+  const wr = (wBlack) => ((isBlack ? wBlack : 1 - wBlack) * 100).toFixed(1);
+  const actualWr = evidence.after ? `${wr(evidence.after.winrateBlack)}%` : "\u672A\u77E5";
+  const beforeWr = evidence.before ? `${wr(evidence.before.winrateBlack)}%` : "\u672A\u77E5";
+  let situationTone = "\u5F53\u524D\u5C40\u9762\u7F3A\u5C11\u5B8C\u6574\u8BC4\u4F30\uFF0C\u6682\u65E0\u6CD5\u53EF\u9760\u5224\u65AD\u5F97\u5931\u3002";
+  if (hasSufficientEvidence && evidence.before) {
+    const best = evidence.before.candidates[0];
+    const actualCand = evidence.before.candidates.find((c) => c.gtp === evidence.actualMoveGtp);
+    const loss = best && actualCand ? Math.max(0, (isBlack ? 1 : -1) * (best.scoreLeadBlack - actualCand.scoreLeadBlack)) : null;
+    if (evidence.actualMoveGtp === evidence.recommendedMoveGtp || loss !== null && loss < 0.4) {
+      situationTone = `${playerSide}\u8FD9\u624B\u68CB\u6B65\u8C03\u5408\u7406\uFF0C\u4E0E AI \u9996\u9009\u65B9\u5411\u57FA\u672C\u4E00\u81F4\uFF0C\u7A33\u4F4F\u4E86\u5F53\u524D\u4E3B\u52A8\u6743\u3002`;
+    } else if (loss !== null && loss < 2) {
+      situationTone = `${playerSide}\u5B9E\u6218\u7565\u5FAE\u504F\u7F13\uFF0C\u5C40\u90E8\u6216\u65B9\u5411\u4E0A\u5927\u81F4\u4E8F\u4E86\u7EA6 ${loss.toFixed(1)} \u76EE\uFF0C\u6574\u4F53\u4ECD\u5C5E\u7EC6\u5C0F\u5DEE\u8DDD\u3002`;
+    } else if (loss !== null && loss < 5) {
+      situationTone = `${playerSide}\u8FD9\u4E00\u624B\u6709\u660E\u663E\u5546\u69B7\u4F59\u5730\uFF0C\u5927\u81F4\u635F\u5931\u7EA6 ${loss.toFixed(1)} \u76EE\uFF0C\u8BA9${opponentSide}\u83B7\u5F97\u66F4\u8212\u670D\u7684\u817E\u632A\u6216\u53CD\u62A2\u5927\u573A\u673A\u4F1A\u3002`;
+    } else if (loss !== null) {
+      situationTone = `${playerSide}\u8FD9\u4E00\u624B\u5931\u5206\u8F83\u5927\uFF08\u7EA6 ${loss.toFixed(1)} \u76EE\uFF09\uFF0C\u5C40\u52BF\u4E3B\u52A8\u6743\u660E\u663E\u5411${opponentSide}\u503E\u659C\u3002`;
+    } else {
+      situationTone = `${playerSide}\u5B9E\u6218\u9009\u70B9\u672A\u8FDB\u5165\u843D\u5B50\u524D\u4E3B\u6D41\u5019\u9009\uFF0C\u9700\u8981\u7559\u610F\u5C40\u90E8\u4E0E\u5168\u5C40\u7684\u5E73\u8861\u3002`;
+    }
+  }
+  const ctx = evidence.boardContext;
+  const actualWhere = ctx ? `${ctx.actualRegion} ${evidence.actualMoveGtp}\uFF08${ctx.actualContext}\uFF09` : evidence.actualMoveGtp;
+  const recWhere = evidence.recommendedMoveGtp ? ctx?.recommendedRegion ? `${ctx.recommendedRegion} ${evidence.recommendedMoveGtp}\uFF08${ctx.recommendedContext ?? "\u5019\u9009\u63A8\u8350"}\uFF09` : evidence.recommendedMoveGtp : "";
+  const boardFocus = recWhere && evidence.recommendedMoveGtp !== evidence.actualMoveGtp ? `${playerSide}\u5B9E\u6218\u4E0B\u5728${actualWhere}\uFF1B\u800C\u66F4\u503C\u5F97\u4F18\u5148\u8003\u8651\u7684\u662F${recWhere}\u3002` : `${playerSide}\u843D\u5728${actualWhere}\u3002`;
+  const bestCand = evidence.candidates[0];
+  const followUpFocus = bestCand && bestCand.pv.length > 1 ? `\u82E5\u6309\u63A8\u8350\u4E0B\u6CD5\u5C55\u5F00\uFF0C\u5E38\u89C1\u53C2\u8003\u8FDB\u7A0B\u4E3A ${bestCand.pv.slice(0, 4).join(" \u2192 ")}\u3002` : "\u5F53\u524D\u7F3A\u5C11\u8DB3\u591F\u6DF1\u7684\u540E\u7EED\u53D8\u5316\u56FE\uFF0C\u5177\u4F53\u5E94\u5BF9\u9700\u7ED3\u5408\u5C40\u90E8\u518D\u770B\u3002";
+  const alt = evidence.candidates[1];
+  const alternativesFocus = alt ? `\u9664\u4E00\u9009\u5916\uFF0C${alt.gtp} \u4E5F\u662F\u53EF\u884C\u9009\u62E9\uFF08${playerSide}\u80DC\u7387\u7EA6 ${wr(alt.winrateBlack)}%\uFF09\u3002` : "";
+  const visits = evidence.before?.visits ?? evidence.after?.visits ?? 0;
+  const metricsFooter = `\u7B2C ${evidence.moveNumber} \u624B \xB7 ${playerSide}\u80DC\u7387 ${beforeWr} \u2192 ${actualWr} \xB7 ${visits} visits \xB7 \u7F6E\u4FE1\u5EA6 ${confidence}`;
+  return {
+    intent,
+    playerSide,
+    opponentSide,
+    situationTone,
+    boardFocus,
+    followUpFocus,
+    alternativesFocus,
+    metricsFooter,
+    hasSufficientEvidence
+  };
+}
+
+// packages/commentary/src/language/depth.ts
+var DEPTH_PROFILES = {
+  beginner: {
+    depth: "beginner",
+    label: "\u5165\u95E8\u8BB2\u89E3",
+    styleGuide: [
+      "\u9762\u5411\u56F4\u68CB\u521D\u5B66\u8005\uFF1A\u7528\u901A\u4FD7\u76F4\u767D\u7684\u5927\u767D\u8BDD\u8BB2\u6E05\u695A\u201C\u8FD9\u624B\u68CB\u60F3\u5E72\u561B\u3001\u54EA\u91CC\u6709\u65AD\u70B9\u6216\u5371\u9669\u3001\u66F4\u597D\u7684\u4F4D\u7F6E\u597D\u5728\u54EA\u91CC\u201D\u3002",
+      "\u5C3D\u91CF\u5C11\u7528\u672A\u7ECF\u89E3\u91CA\u7684\u751F\u50FB\u672F\u8BED\uFF1B\u82E5\u63D0\u5230\u201C\u6C14\u3001\u65AD\u70B9\u3001\u5927\u573A\u3001\u5148\u624B\u201D\uFF0C\u987A\u5E26\u7528\u534A\u53E5\u8BDD\u70B9\u660E\u610F\u601D\u3002",
+      "\u63A7\u5236\u7BC7\u5E45\u7CBE\u70BC\uFF0C\u4E0D\u5C55\u5F00\u8FC7\u6DF1\u7684\u53D8\u5316\u5206\u652F\u3002"
+    ].join("\n")
+  },
+  amateur_dan: {
+    depth: "amateur_dan",
+    label: "\u4E1A\u4F59\u6BB5\u4F4D",
+    styleGuide: [
+      "\u9762\u5411\u6709\u5B9E\u6218\u7ECF\u9A8C\u7684\u4E1A\u4F59\u6BB5\u4F4D\u68CB\u624B\uFF1A\u91CD\u70B9\u8BB2\u6E05\u68CB\u5F62\u6548\u7387\u3001\u5168\u5C40\u65B9\u5411\u3001\u653B\u5B88\u8F6C\u6362\u3001\u539A\u52BF\u5229\u7528\u4E0E\u5C40\u90E8/\u5168\u5C40\u53D6\u820D\u3002",
+      "\u81EA\u7136\u4F7F\u7528\u56F4\u68CB\u5E38\u89C1\u672F\u8BED\uFF08\u5982\u5927\u573A\u3001\u6025\u6240\u3001\u539A\u8584\u3001\u5148\u624B\u3001\u5F03\u5B50\u3001\u4FB5\u6D88\uFF09\uFF0C\u4E0D\u5806\u780C\u3001\u4E0D\u751F\u786C\u3002",
+      "\u7ED3\u5408\u63A8\u8350\u53D8\u5316\u7684\u524D 2~4 \u624B\u8BF4\u660E\u540E\u7EED\u610F\u56FE\u7684\u8854\u63A5\u3002"
+    ].join("\n")
+  },
+  advanced: {
+    depth: "advanced",
+    label: "\u9AD8\u6C34\u5E73\u68CB\u7406",
+    styleGuide: [
+      "\u9762\u5411\u9AD8\u6BB5\u4E0E\u6DF1\u5165\u7814\u7A76\u573A\u666F\uFF1A\u91CD\u70B9\u5256\u6790\u5019\u9009\u7740\u6CD5\u4E4B\u95F4\u7684\u6218\u7565\u6743\u8861\u3001\u5148\u540E\u624B\u4EF7\u503C\u3001\u6F5C\u5728\u5473\u9053\u4E0E\u539A\u8584\u6548\u7387\u5BF9\u6BD4\u3002",
+      "\u53EF\u8BA8\u8BBA\u591A\u9009\u70B9\u5404\u81EA\u7684\u4EE3\u4EF7\u4E0E\u9002\u7528\u524D\u63D0\uFF0C\u6307\u51FA\u540E\u7EED\u53D8\u5316\u6210\u7ACB\u6216\u4E0D\u6210\u7ACB\u7684\u5173\u952E\u8282\u70B9\u3002",
+      "\u4FDD\u6301\u5BA2\u89C2\u514B\u5236\uFF0C\u5BF9\u641C\u7D22\u6DF1\u5EA6\u6709\u9650\u5904\u660E\u786E\u8FB9\u754C\uFF0C\u4E0D\u628A\u4F30\u7B97\u7EDD\u5BF9\u5316\u3002"
+    ].join("\n")
+  }
+};
+function getDepthProfile(depth = "amateur_dan") {
+  return DEPTH_PROFILES[depth] ?? DEPTH_PROFILES.amateur_dan;
+}
+
+// packages/commentary/src/language/style-guard.ts
+var ROBOTIC_PHRASES = [
+  { pattern: /从数据可以看出/, reason: "\u5305\u542B\u673A\u68B0\u5F00\u5934\u300C\u4ECE\u6570\u636E\u53EF\u4EE5\u770B\u51FA\u300D" },
+  { pattern: /该着的价值在于/, reason: "\u5305\u542B\u673A\u68B0\u53E5\u5F0F\u300C\u8BE5\u7740\u7684\u4EF7\u503C\u5728\u4E8E\u300D" },
+  { pattern: /此手导致胜率下降/, reason: "\u5305\u542B\u80DC\u7387\u64AD\u62A5\u5F0F\u53E5\u5F0F\u300C\u6B64\u624B\u5BFC\u81F4\u80DC\u7387\u4E0B\u964D\u300D" },
+  { pattern: /综合来看[，,]?该着并非最优/, reason: "\u5305\u542B\u5957\u8BDD\u300C\u7EFC\u5408\u6765\u770B\uFF0C\u8BE5\u7740\u5E76\u975E\u6700\u4F18\u300D" },
+  { pattern: /AI\s*推荐此着的原因是/, reason: "\u5305\u542B\u673A\u68B0\u53E5\u5F0F\u300CAI\u63A8\u8350\u6B64\u7740\u7684\u539F\u56E0\u662F\u300D" },
+  { pattern: /同一落子前根局面/, reason: "\u6CC4\u9732\u5185\u90E8\u5DE5\u7A0B\u672F\u8BED\u300C\u540C\u4E00\u843D\u5B50\u524D\u6839\u5C40\u9762\u300D" },
+  { pattern: /\blocal\s*归属变化|\bownership\b/i, reason: "\u6B63\u6587\u4E2D\u51FA\u73B0\u539F\u59CB\u5F15\u64CE\u5B57\u6BB5 ownership/local \u5F52\u5C5E" },
+  { pattern: /\b\d+\s*visits\b/i, reason: "\u6B63\u6587\u4E2D\u76F4\u63A5\u5806\u780C visits \u8BA1\u6570" }
+];
+function validateNaturalStyle(text) {
+  const clean = text.trim();
+  const issues = [];
+  if (clean.length < 18) {
+    issues.push("\u8BB2\u89E3\u8FC7\u77ED\uFF0C\u672A\u8BF4\u6E05\u68CB\u5C40\u903B\u8F91");
+  }
+  for (const rule of ROBOTIC_PHRASES) {
+    if (rule.pattern.test(clean)) {
+      issues.push(rule.reason);
+    }
+  }
+  const pctCount = (clean.match(/\d+(?:\.\d+)?%/g) ?? []).length;
+  const goWords = (clean.match(/大场|角|边|中腹|棋形|效率|厚|薄|实地|外势|先手|后手|攻|守|连接|断|眼|劫|定型|方向|急所|弃子/g) ?? []).length;
+  if (pctCount >= 3 && goWords <= 1) {
+    issues.push("\u8FC7\u5EA6\u5806\u780C\u80DC\u7387\u6570\u5B57\u800C\u7F3A\u4E4F\u56F4\u68CB\u68CB\u7406\u8BF4\u660E");
+  }
+  return {
+    ok: issues.length === 0,
+    issues,
+    shouldRetry: issues.length > 0
+  };
+}
+
+// packages/commentary/src/language/natural-generator.ts
+function buildNaturalCommentaryPrompt(options) {
+  const depth = options.depth ?? "amateur_dan";
+  const depthProfile = getDepthProfile(depth);
+  const intent = detectCommentaryIntent({
+    task: options.task,
+    question: options.question,
+    explicitIntent: options.intent
+  });
+  const brief = buildSemanticBrief(options.task, intent);
+  const system = [
+    "\u4F60\u662F\u4E00\u4F4D\u5177\u6709\u6DF1\u539A\u56F4\u68CB\u5B9E\u6218\u4E0E\u6559\u5B66\u7ECF\u9A8C\u7684\u8BB2\u89E3\u8005\uFF0C\u6B63\u5728\u548C\u68CB\u53CB\u81EA\u7136\u4EA4\u6D41\u590D\u76D8\u3002",
+    "\u4F60\u7684\u4EFB\u52A1\u4E0D\u662F\u64AD\u62A5 AI \u6570\u636E\uFF0C\u800C\u662F\u5E2E\u52A9\u68CB\u624B\u771F\u6B63\u770B\u61C2\u68CB\u5C40\u3002",
+    "",
+    "\u3010\u8BB2\u89E3\u6DF1\u5EA6\u8981\u6C42\u3011",
+    `\u5F53\u524D\u8BB2\u89E3\u6DF1\u5EA6\uFF1A${depthProfile.label}`,
+    depthProfile.styleGuide,
+    "",
+    "\u3010\u8868\u8FBE\u539F\u5219\u3011",
+    "1. \u5148\u8BB2\u68CB\u3001\u518D\u5E26\u51FA\u5FC5\u8981\u6570\u636E\uFF1B\u5148\u89E3\u91CA\u76D8\u9762\u53D1\u751F\u4E86\u4EC0\u4E48\uFF0C\u518D\u70B9\u660E\u4EE3\u4EF7\u6216\u6536\u76CA\u3002",
+    "2. \u5168\u7A0B\u4EE5\u5F53\u524D\u884C\u68CB\u65B9\u89C6\u89D2\u4EA4\u6D41\uFF0C\u4E0D\u7528\u8BA9\u8BFB\u8005\u81EA\u5DF1\u7528 100% \u53BB\u51CF\u9ED1\u80DC\u7387\u3002",
+    "3. \u7528\u5177\u4F53\u68CB\u76D8\u4F4D\u7F6E\u5173\u7CFB\uFF08\u5982\u5927\u573A\u3001\u62C6\u8FB9\u3001\u63A5\u89E6\u6218\u3001\u539A\u8584\u3001\u5148\u624B\uFF09\u8BF4\u8BDD\uFF0C\u4E0D\u8981\u7A7A\u6D1E\u8BC4\u4EF7\u3002",
+    "4. \u660E\u786E\u7981\u6B62\u673A\u68B0\u6A21\u677F\u53E5\u5F0F\uFF1A\u300C\u4ECE\u6570\u636E\u53EF\u4EE5\u770B\u51FA\u300D\u300C\u8BE5\u7740\u7684\u4EF7\u503C\u5728\u4E8E\u300D\u300C\u6B64\u624B\u5BFC\u81F4\u80DC\u7387\u4E0B\u964D\u300D\u300C\u7EFC\u5408\u6765\u770B\uFF0C\u8BE5\u7740\u5E76\u975E\u6700\u4F18\u9009\u62E9\u300D\u300CAI \u63A8\u8350\u6B64\u7740\u7684\u539F\u56E0\u662F\u300D\u3002",
+    "5. \u4E25\u7981\u5728\u8BB2\u89E3\u6B63\u6587\u51FA\u73B0 visits\u3001ownership\u3001\u540C\u6839\u5C40\u9762\u3001local \u5F52\u5C5E\u53D8\u5316\u7B49\u5DE5\u7A0B\u8C03\u8BD5\u8BCD\u3002",
+    "6. \u4E25\u7981\u7F16\u9020\u8BC1\u636E\u4E2D\u4E0D\u5B58\u5728\u7684\u5750\u6807\u3001\u53D8\u5316\u56FE\u6216\u80DC\u7387\uFF1B\u8BC1\u636E\u4E0D\u8DB3\u65F6\u76F4\u63A5\u8BDA\u5B9E\u8BF4\u660E\u65E0\u6CD5\u786E\u8BA4\u3002",
+    "",
+    "\u3010\u8F93\u51FA JSON \u683C\u5F0F\u3011",
+    '{"observation":"\u8FD9\u624B\u68CB\u4E0B\u5728\u54EA\u3001\u60F3\u89E3\u51B3\u4EC0\u4E48\u95EE\u9898\u4EE5\u53CA\u5927\u81F4\u8BC4\u4EF7","reasoning":"\u7ED3\u5408\u76D8\u9762\u4E0E\u5C40\u90E8\u5173\u7CFB\u89E3\u91CA\u4E3A\u4EC0\u4E48\u8FD9\u6837\u8D70\u6216\u4E3A\u4F55\u6709\u66F4\u597D\u7684\u9009\u62E9","alternative":"\u4E3B\u8981\u63A8\u8350\u7740\u6CD5\u53CA\u540E\u7EED 2~4 \u624B\u5B9A\u578B\u610F\u56FE\uFF08\u82E5\u65E0\u53EF\u7701\u7565\uFF09","teachingPoint":"\u4E00\u53E5\u53EF\u8FC1\u79FB\u5230\u5B9E\u6218\u7684\u601D\u8003\u8981\u70B9","scope":"local \u6216 global","limitations":["\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002"]}'
+  ].join("\n");
+  const promptParts = [
+    `\u3010\u672C\u6B21\u8BB2\u89E3\u91CD\u70B9\u3011${intentLabel(intent)}`,
+    options.question ? `\u3010\u68CB\u53CB\u8FFD\u95EE\u3011${options.question}` : "",
+    `\u3010\u68CB\u5C40\u8BED\u5883\u3011
+- ${brief.boardFocus}
+- ${brief.situationTone}`,
+    `\u3010\u5BA2\u89C2\u4E8B\u5B9E\u3011
+${options.task.facts.map((x) => `- ${x}`).join("\n")}`,
+    options.task.strategicNotes.length > 0 ? `\u3010\u6218\u7565\u53C2\u8003\u3011
+${options.task.strategicNotes.map((x) => `- ${x}`).join("\n")}` : "",
+    `\u3010\u540E\u7EED\u4E0E\u5907\u9009\u3011
+- ${brief.followUpFocus}${brief.alternativesFocus ? `
+- ${brief.alternativesFocus}` : ""}`,
+    options.task.limitations.length > 0 ? `\u3010\u8BC1\u636E\u8FB9\u754C\u3011
+${options.task.limitations.map((x) => `- ${x}`).join("\n")}` : ""
+  ].filter(Boolean);
+  return {
+    system,
+    prompt: promptParts.join("\n\n"),
+    intent,
+    depth,
+    metricsFooter: brief.metricsFooter
+  };
+}
+function renderNaturalFallback(task, depth = "amateur_dan", explicitIntent) {
+  const intent = detectCommentaryIntent({ task, explicitIntent });
+  const brief = buildSemanticBrief(task, intent);
+  const observation = `${brief.boardFocus} ${brief.situationTone}`.trim();
+  let reasoning = "";
+  if (!brief.hasSufficientEvidence) {
+    reasoning = "\u5F53\u524D\u8FD9\u4E00\u624B\u8FD8\u7F3A\u5C11\u8DB3\u591F\u7684\u5F15\u64CE\u8BC4\u4F30\u6216\u524D\u540E\u5BF9\u6BD4\u6570\u636E\uFF0C\u6682\u65F6\u4E0D\u80FD\u53EF\u9760\u5224\u65AD\u68CB\u7406\u5F97\u5931\uFF1B\u5EFA\u8BAE\u5148\u505A\u4E00\u6B21\u5355\u70B9\u6DF1\u5165\u5206\u6790\u540E\u518D\u770B\u3002";
+  } else if (task.strategicNotes.length > 0) {
+    reasoning = task.strategicNotes.join(" ");
+  } else {
+    reasoning = "\u8FD9\u624B\u68CB\u4E3B\u8981\u6D89\u53CA\u5F53\u524D\u5C40\u90E8\u4E0E\u5168\u5C40\u5927\u573A\u4E4B\u95F4\u7684\u8F7B\u91CD\u53D6\u820D\uFF0C\u53EF\u7ED3\u5408\u63A8\u8350\u53D8\u5316\u5BF9\u7167\u53CC\u65B9\u7684\u6B65\u8C03\u5DEE\u5F02\u3002";
+  }
+  const alternative = [brief.followUpFocus, brief.alternativesFocus].filter(Boolean).join(" ");
+  let teachingPoint = "\u4E0B\u68CB\u65F6\u4F18\u5148\u6BD4\u8F83\u201C\u54EA\u91CC\u66F4\u6025\u3001\u54EA\u91CC\u7A7A\u95F4\u66F4\u5927\u201D\uFF0C\u5F80\u5F80\u6BD4\u6B7B\u62A0\u4E00\u4E24\u76EE\u7684\u5C40\u90E8\u5F97\u5931\u66F4\u91CD\u8981\u3002";
+  if (depth === "beginner") {
+    teachingPoint = "\u5148\u770B\u770B\u68CB\u76D8\u4E0A\u54EA\u91CC\u6700\u7A7A\u3001\u6216\u8005\u54EA\u5757\u68CB\u6700\u5371\u9669\uFF0C\u628A\u5927\u68CB\u548C\u8981\u7D27\u7684\u68CB\u5148\u8D70\u4E0A\u3002";
+  } else if (depth === "advanced") {
+    teachingPoint = "\u5927\u573A\u4E0E\u6025\u6240\u7684\u53D6\u820D\u53D6\u51B3\u4E8E\u524D\u540E\u624B\u7684\u5EF6\u7EED\u4EF7\u503C\uFF0C\u843D\u5B50\u524D\u5148\u770B\u6E05\u5BF9\u624B\u8131\u5148\u540E\u6700\u4E25\u5389\u7684\u53CD\u62A2\u4F4D\u7F6E\u3002";
+  }
+  return {
+    observation,
+    reasoning,
+    alternative,
+    teachingPoint,
+    metricsFooter: brief.metricsFooter
+  };
+}
+
 // packages/commentary/src/types.ts
 var STANDARD_DISCLAIMER = "\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002";
 
@@ -6849,6 +7167,7 @@ async function extractAnalysisEvidence(options) {
   })) : [];
   const actualMoveGtp = pointToGtp(afterNode.move.point, game.info.size);
   const recommendedMoveGtp = candidates[0]?.gtp ?? null;
+  const boardContext = describeMoveContext(game, beforeNode, afterNode.move.point, recommendedMoveGtp, afterNode.move.color);
   const globalBefore = meanOwnership(before?.ownership);
   const globalAfter = meanOwnership(after?.ownership);
   const local = localShift(before, after, afterNode, game.info.size);
@@ -6869,6 +7188,7 @@ async function extractAnalysisEvidence(options) {
     ...before ? { before: toSnapshot(before) } : {},
     ...after ? { after: toSnapshot(after) } : {},
     candidates,
+    boardContext,
     ...ownershipSummary ? { ownershipSummary } : {},
     limitations
   };
@@ -6963,21 +7283,31 @@ function analyzeStrategicContext(evidence) {
   const notes = [];
   const limitations = [...evidence.limitations];
   if (evidence.ownershipSummary) {
-    const { localShift: localShift2, globalBalance } = evidence.ownershipSummary;
-    notes.push(`\u5C40\u90E8\u5F52\u5C5E\u53D8\u5316 ${localShift2 >= 0 ? "+" : ""}${localShift2.toFixed(3)}\uFF08\u6B63=\u66F4\u504F\u9ED1\uFF09\u3002`);
-    notes.push(`\u5168\u5C40\u5F52\u5C5E\u5747\u503C\u53D8\u5316 ${globalBalance >= 0 ? "+" : ""}${globalBalance.toFixed(3)}\uFF08\u6B63=\u66F4\u504F\u9ED1\uFF09\u3002`);
-    notes.push("\u4EE5\u4E0A\u662F ownership \u6570\u503C\u53D8\u5316\uFF0C\u4E0D\u7B49\u4E8E\u201C\u5B9E\u5730/\u5916\u52BF\u201D\u6216\u201C\u539A\u8584\u201D\u7ED3\u8BBA\u3002");
+    const { localShift: localShift2 } = evidence.ownershipSummary;
+    const towardPlayer = evidence.player === "B" ? localShift2 : -localShift2;
+    if (towardPlayer >= 0.08) {
+      notes.push("\u5C40\u90E8\u5B9E\u5730\u5F52\u5C5E\u660E\u663E\u5411\u884C\u68CB\u65B9\u5DE9\u56FA\u3002");
+    } else if (towardPlayer <= -0.08) {
+      notes.push("\u5C40\u90E8\u5F52\u5C5E\u5411\u5BF9\u65B9\u503E\u659C\uFF0C\u6B64\u5904\u53EF\u80FD\u7559\u6709\u8584\u5473\u6216\u88AB\u5229\u7528\u7A7A\u95F4\u3002");
+    } else {
+      notes.push("\u5C40\u90E8\u9886\u5730\u5F52\u5C5E\u53D8\u5316\u4E0D\u5927\uFF0C\u4E3B\u8981\u5F71\u54CD\u5168\u5C40\u65B9\u5411\u4E0E\u540E\u7EED\u9009\u62E9\u3002");
+    }
   } else {
-    limitations.push("\u672A\u542B ownership\uFF0C\u65E0\u6CD5\u8BA1\u7B97\u5C40\u90E8/\u5168\u5C40\u9886\u5730\u53D8\u5316\uFF1B\u53EA\u4FDD\u7559\u5019\u9009\u5BF9\u6BD4\u3002");
+    limitations.push("\u672A\u542B\u9886\u5730\u5F52\u5C5E\u6570\u636E\uFF0C\u6218\u7565\u5BF9\u6BD4\u4EC5\u57FA\u4E8E\u5019\u9009\u53D8\u5316\u3002");
   }
   const before = evidence.before;
   if (before && before.candidates.length >= 2) {
     const a = before.candidates[0];
     const b = before.candidates[1];
     const gap = Math.abs(a.scoreLeadBlack - b.scoreLeadBlack);
-    notes.push(`\u524D\u4E8C\u5019\u9009\u76EE\u5DEE\u5DEE ${gap.toFixed(1)} \u76EE\uFF08${a.gtp} / ${b.gtp}\uFF09\u3002`);
+    if (gap <= 0.8) {
+      notes.push(`\u524D\u4E24\u9009\uFF08${a.gtp} \u4E0E ${b.gtp}\uFF09\u76EE\u5DEE\u4EC5\u5DEE ${gap.toFixed(1)} \u76EE\uFF0C\u5747\u4E3A\u53EF\u884C\u4E0B\u6CD5\u3002`);
+    } else {
+      notes.push(`\u4E00\u9009 ${a.gtp} \u660E\u663E\u4F18\u4E8E\u6B21\u9009 ${b.gtp}\uFF08\u7EA6\u5DEE ${gap.toFixed(1)} \u76EE\uFF09\u3002`);
+    }
   }
-  const actual = gtpToPoint(evidence.actualMoveGtp, evidence.boardSize);
+  const boardSize = evidence.boardSize ?? { w: 19, h: 19 };
+  const actual = gtpToPoint(evidence.actualMoveGtp, boardSize);
   if (actual === void 0) limitations.push("\u5B9E\u6218\u7740\u6CD5\u5750\u6807\u65E0\u6CD5\u89E3\u6790\uFF0C\u6218\u7565\u5BF9\u7167\u4EC5\u9650\u5019\u9009\u6570\u636E\u3002");
   return {
     notes,
@@ -6988,27 +7318,52 @@ function analyzeStrategicContext(evidence) {
 
 // packages/commentary/src/generator.ts
 var unique = (xs) => [...new Set(xs.filter(Boolean))];
-var joinCandidates = (evidence) => {
-  if (evidence.candidates.length === 0) return "\u65E0\u5019\u9009\u6570\u636E";
-  return evidence.candidates.slice(0, 3).map((c) => {
-    const pv = c.pv.length > 1 ? `\uFF0CPV ${c.pv.slice(1, 4).join(" \u2192 ")}` : "";
-    return `${c.gtp}\uFF08\u9ED1\u80DC\u7387 ${(c.winrateBlack * 100).toFixed(1)}%\uFF0C\u76EE\u5DEE ${c.scoreLeadBlack.toFixed(1)}\uFF0C${c.visits} visits${pv}\uFF09`;
+function sideName(player) {
+  return player === "B" ? "\u9ED1" : "\u767D";
+}
+function playerWinrate(winrateBlack, player) {
+  return player === "B" ? winrateBlack : 1 - winrateBlack;
+}
+function formatLeadForPlayer(scoreLeadBlack, player) {
+  const diff = player === "B" ? scoreLeadBlack : -scoreLeadBlack;
+  const side = sideName(player);
+  const opp = player === "B" ? "\u767D" : "\u9ED1";
+  if (Math.abs(diff) < 0.2) return "\u5C40\u9762\u57FA\u672C\u5747\u52BF";
+  return diff > 0 ? `${side}\u9886\u5148 ${diff.toFixed(1)} \u76EE` : `${opp}\u9886\u5148 ${Math.abs(diff).toFixed(1)} \u76EE`;
+}
+function joinCandidatesNatural(evidence) {
+  if (evidence.candidates.length === 0) return "\u6682\u65E0\u5019\u9009\u6570\u636E";
+  const side = sideName(evidence.player);
+  return evidence.candidates.slice(0, 3).map((c, idx) => {
+    const label = idx === 0 ? "\u4E00\u9009" : idx === 1 ? "\u4E8C\u9009" : "\u4E09\u9009";
+    const wr = (playerWinrate(c.winrateBlack, evidence.player) * 100).toFixed(1);
+    const pv = c.pv.length > 1 ? `\uFF0C\u540E\u7EED ${c.pv.slice(0, 4).join(" \u2192 ")}` : "";
+    return `${label} ${c.gtp}\uFF08${side}\u80DC\u7387 ${wr}%${pv}\uFF09`;
   }).join("\uFF1B");
-};
+}
 function buildCommentaryTask(evidence, issue, strategic) {
-  const facts = [
-    `\u7B2C ${evidence.moveNumber} \u624B\uFF0C${evidence.player === "B" ? "\u9ED1" : "\u767D"}\u65B9\u5B9E\u6218 ${evidence.actualMoveGtp}\u3002`
-  ];
+  const side = sideName(evidence.player);
+  const ctx = evidence.boardContext;
+  const actualDesc = ctx ? `\u7B2C ${evidence.moveNumber} \u624B\uFF0C${side}\u65B9\u4E0B\u5728${ctx.actualRegion} ${evidence.actualMoveGtp}\uFF08${ctx.actualContext}\uFF09\u3002` : `\u7B2C ${evidence.moveNumber} \u624B\uFF0C${side}\u65B9\u5B9E\u6218 ${evidence.actualMoveGtp}\u3002`;
+  const facts = [actualDesc];
   if (evidence.before) {
-    facts.push(`\u843D\u5B50\u524D\u8BC4\u4F30\uFF1A\u9ED1\u80DC\u7387 ${(evidence.before.winrateBlack * 100).toFixed(1)}%\u3001\u76EE\u5DEE ${evidence.before.scoreLeadBlack.toFixed(1)}\u3001${evidence.before.visits} visits\u3002`);
-    facts.push(`\u843D\u5B50\u524D\u5019\u9009\uFF1A${joinCandidates(evidence)}\u3002`);
+    const wrBefore = (playerWinrate(evidence.before.winrateBlack, evidence.player) * 100).toFixed(1);
+    const leadBefore = formatLeadForPlayer(evidence.before.scoreLeadBlack, evidence.player);
+    facts.push(`\u843D\u5B50\u524D${side}\u65B9\u80DC\u7387 ${wrBefore}%\uFF08${leadBefore}\uFF09\u3002`);
+    facts.push(`AI \u5019\u9009\uFF1A${joinCandidatesNatural(evidence)}\u3002`);
   } else {
-    facts.push("\u7F3A\u5C11\u843D\u5B50\u524D\u8BC4\u4F30\uFF0C\u4E0D\u80FD\u7ED9\u51FA\u540C\u6839\u5019\u9009\u5BF9\u6BD4\u3002");
+    facts.push("\u7F3A\u5C11\u843D\u5B50\u524D\u8BC4\u4F30\uFF0C\u6682\u65E0\u6CD5\u5BF9\u6BD4\u5019\u9009\u53D8\u5316\u3002");
   }
   if (evidence.after) {
-    facts.push(`\u843D\u5B50\u540E\u8BC4\u4F30\uFF1A\u9ED1\u80DC\u7387 ${(evidence.after.winrateBlack * 100).toFixed(1)}%\u3001\u76EE\u5DEE ${evidence.after.scoreLeadBlack.toFixed(1)}\u3001${evidence.after.visits} visits\u3002`);
+    const wrAfter = (playerWinrate(evidence.after.winrateBlack, evidence.player) * 100).toFixed(1);
+    const leadAfter = formatLeadForPlayer(evidence.after.scoreLeadBlack, evidence.player);
+    facts.push(`\u843D\u5B50\u540E${side}\u65B9\u80DC\u7387 ${wrAfter}%\uFF08${leadAfter}\uFF09\u3002`);
   }
-  if (evidence.recommendedMoveGtp) facts.push(`\u4E00\u9009\u63A8\u8350\uFF1A${evidence.recommendedMoveGtp}\u3002`);
+  if (evidence.recommendedMoveGtp && evidence.recommendedMoveGtp !== evidence.actualMoveGtp) {
+    const recWhere = ctx?.recommendedRegion ? `${ctx.recommendedRegion} ` : "";
+    const recCtx = ctx?.recommendedContext ? `\uFF08${ctx.recommendedContext}\uFF09` : "";
+    facts.push(`AI \u9996\u9009\u63A8\u8350 ${recWhere}${evidence.recommendedMoveGtp}${recCtx}\u3002`);
+  }
   const limitations = unique([
     ...evidence.limitations,
     ...issue.limitations,
@@ -7022,19 +7377,21 @@ function buildCommentaryTask(evidence, issue, strategic) {
   }
   const inferences = [];
   if (confidence !== "INSUFFICIENT_EVIDENCE" && issue.scoreLoss !== null && issue.winrateLoss !== null) {
-    inferences.push(`\u6309\u540C\u4E00\u843D\u5B50\u524D\u6839\u5C40\u9762\u7684\u5019\u9009\u5BF9\u6BD4\uFF0C\u5B9E\u6218\u7740\u6CD5\u76EE\u5DEE\u635F\u5931\u7EA6 ${issue.scoreLoss.toFixed(1)} \u76EE\u3001\u80DC\u7387\u635F\u5931\u7EA6 ${(issue.winrateLoss * 100).toFixed(1)}%\u3002`);
-  }
-  if (confidence !== "INSUFFICIENT_EVIDENCE" && (issue.severity === "MISTAKE" || issue.severity === "BLUNDER")) {
-    inferences.push("\u635F\u5931\u91CF\u7EA7\u8FBE\u5230\u5931\u8BEF\u6863\uFF1B\u5177\u4F53\u662F\u68CB\u5F62\u3001\u6218\u672F\u8FD8\u662F\u6218\u7565\u539F\u56E0\uFF0C\u9700\u8981\u7ED3\u5408\u5019\u9009\u4E0E PV \u624D\u80FD\u8FDB\u4E00\u6B65\u5224\u65AD\u3002");
-  }
-  if (confidence !== "INSUFFICIENT_EVIDENCE" && evidence.before && !evidence.candidates.some((c) => c.gtp === evidence.actualMoveGtp)) {
-    inferences.push("\u5B9E\u6218\u7740\u6CD5\u6CA1\u6709\u8FDB\u5165\u843D\u5B50\u524D\u5019\u9009\u5217\u8868\uFF0C\u4E0D\u80FD\u628A\u5B83\u5F53\u4F5C\u201C\u6B63\u5E38\u635F\u5931 0\u201D\u5904\u7406\u3002");
+    if (evidence.actualMoveGtp === evidence.recommendedMoveGtp || issue.scoreLoss < 0.3) {
+      inferences.push(`\u8FD9\u624B\u68CB\u4E0E AI \u9996\u9009\u51E0\u4E4E\u4E00\u81F4\uFF0C\u65B9\u5411\u51C6\u786E\u3001\u6B65\u8C03\u7A33\u5065\u3002`);
+    } else if (issue.scoreLoss < 2) {
+      inferences.push(`\u5B9E\u6218\u7565\u5FAE\u504F\u7F13\uFF08\u7EA6\u4E8F ${issue.scoreLoss.toFixed(1)} \u76EE\uFF0C\u80DC\u7387\u5C0F\u5E45\u6CE2\u52A8 ${(issue.winrateLoss * 100).toFixed(1)}%\uFF09\uFF0C\u5C5E\u4E8E\u7EC6\u5C0F\u7684\u65B9\u5411\u9009\u62E9\u5DEE\u5F02\u3002`);
+    } else if (issue.scoreLoss < 5) {
+      inferences.push(`\u5B9E\u6218\u5B58\u5728\u660E\u663E\u95EE\u9898\uFF08\u7EA6\u4E8F ${issue.scoreLoss.toFixed(1)} \u76EE\uFF0C\u80DC\u7387\u4E0B\u964D ${(issue.winrateLoss * 100).toFixed(1)}%\uFF09\uFF0C\u5EFA\u8BAE\u5BF9\u7167\u63A8\u8350\u53D8\u5316\u91CD\u65B0\u628A\u63E1\u8F7B\u91CD\u4E0E\u6B21\u5E8F\u3002`);
+    } else {
+      inferences.push(`\u8FD9\u662F\u4E00\u6B65\u4E25\u91CD\u5931\u8BEF\uFF08\u7EA6\u4E8F ${issue.scoreLoss.toFixed(1)} \u76EE\uFF0C\u80DC\u7387\u5927\u5E45\u4E0B\u6ED1 ${(issue.winrateLoss * 100).toFixed(1)}%\uFF09\uFF0C\u76F4\u63A5\u5F71\u54CD\u4E86\u5C40\u90E8\u6216\u5168\u5C40\u7684\u80DC\u8D1F\u8D70\u5411\u3002`);
+    }
   }
   const openQuestions = [];
-  if (!evidence.ownershipSummary) openQuestions.push("\u8FD9\u624B\u68CB\u5728\u9886\u5730/\u539A\u8584\u4E0A\u7684\u5BA2\u89C2\u53D8\u5316\u662F\u591A\u5C11\uFF1F\u9700\u8981 ownership \u624D\u80FD\u56DE\u7B54\u3002");
-  if (!evidence.before) openQuestions.push("\u843D\u5B50\u524D\u7684\u6839\u5C40\u9762\u8BC4\u4F30\u7F3A\u5931\uFF0C\u662F\u5426\u9700\u8981\u5B9A\u5411\u8865\u7B97\uFF1F");
+  if (!evidence.ownershipSummary) openQuestions.push("\u9700\u8981\u8865\u5145\u9886\u5730\u5F52\u5C5E\u5206\u6790\u4EE5\u786E\u8BA4\u539A\u8584\u53D8\u5316\u3002");
+  if (!evidence.before) openQuestions.push("\u843D\u5B50\u524D\u8BC4\u4F30\u7F3A\u5931\uFF0C\u5EFA\u8BAE\u5148\u505A\u5355\u70B9\u8865\u7B97\u3002");
   if (evidence.actualMoveGtp !== evidence.recommendedMoveGtp && evidence.recommendedMoveGtp) {
-    openQuestions.push(`\u4E00\u9009 ${evidence.recommendedMoveGtp} \u7684\u540E\u7EED\u53D8\u5316\u662F\u5426\u4F18\u4E8E\u5B9E\u6218\uFF1F`);
+    openQuestions.push(`\u5982\u679C\u6539\u4E0B ${evidence.recommendedMoveGtp}\uFF0C\u540E\u7EED\u5B9A\u578B\u4F1A\u5982\u4F55\u5C55\u5F00\uFF1F`);
   }
   return {
     schemaVersion: 1,
@@ -7504,12 +7861,10 @@ var CommentaryServiceError = class extends Error {
     this.code = code2;
   }
 };
-var resultShapeOk = (raw) => {
+var naturalAnswerShapeOk = (raw) => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
   const r = raw;
-  const e = r.explanation;
-  const ref = r.evidenceRef;
-  return typeof r.gameId === "string" && typeof r.nodeId === "string" && typeof r.moveNumber === "number" && typeof r.analysisRevision === "number" && typeof r.actualMove === "string" && (typeof r.recommendedMove === "string" || r.recommendedMove === null) && typeof r.topic === "string" && typeof r.severity === "string" && typeof r.scope === "string" && typeof r.confidence === "string" && Array.isArray(r.limitations) && !!e && ["observation", "reasoning", "alternative", "teachingPoint"].every((k) => typeof e[k] === "string") && !!ref && ref.source === "KataGo" && typeof ref.visits === "number" && typeof ref.analysisRevision === "number";
+  return ["observation", "reasoning", "alternative", "teachingPoint"].every((k) => typeof r[k] === "string") && (r.scope === "local" || r.scope === "global") && Array.isArray(r.limitations) && r.limitations.every((x) => typeof x === "string");
 };
 var CommentaryService = class {
   constructor(game, katago, makeLlm = () => createLlmProvider(loadLlmConfig())) {
@@ -7602,21 +7957,6 @@ var CommentaryService = class {
       throw new CommentaryServiceError("STALE_ANALYSIS_REVISION", `analysisRevision ${expected} \u5DF2\u8FC7\u671F\uFF08\u5F53\u524D ${this.game.analysisRevision}\uFF09`);
     }
   }
-  promptForTask(task) {
-    const visits = task.evidence.before?.visits ?? 0;
-    const evidenceRef = JSON.stringify({ source: "KataGo", visits, analysisRevision: task.evidence.analysisRevision });
-    const recommended = task.evidence.recommendedMoveGtp ? JSON.stringify(task.evidence.recommendedMoveGtp) : "null";
-    const template = `{"schemaVersion":1,"gameId":${JSON.stringify(task.evidence.gameId)},"nodeId":${JSON.stringify(task.evidence.nodeId)},"moveNumber":${task.evidence.moveNumber},"analysisRevision":${task.evidence.analysisRevision},"docEpoch":${task.evidence.docEpoch ?? 0},"topic":"MISTAKE","severity":"MISTAKE","actualMove":${JSON.stringify(task.evidence.actualMoveGtp)},"recommendedMove":${recommended},"evidenceRef":${evidenceRef},"explanation":{"observation":"...","reasoning":"...","alternative":"...","teachingPoint":"..."},"scope":"local","confidence":"MEDIUM","limitations":["..."]}`;
-    return [
-      "\u4F60\u662F\u56F4\u68CB\u8BB2\u89E3\u5668\u3002\u53EA\u80FD\u4F7F\u7528 task \u4E2D\u5DF2\u6709\u7684 evidence/facts/inferences\uFF0C\u4E0D\u5F97\u65B0\u589E\u80DC\u7387\u3001\u76EE\u5DEE\u3001\u5750\u6807\u3001PV \u6216\u68CB\u624B\u4FE1\u606F\u3002",
-      "\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981 Markdown\u3001\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u56F4\u680F\u3002evidenceRef \u5FC5\u987B\u662F\u5BF9\u8C61\uFF0C\u4E0D\u80FD\u662F\u5B57\u7B26\u4E32\u3002",
-      "\u8F93\u51FA\u6A21\u677F\uFF08\u5B57\u6BB5\u5FC5\u987B\u9F50\u5168\uFF09\uFF1A",
-      template,
-      '\u7EA6\u675F\uFF1Ascope \u53EA\u80FD\u662F "local" \u6216 "global"\uFF1Blimitations \u5FC5\u987B\u4FDD\u7559 task \u7684\u5C40\u9650\u5E76\u8FFD\u52A0\u201C\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002\u201D\uFF1BevidenceRef.visits \u5FC5\u987B\u7B49\u4E8E task.evidence.before.visits\u3002',
-      `TASK:
-${JSON.stringify(task)}`
-    ].join("\n");
-  }
   expectedFor(evidence) {
     return {
       gameId: evidence.gameId,
@@ -7630,6 +7970,45 @@ ${JSON.stringify(task)}`
       evalCache: this.game.evalCache
     };
   }
+  assembleResult(task, answer) {
+    const visits = task.evidence.before?.visits ?? 0;
+    return {
+      schemaVersion: 1,
+      gameId: task.evidence.gameId,
+      nodeId: task.evidence.nodeId,
+      moveNumber: task.evidence.moveNumber,
+      analysisRevision: task.evidence.analysisRevision,
+      ...task.evidence.docEpoch !== void 0 ? { docEpoch: task.evidence.docEpoch } : {},
+      topic: task.topic,
+      severity: task.severity,
+      actualMove: task.evidence.actualMoveGtp,
+      recommendedMove: task.evidence.recommendedMoveGtp,
+      evidenceRef: { source: "KataGo", visits, analysisRevision: task.evidence.analysisRevision },
+      explanation: {
+        observation: answer.observation,
+        reasoning: answer.reasoning,
+        alternative: answer.alternative,
+        teachingPoint: answer.teachingPoint
+      },
+      scope: answer.scope,
+      confidence: task.confidence,
+      limitations: [.../* @__PURE__ */ new Set([...task.limitations, ...answer.limitations, "\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002"])]
+    };
+  }
+  fallbackResult(task, depth) {
+    const f = renderNaturalFallback(task, depth);
+    const answer = {
+      observation: f.observation,
+      reasoning: f.reasoning,
+      alternative: f.alternative,
+      teachingPoint: f.teachingPoint,
+      scope: "local",
+      limitations: task.limitations
+    };
+    const result = this.assembleResult(task, answer);
+    const validation = validateCommentaryResult(result, task.evidence, this.expectedFor(task.evidence));
+    return validation.valid ? { result, validation } : { validation };
+  }
   async explainMove(payload = {}) {
     this.checkEpoch(payload.docEpoch);
     const built = await this.engine.buildTask({
@@ -7638,19 +8017,41 @@ ${JSON.stringify(task)}`
       fillMissing: payload.fillMissing ?? true,
       ...payload.minVisits !== void 0 ? { minVisits: payload.minVisits } : {}
     });
+    const depth = payload.depth ?? "amateur_dan";
     const llm = this.getLlm();
-    if (!llm) return { task: built.task, validation: built.validation };
-    try {
-      const response = await llm.completeStructured({ prompt: this.promptForTask(built.task), temperature: 0.2, maxTokens: 1800 }, (raw) => {
-        if (!resultShapeOk(raw)) throw new Error("LLM \u8FD4\u56DE\u7ED3\u6784\u4E0D\u662F CommentaryResult");
-        return raw;
-      });
-      const validation = validateCommentaryResult(response.value, built.evidence, this.expectedFor(built.evidence));
-      if (!validation.valid) return { task: built.task, validation, error: "LLM \u7ED3\u679C\u672A\u901A\u8FC7\u8BC1\u636E\u6821\u9A8C\uFF0C\u5DF2\u964D\u7EA7\u8FD4\u56DE\u786E\u5B9A\u6027 task" };
-      return { task: built.task, result: response.value, validation };
-    } catch (e) {
-      return { task: built.task, validation: built.validation, error: e instanceof Error ? e.message : String(e) };
+    if (!llm) {
+      const fb2 = this.fallbackResult(built.task, depth);
+      return { task: built.task, ...fb2.result ? { result: fb2.result } : {}, validation: fb2.validation.valid ? fb2.validation : built.validation };
     }
+    let lastError = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const natural = buildNaturalCommentaryPrompt({ task: built.task, depth });
+        const prompt = attempt === 0 ? natural.prompt : `${natural.prompt}
+
+\u3010\u4E0A\u4E00\u6B21\u8F93\u51FA\u672A\u901A\u8FC7\u8868\u8FBE\u6821\u9A8C\u3011${lastError}
+\u8BF7\u6362\u4E00\u79CD\u66F4\u81EA\u7136\u7684\u68CB\u7406\u8868\u8FBE\uFF0C\u4E0D\u8981\u590D\u8BFB\u6570\u636E\u3002`;
+        const response = await llm.completeStructured({ system: natural.system, prompt, temperature: attempt === 0 ? 0.2 : 0.1, maxTokens: 1800 }, (raw) => {
+          if (!naturalAnswerShapeOk(raw)) throw new Error("LLM \u8FD4\u56DE\u7ED3\u6784\u4E0D\u662F\u81EA\u7136\u8BB2\u89E3 JSON");
+          return raw;
+        });
+        const result = this.assembleResult(built.task, response.value);
+        const text = Object.values(result.explanation).join(" ");
+        const style = validateNaturalStyle(text);
+        const validation = validateCommentaryResult(result, built.evidence, this.expectedFor(built.evidence));
+        if (style.ok && validation.valid) return { task: built.task, result, validation };
+        lastError = [...style.issues, ...validation.violations.map((x) => x.message)].join("\uFF1B");
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    const fb = this.fallbackResult(built.task, depth);
+    return {
+      task: built.task,
+      ...fb.result ? { result: fb.result } : {},
+      validation: fb.validation.valid ? fb.validation : built.validation,
+      error: `LLM \u8BB2\u89E3\u672A\u901A\u8FC7\u8868\u8FBE/\u8BC1\u636E\u6821\u9A8C\uFF0C\u5DF2\u964D\u7EA7\uFF1A${lastError}`
+    };
   }
   async explainGame(payload = {}) {
     if (!payload.report) throw new CommentaryServiceError("REPORT_REQUIRED", "explainGame \u9700\u8981 EvaluationReport");
@@ -7677,25 +8078,28 @@ ${JSON.stringify(task)}`
     const issue = classifyMoveIssue({ evidence });
     const strategic = analyzeStrategicContext(evidence);
     const task = buildCommentaryTask(evidence, issue, strategic);
-    const fallback = [...task.facts, ...task.inferences, ...task.limitations].join("\n");
+    const fallback = renderNaturalFallback(task, "amateur_dan");
+    const fallbackText = [fallback.observation, fallback.reasoning, fallback.alternative, fallback.metricsFooter].join("\n");
     const llm = this.getLlm();
-    if (!llm) return { answer: fallback, task };
+    if (!llm) return { answer: fallbackText, task };
     try {
+      const natural = buildNaturalCommentaryPrompt({ task, question: payload.question });
       const res = await llm.completeStructured({
-        prompt: `\u53EA\u57FA\u4E8E\u4EE5\u4E0B\u4E8B\u5B9E\u56DE\u7B54\u8FFD\u95EE\uFF0C\u4E0D\u5F97\u7F16\u9020\u3002
-\u95EE\u9898\uFF1A${payload.question}
-\u4E0A\u4E00\u8F6E\u6458\u8981\uFF1A${payload.priorSummary}
-\u4E8B\u5B9E\uFF1A
-${fallback}`,
+        system: natural.system,
+        prompt: `${natural.prompt}
+
+\u8BF7\u53EA\u8F93\u51FA JSON\uFF1A{"answer":"\u57FA\u4E8E\u4E0A\u8FF0\u4E8B\u5B9E\u56DE\u7B54\u68CB\u53CB\u8FFD\u95EE\uFF0C\u4E0D\u8981\u590D\u8BFB\u6570\u636E\u3001\u4E0D\u8981\u7F16\u9020"}`,
         temperature: 0.2,
         maxTokens: 900
       }, (raw) => {
         if (typeof raw !== "object" || raw === null || typeof raw.answer !== "string") throw new Error("LLM \u672A\u8FD4\u56DE answer");
         return raw;
       });
-      return { answer: res.value.answer, task };
+      const answer = res.value.answer;
+      if (!validateNaturalStyle(answer).ok) return { answer: fallbackText, task };
+      return { answer, task };
     } catch {
-      return { answer: fallback, task };
+      return { answer: fallbackText, task };
     }
   }
   async applyPv(payload) {

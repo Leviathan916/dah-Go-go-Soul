@@ -40,7 +40,7 @@ test('CommentaryService: deterministic task without LLM', async () => {
   const { line, service } = setup();
   const result = await service.explainMove({ nodeId: line[1]!.id, docEpoch: 3 });
   assert.equal(result.task.schemaVersion, 1);
-  assert.equal(result.result, undefined);
+  assert.ok(result.result, 'deterministic fallback result');
   assert.equal(result.validation.valid, true);
   assert.ok(result.task.facts.some((x) => x.includes('R16')));
 });

@@ -58,6 +58,8 @@ export interface AnalysisEvidence {
   before?: EvaluationSnapshot;
   after?: EvaluationSnapshot;
   candidates: CandidateEvidence[];
+  /** 纯规则盘面语境；不参与数值校验，只用于自然语言表达 */
+  boardContext?: { actualRegion: string; actualContext: string; recommendedRegion?: string; recommendedContext?: string };
   ownershipSummary?: { localShift: number; globalBalance: number };
   limitations: string[];
 }

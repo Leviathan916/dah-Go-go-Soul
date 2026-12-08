@@ -4,6 +4,7 @@ import {
   type Game,
   type GameNode,
 } from '@gosoul/core';
+import { describeMoveContext } from './board-context';
 import type {
   AnalysisEvidence,
   CandidateEvidence,
@@ -158,6 +159,7 @@ export async function extractAnalysisEvidence(options: ExtractEvidenceOptions): 
 
   const actualMoveGtp = pointToGtp(afterNode.move.point, game.info.size);
   const recommendedMoveGtp = candidates[0]?.gtp ?? null;
+  const boardContext = describeMoveContext(game, beforeNode, afterNode.move.point, recommendedMoveGtp, afterNode.move.color);
   const globalBefore = meanOwnership(before?.ownership);
   const globalAfter = meanOwnership(after?.ownership);
   const local = localShift(before, after, afterNode, game.info.size);
@@ -182,6 +184,7 @@ export async function extractAnalysisEvidence(options: ExtractEvidenceOptions): 
     ...(before ? { before: toSnapshot(before) } : {}),
     ...(after ? { after: toSnapshot(after) } : {}),
     candidates,
+    boardContext,
     ...(ownershipSummary ? { ownershipSummary } : {}),
     limitations,
   };

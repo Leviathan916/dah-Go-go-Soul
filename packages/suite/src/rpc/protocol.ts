@@ -8,7 +8,7 @@
 import type { Color, Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
 import type { EngineState } from '@gosoul/engine';
 import type { EvaluationReport, ReviewUiReportPayload } from '@gosoul/evaluator';
-import type { CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
+import type { CommentaryDepth, CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
 import type { GoRpcEvent, GoRpcRequest, GoRpcResponse } from '@gosoul/dsh-adapter';
 
 export type { GoRpcEvent, GoRpcRequest, GoRpcResponse };
@@ -231,6 +231,7 @@ export interface CommentaryExplainMovePayload {
   docEpoch?: number;
   fillMissing?: boolean;
   minVisits?: number;
+  depth?: CommentaryDepth;
 }
 
 export interface CommentaryExplainResultPayload {

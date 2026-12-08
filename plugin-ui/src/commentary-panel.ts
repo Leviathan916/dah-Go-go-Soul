@@ -1,4 +1,4 @@
-import type { CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
+import type { CommentaryDepth, CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
 import type { ReviewUiReportPayload } from '@gosoul/evaluator';
 import { THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
 
@@ -40,6 +40,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   const [answer, setAnswer] = React.useState('');
   const [pvMode, setPvMode] = React.useState<'actual' | 'ai'>('actual');
   const [title, setTitle] = React.useState('');
+  const [depth, setDepth] = React.useState<CommentaryDepth>('amateur_dan');
   const seq = React.useRef(0);
   React.useEffect(() => () => props.onPreviewPv?.(null), []);
 
@@ -52,6 +53,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       const res = await onCall('commentaryExplainMove', {
         nodeId: props.currentNodeId,
         ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
+        depth,
       }) as ExplainResult;
       if (!finish(n)) return;
       setSingle(res);
@@ -167,6 +169,10 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       h('button', { type: 'button', style: miniButton, disabled: loading || !report, onClick: () => void explainGame() }, '整盘关键手'),
       loading ? h('button', { type: 'button', style: miniButton, onClick: cancel }, '取消') : null,
       h('span', { style: { flex: 1 } }),
+      h('select', { value: depth, onChange: (e: { target: { value: string } }) => setDepth(e.target.value as CommentaryDepth), style: { minHeight: 30, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.5)', color: 'inherit', fontSize: 11 } },
+        h('option', { value: 'beginner' }, '入门讲解'),
+        h('option', { value: 'amateur_dan' }, '业余段位'),
+        h('option', { value: 'advanced' }, '高水平棋理')),
       h('span', { style: { fontSize: 10, opacity: 0.55 } }, '异步 · 不阻塞分析')),
     title ? h('div', { style: { fontSize: 12, color: THEME_TOKENS.accent, fontWeight: 600 } }, title) : null,
     error ? h('div', { style: { fontSize: 12, color: error.startsWith('已') ? '#86efac' : '#fca5a5' } }, error) : null,
