@@ -479,7 +479,7 @@ export function TsumegoPage(props: TsumegoPageProps) {
       h('div', {
         className: 'gosoul-board',
         onClick: handlePlay,
-        style: { width: '100%', maxWidth: 540, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
+        style: { width: '100%', maxWidth: 540, margin: '0 auto', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
         dangerouslySetInnerHTML: { __html: boardSvg },
       }),
 

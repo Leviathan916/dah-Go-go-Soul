@@ -848,7 +848,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 h('div', {
                   className: 'gosoul-board',
                   onClick: playAt,
-                  style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
+                  style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
                   dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo)) },
                 }),
                 showTerritory
