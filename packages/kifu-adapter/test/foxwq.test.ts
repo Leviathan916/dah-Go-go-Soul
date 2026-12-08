@@ -26,5 +26,7 @@ test('fetchFoxKifu parses TXWQFetchChess JSON chess field into validated SGF', a
   assert.equal(adapted.metadata.black, '黑方甲');
   assert.equal(adapted.metadata.white, '白方乙');
   assert.equal(adapted.metadata.result, 'B+R');
+  // Fox 分享页 desc 可能是「白 VS 黑」；标题必须优先用 SGF 的 PB/PW。
+  assert.equal(adapted.title, '黑方甲 vs 白方乙');
   assert.equal(adapted.metadata.moveCount, 2);
 });
