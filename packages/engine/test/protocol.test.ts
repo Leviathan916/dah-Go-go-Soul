@@ -131,7 +131,7 @@ test('validateConfig: unsupported structured rules are reported instead of silen
   assert.ok(bad.some((p) => p.includes('rules 配置不受支持')), JSON.stringify(bad));
 
   const good = await validateConfig(resolveConfig({
-    rules: { scoring: 'area', ko: 'simple', suicide: false, komi: 6.5 },
+    rules: { scoring: 'area', ko: 'positional', suicide: false, komi: 6.5 },
   }));
   assert.equal(good.some((p) => p.includes('rules 配置')), false);
 });
