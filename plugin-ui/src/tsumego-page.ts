@@ -272,7 +272,7 @@ export function TsumegoPage(props: TsumegoPageProps) {
     try {
       const res = await callRpc<{ instance: InstalledTsumegoPackView; reused: boolean }>('tsumegoPackInstall', {
         manifestJson: raw,
-        allowUnverified: true,
+        allowUnverified: false,
       });
       setImportMsg(`题库 ${res.instance.id}（${res.instance.problemCount} 题）${res.reused ? '已复用本地缓存' : '下载校验并安装完成'}`);
       await refreshInstalledPacks();
