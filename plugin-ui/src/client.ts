@@ -231,7 +231,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [libSort, setLibSort] = React.useState<'recent' | 'moves'>('recent');
 
         const [uiMode, setUiMode] = React.useState<'mobile' | 'desktop'>(() => {
-          try { return localStorage.getItem('gosoul.uiMode') === 'desktop' ? 'desktop' : 'mobile'; } catch { return 'mobile'; }
+          try {
+            const saved = localStorage.getItem('gosoul.uiMode');
+            if (saved === 'desktop' || saved === 'mobile') return saved;
+          } catch { /* 忽略 */ }
+          // 宽屏首次打开直接进入桌面布局，不再默认挤成手机单栏。
+          return typeof window !== 'undefined' && window.innerWidth >= 900 ? 'desktop' : 'mobile';
         });
         const [wideViewport, setWideViewport] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 900 : false));
 
@@ -374,6 +379,21 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const entry = snap.line[turn];
           if (entry) { game.selectNode(entry.id); setMessage(`已跳转到第 ${turn} 手`); }
         };
+
+        React.useEffect(() => {
+          if (page !== 'review') return;
+          const onKey = (event: KeyboardEvent): void => {
+            const target = event.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            if (event.key === 'ArrowLeft') { event.preventDefault(); navigate('prev'); }
+            else if (event.key === 'ArrowRight') { event.preventDefault(); navigate('next'); }
+            else if (event.key === 'Home') { event.preventDefault(); navigate('start'); }
+            else if (event.key === 'End') { event.preventDefault(); navigate('end'); }
+          };
+          window.addEventListener('keydown', onKey);
+          return () => window.removeEventListener('keydown', onKey);
+        }, [page, snap?.currentId]);
 
         const promoteVariation = async (nodeId: string): Promise<void> => {
           const result = await call('promoteVariation', { nodeId });
@@ -814,7 +834,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 style: m === mode ? primaryButton : miniButton,
               }, MODE_LABELS[m])),
               h('span', { style: { flex: 1 } }),
-              h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`)),
+              h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`),
+              isDesktop ? h('span', { style: { fontSize: 10, opacity: 0.52, marginLeft: 4 }, title: '快捷键：左右键翻谱，Home/End 首末手' }, '←/→ 翻谱') : null),
 
             (() => {
               const territoryInfo = showTerritory && evaluation?.ownership
