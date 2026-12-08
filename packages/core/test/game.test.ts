@@ -137,7 +137,7 @@ test('evaluation cache: higher visits win, partial never overwrites final, notif
   assert.ok(g.evalCache.set(g.root.id, ev(800, 0.7)));
   assert.equal(g.getSnapshot().evaluation!.winrate, 0.7);
   assert.equal(n, 2);
-  g.setInfo({ komi: 7.5 });
+  g.setInfo({ komi: 6.5 });
   assert.equal(g.evalCache.size, 0, 'komi change invalidates cache');
 });
 
@@ -244,4 +244,20 @@ test('setName renames a branch and survives SGF round-trip', () => {
   const reloaded = Game.fromSgf(sgf);
   const reloadedBranch = reloaded.getSnapshot().variations.find((v) => v.move?.point?.x === 2)!;
   assert.equal(reloadedBranch.name, '主变化 A');
+});
+
+test('Chinese 2002: two consecutive passes are not blocked by superko', () => {
+  const g = Game.create({ size: { w: 9, h: 9 }, rules: 'chinese', komi: 7.5 });
+  assert.ok(g.play(null).ok);
+  assert.ok(g.play(null).ok);
+});
+
+test('Chinese 2002 defaults: new game and SGF without KM use 7.5', () => {
+  const g = Game.create();
+  assert.equal(g.info.rules, 'chinese');
+  assert.equal(g.info.komi, 7.5);
+  const s = Game.fromSgf('(;GM[1]FF[4]SZ[19]RU[chinese];B[pd])');
+  assert.equal(s.info.komi, 7.5);
+  const j = Game.fromSgf('(;GM[1]FF[4]SZ[19]RU[japanese];B[pd])');
+  assert.equal(j.info.komi, 6.5);
 });

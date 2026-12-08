@@ -109,7 +109,7 @@ var samePoint = (a, b) => a === b || !!a && !!b && a.x === b.x && a.y === b.y;
 function defaultInfo(partial = {}) {
   return {
     size: { w: 19, h: 19 },
-    komi: 6.5,
+    komi: 7.5,
     handicap: 0,
     rules: "chinese",
     playerBlack: "",
@@ -315,6 +315,8 @@ function playFailureMessage(reason) {
       return "\u8BE5\u4EA4\u53C9\u70B9\u5DF2\u6709\u68CB\u5B50";
     case "ko":
       return "\u6253\u52AB\u7981\u7740\uFF08\u4E0D\u80FD\u7ACB\u5373\u63D0\u56DE\uFF09";
+    case "superko":
+      return "\u5168\u5C40\u540C\u5F62\u518D\u73B0\uFF08\u4E2D\u56FD\u89C4\u5219 2002 \u7981\u6B62\uFF09";
     case "suicide":
       return "\u81EA\u6740\u624B\uFF08\u843D\u5B50\u540E\u5DF1\u65B9\u68CB\u4E32\u65E0\u6C14\uFF09";
     case "out-of-bounds":
@@ -329,7 +331,7 @@ var RulesMappingError = class extends Error {
   }
 };
 var SUPPORTED_GO_RULES = [
-  { rules: { scoring: "area", ko: "simple", suicide: false, komi: 0 }, kataGo: "chinese" },
+  { rules: { scoring: "area", ko: "positional", suicide: false, komi: 0 }, kataGo: "chinese" },
   { rules: { scoring: "territory", ko: "simple", suicide: false, komi: 0 }, kataGo: "japanese" },
   { rules: { scoring: "area", ko: "positional", suicide: true, komi: 0 }, kataGo: "tromp-taylor" }
 ];
@@ -552,14 +554,15 @@ function parseInfo(props, warnings) {
   }
   const ha = Number(first("HA"));
   info.handicap = Number.isFinite(ha) && ha > 0 ? Math.floor(ha) : 0;
+  const ru = first("RU") || info.rules;
   const km = first("KM");
   const kmNum = Number(km);
   if (km !== "" && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100) info.komi = kmNum;
   else {
-    info.komi = info.handicap > 0 ? 0.5 : 6.5;
+    info.komi = info.handicap > 0 ? 0.5 : /^japanese$/i.test(ru.trim()) ? 6.5 : 7.5;
     if (km !== "" && Number.isFinite(kmNum)) warnings.push(`ignored out-of-range KM[${km}]`);
   }
-  info.rules = first("RU") || info.rules;
+  info.rules = ru;
   info.playerBlack = first("PB");
   info.playerWhite = first("PW");
   info.rankBlack = first("BR");
@@ -1022,7 +1025,7 @@ var Game = class _Game {
   static create(opts = {}) {
     const size = opts.size ?? { w: 19, h: 19 };
     const handicap = opts.handicap && opts.handicap >= 2 ? opts.handicap : 0;
-    const info = defaultInfo({ size, handicap, rules: opts.rules ?? "chinese", komi: opts.komi ?? (handicap ? 0.5 : 6.5) });
+    const info = defaultInfo({ size, handicap, rules: opts.rules ?? "chinese", komi: opts.komi ?? (handicap ? 0.5 : /^japanese$/i.test(opts.rules ?? "chinese") ? 6.5 : 7.5) });
     const root = new GameNode("n0");
     if (handicap) root.setup = { B: handicapPoints(size, handicap), W: [], E: [] };
     return new _Game({ root, info, warnings: [], nextId: 1 });
@@ -1108,6 +1111,19 @@ var Game = class _Game {
     const out = this.pathTo(node);
     for (let n = node.children[0]; n; n = n.children[0]) out.push(n);
     return out;
+  }
+  /** 中国规则 2002：禁止全局同形再现（board + next player）。 */
+  samePosition(a, b) {
+    if (a.next !== b.next || a.w !== b.w || a.h !== b.h) return false;
+    for (let i = 0; i < a.cells.length; i++) if (a.cells[i] !== b.cells[i]) return false;
+    return true;
+  }
+  chineseSuperko() {
+    return /^(?:cn|chinese)$/i.test(this._info.rules.trim());
+  }
+  repeatedPosition(pos) {
+    if (!this.chineseSuperko()) return false;
+    return this.pathTo(this._current).some((n) => this.samePosition(this.positionAt(n), pos));
   }
   positionAt(node) {
     const chain = [];
@@ -1202,6 +1218,7 @@ var Game = class _Game {
     }
     const r = playMove(pos, move);
     if (!r.ok) return r;
+    if (move.point && this.repeatedPosition(r.pos)) return { ok: false, reason: "superko" };
     const node = this.attach(this._current, { move });
     this.positions.set(node.id, r.pos);
     this._current = node;
@@ -1220,12 +1237,14 @@ var Game = class _Game {
     let pos = this.positionAt(from);
     let cursor = from;
     const plan = [];
+    const seen = new Set(this.pathTo(from).map((n) => `${this.positionAt(n).next}:${this.positionAt(n).cells.join("")}`));
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i];
       const existing = cursor?.children.find((c) => sameMove(c.move, move));
       if (existing) {
         pos = this.positionAt(existing);
         plan.push({ move, pos, existing });
+        seen.add(`${pos.next}:${pos.cells.join("")}`);
         cursor = existing;
         continue;
       }
@@ -1233,6 +1252,9 @@ var Game = class _Game {
       const r = playMove(pos, move);
       if (!r.ok) return { ok: false, index: i, reason: r.reason };
       pos = r.pos;
+      const key = `${pos.next}:${pos.cells.join("")}`;
+      if (move.point && this.chineseSuperko() && seen.has(key)) return { ok: false, index: i, reason: "superko" };
+      seen.add(key);
       plan.push({ move, pos });
     }
     const nodes = [];
@@ -3719,7 +3741,7 @@ var fail3 = (code2, message, details) => ({ ok: false, error: { code: code2, mes
 var r12 = (x) => Math.round(x * 10) / 10 + 0;
 var pct2 = (x) => r12(x * 100);
 var leadText = (lead) => Math.abs(lead) < 0.05 ? "\u63A5\u8FD1\u5E73\u5206" : `${lead > 0 ? "\u9ED1" : "\u767D"}\u9886\u5148${Math.abs(lead).toFixed(1)}\u76EE`;
-var REASON = { occupied: "\u8BE5\u70B9\u5DF2\u6709\u68CB\u5B50", suicide: "\u81EA\u6740\u624B", ko: "\u6253\u52AB\u7981\u7740\uFF08\u9700\u5148\u8131\u5148\uFF09", "out-of-bounds": "\u8D85\u51FA\u68CB\u76D8", "no-such-node": "\u8D77\u70B9\u8282\u70B9\u4E0D\u5B58\u5728", empty: "\u6CA1\u6709\u7740\u6CD5" };
+var REASON = { occupied: "\u8BE5\u70B9\u5DF2\u6709\u68CB\u5B50", suicide: "\u81EA\u6740\u624B", ko: "\u6253\u52AB\u7981\u7740\uFF08\u9700\u5148\u8131\u5148\uFF09", superko: "\u5168\u5C40\u540C\u5F62\u518D\u73B0\uFF08\u4E2D\u56FD\u89C4\u5219 2002 \u7981\u6B62\uFF09", "out-of-bounds": "\u8D85\u51FA\u68CB\u76D8", "no-such-node": "\u8D77\u70B9\u8282\u70B9\u4E0D\u5B58\u5728", empty: "\u6CA1\u6709\u7740\u6CD5" };
 var SEVERITY_ZH = { ok: "\u6B63\u5E38", inaccuracy: "\u5C0F\u5931\u8BEF", mistake: "\u5931\u8BEF", blunder: "\u6076\u624B" };
 var gtp = (p, size) => pointToGtp(p, size);
 function parseMoveTokens(tokens, start, size) {
@@ -8254,12 +8276,12 @@ function renderEngineHtml(status, opts = {}) {
 
 // packages/board-ui/src/settings-panel.ts
 var RULES_OPTIONS = [
-  { value: "chinese", label: "\u4E2D\u56FD\u89C4\u5219", note: "\u6570\u5B50\u6CD5\uFF0C\u5E38\u89C1 7.5 \u76EE" },
+  { value: "chinese", label: "\u4E2D\u56FD\u89C4\u5219\uFF082002\uFF09", note: "2002 \u6570\u5B50\u6CD5\uFF0C\u8D34 3\xBE \u5B50\uFF087.5 \u76EE\uFF09" },
   { value: "japanese", label: "\u65E5\u672C\u89C4\u5219", note: "\u6570\u76EE\u6CD5\uFF0C\u5E38\u89C1 6.5 \u76EE" },
   { value: "tromp-taylor", label: "Tromp-Taylor", note: "\u903B\u8F91\u5B9A\u4E49\u89C4\u5219\uFF0C\u5141\u8BB8\u81EA\u6740" }
 ];
 var SETTINGS_PRESETS = [
-  { id: "chinese", label: "\u4E2D\u56FD 7.5 \u76EE", komi: 7.5, rules: "chinese" },
+  { id: "chinese", label: "\u4E2D\u56FD 2002 \xB7 7.5 \u76EE", komi: 7.5, rules: "chinese" },
   { id: "japanese", label: "\u65E5\u97E9 6.5 \u76EE", komi: 6.5, rules: "japanese" },
   { id: "handicap", label: "\u8BA9\u5B50 0.5 \u76EE", komi: 0.5, rules: "chinese" }
 ];
@@ -8571,7 +8593,7 @@ function injectStyles(doc = document) {
 // packages/board-ui/src/workbench.ts
 var uidCounter = 0;
 var raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f) => setTimeout(f, 0);
-var REASON2 = { occupied: "\u8BE5\u70B9\u5DF2\u6709\u68CB\u5B50", suicide: "\u8FD9\u662F\u81EA\u6740\u624B", ko: "\u6253\u52AB\u7981\u7740\uFF0C\u8BF7\u5148\u5728\u522B\u5904\u8D70\u4E00\u624B", "out-of-bounds": "\u8D85\u51FA\u68CB\u76D8" };
+var REASON2 = { occupied: "\u8BE5\u70B9\u5DF2\u6709\u68CB\u5B50", suicide: "\u8FD9\u662F\u81EA\u6740\u624B", ko: "\u6253\u52AB\u7981\u7740\uFF0C\u8BF7\u5148\u5728\u522B\u5904\u8D70\u4E00\u624B", superko: "\u5168\u5C40\u540C\u5F62\u518D\u73B0\uFF08\u4E2D\u56FD\u89C4\u5219 2002 \u7981\u6B62\uFF09", "out-of-bounds": "\u8D85\u51FA\u68CB\u76D8" };
 var DEFAULT_LIVE_VIEW2 = { maxVisits: 300, topN: 8, includeOwnership: true, partialEverySec: 0.5, debounceMs: 120 };
 var fmtInt = (n) => n.toLocaleString("zh-CN");
 var fmtScore = (lead) => Math.abs(lead) < 0.05 ? "\u5E73\u5206" : `${lead > 0 ? "\u9ED1" : "\u767D"}+${Math.abs(lead).toFixed(1)}`;

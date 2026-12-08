@@ -6,7 +6,7 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, isBranchRoute, nearestTrunkNode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, rulesLabel, isBranchRoute, nearestTrunkNode,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
@@ -779,10 +779,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
           const players = resolvePlayers(snap.info, matchMeta);
           const totalMoves = Math.max(0, snap.line.length - 1);
-          const resultText = matchMeta.result || formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves);
+          const endedByTwoPasses = snap.line.length >= 2 && snap.line.slice(-2).every((entry) => entry.move !== null && entry.move.point === null);
+          const resultText = matchMeta.result || (endedByTwoPasses ? '终局（连续虚着）' : formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves));
           const metaSub = [
-            snap.info.rules,
-            `贴 ${snap.info.komi}`,
+            rulesLabel(snap.info.rules),
+            snap.info.rules.trim().toLowerCase() === 'chinese' ? `贴 ${snap.info.komi} 目（3¾ 子）` : `贴 ${snap.info.komi} 目`,
             snap.info.date ? snap.info.date.trim() : '',
           ].filter(Boolean).join(' · ');
           const matchHeader = h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: '7px 10px', fontSize: 12 } },
@@ -878,7 +879,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, stoneDot('W'), `${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
                           h('div', { style: { textAlign: 'right' } },
                             h('div', { style: { fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${territoryInfo.lead >= 0 ? '黑' : '白'}领先 ${Math.abs(territoryInfo.lead).toFixed(1)} 目`),
-                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '数子' : '数目'} · 黑贴 ${snap.info.komi}`),
+                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '2002 数子' : '数目'} · 黑贴 ${snap.info.komi} 目${territoryInfo.scoringMode === 'area' && territoryInfo.neutralPoints ? ` · 公气 ${territoryInfo.neutralPoints}（各半）` : ''}`),
                             h('div', { style: { fontSize: 9, opacity: 0.58, marginTop: 2 } }, '基于领地阈值启发式，非裁判终局数子')))
                       : h('div', { style: { ...glassCard, padding: '7px 10px', fontSize: 12, color: '#fde68a' } }, '形势判断已开启：当前局面尚未分析，请点击下方「分析当前」生成领地与死子判定。'))
                   : null,
@@ -942,7 +943,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             isDesktop ? h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: 8, fontSize: 11 } },
               h('div', null,
                 h('div', { style: { fontSize: 10, opacity: 0.55, marginBottom: 3 } }, '规则 / 贴目'),
-                h('div', { style: { fontWeight: 600 } }, `${snap.info.rules} · 贴 ${snap.info.komi}`)),
+                h('div', { style: { fontWeight: 600 } }, `${rulesLabel(snap.info.rules)} · 贴 ${snap.info.komi} 目`)),
               h('div', null,
                 h('div', { style: { fontSize: 10, opacity: 0.55, marginBottom: 3 } }, '引擎状态'),
                 h('div', { style: { fontWeight: 600 } }, `${ENGINE_LABEL[engineState]}${evaluation ? ` · ${evaluation.visits} visits` : ''}`))) : null,

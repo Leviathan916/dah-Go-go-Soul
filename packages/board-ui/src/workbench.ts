@@ -46,7 +46,7 @@ export interface LiveViewState {
 
 let uidCounter = 0;
 const raf: (f: () => void) => unknown = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 0);
-const REASON: Record<string, string> = { occupied: '该点已有棋子', suicide: '这是自杀手', ko: '打劫禁着，请先在别处走一手', 'out-of-bounds': '超出棋盘' };
+const REASON: Record<string, string> = { occupied: '该点已有棋子', suicide: '这是自杀手', ko: '打劫禁着，请先在别处走一手', superko: '全局同形再现（中国规则 2002 禁止）', 'out-of-bounds': '超出棋盘' };
 export const DEFAULT_LIVE_VIEW: LiveOptionsView = { maxVisits: 300, topN: 8, includeOwnership: true, partialEverySec: 0.5, debounceMs: 120 };
 
 const fmtInt = (n: number): string => n.toLocaleString('zh-CN');

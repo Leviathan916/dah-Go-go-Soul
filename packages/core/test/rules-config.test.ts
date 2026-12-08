@@ -11,11 +11,11 @@ import {
   type GoRules,
 } from '../src/index';
 
-const rules = (over: Partial<GoRules> = {}): GoRules => ({ scoring: 'area', ko: 'simple', suicide: false, komi: 6.5, ...over });
+const rules = (over: Partial<GoRules> = {}): GoRules => ({ scoring: 'area', ko: 'positional', suicide: false, komi: 6.5, ...over });
 
 test('toKataGoRules: supported combinations map exactly', () => {
   assert.equal(toKataGoRules(rules()), 'chinese');
-  assert.equal(toKataGoRules(rules({ scoring: 'territory' })), 'japanese');
+  assert.equal(toKataGoRules(rules({ scoring: 'territory', ko: 'simple' })), 'japanese');
   assert.equal(toKataGoRules(rules({ ko: 'positional', suicide: true })), 'tromp-taylor');
   assert.equal(toKataGoRules(DEFAULT_GO_RULES), 'chinese');
   assert.equal(DEFAULT_GO_RULES.komi, 7.5, '中国规则最新修订贴目为 7.5');
@@ -25,7 +25,6 @@ test('toKataGoRules: supported combinations map exactly', () => {
 test('toKataGoRules: unsupported combinations fail explicitly (never fall back to Chinese)', () => {
   const cases: GoRules[] = [
     rules({ scoring: 'territory', ko: 'positional' }),
-    rules({ ko: 'positional', suicide: false }),
     rules({ ko: 'situational' }),
     rules({ scoring: 'territory', suicide: true }),
     rules({ komi: Number.NaN }),

@@ -26,7 +26,7 @@ export interface RulesOption {
  * 按实施书要求不放进下拉框 —— 宁缺毋滥，避免“提交后静默变中国规则”。
  */
 export const RULES_OPTIONS: readonly RulesOption[] = [
-  { value: 'chinese', label: '中国规则', note: '数子法，常见 7.5 目' },
+  { value: 'chinese', label: '中国规则（2002）', note: '2002 数子法，贴 3¾ 子（7.5 目）' },
   { value: 'japanese', label: '日本规则', note: '数目法，常见 6.5 目' },
   { value: 'tromp-taylor', label: 'Tromp-Taylor', note: '逻辑定义规则，允许自杀' },
 ];
@@ -39,7 +39,7 @@ export interface SettingsPreset {
 }
 
 export const SETTINGS_PRESETS: readonly SettingsPreset[] = [
-  { id: 'chinese', label: '中国 7.5 目', komi: 7.5, rules: 'chinese' },
+  { id: 'chinese', label: '中国 2002 · 7.5 目', komi: 7.5, rules: 'chinese' },
   { id: 'japanese', label: '日韩 6.5 目', komi: 6.5, rules: 'japanese' },
   { id: 'handicap', label: '让子 0.5 目', komi: 0.5, rules: 'chinese' },
 ];

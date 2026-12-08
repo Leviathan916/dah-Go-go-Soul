@@ -11,6 +11,8 @@ export interface TerritoryAssessment {
   deadWhite: number;
   blackLivingStones: number;
   whiteLivingStones: number;
+  /** 双方活棋之间的中立空点，按 2002 中国规则各得一半 */
+  neutralPoints: number;
   /** 按当前规则（中国数子 vs 日韩数目）计算的总目数/子数 */
   blackScore: number;
   whiteScore: number;
@@ -57,7 +59,7 @@ export function assessTerritory(params: {
     const scoringMode: 'area' | 'territory' = r === 'japanese' || r === 'korean' ? 'territory' : 'area';
     return {
       deadStones, owner, blackTerritory: 0, whiteTerritory: 0, deadBlack: 0, deadWhite: 0,
-      blackLivingStones: 0, whiteLivingStones: 0, blackScore: 0, whiteScore: 0, lead: -komi, scoringMode,
+      blackLivingStones: 0, whiteLivingStones: 0, neutralPoints: 0, blackScore: 0, whiteScore: 0, lead: -komi, scoringMode,
     };
   }
 
@@ -105,6 +107,7 @@ export function assessTerritory(params: {
   // 2. 统计空点归属（含死子所在交叉点）
   let blackTerritory = deadWhite;
   let whiteTerritory = deadBlack;
+  let neutralPoints = 0;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -116,6 +119,9 @@ export function assessTerritory(params: {
       } else if (o < -0.25) {
         owner[y]![x] = 'W';
         whiteTerritory++;
+      } else if (blackLivingStones > 0 && whiteLivingStones > 0) {
+        // 中国围棋竞赛规则（2002）数子法：双方活棋之间的空点各得一半。
+        neutralPoints++;
       }
     }
   }
@@ -127,8 +133,8 @@ export function assessTerritory(params: {
   let blackScore = 0;
   let whiteScore = 0;
   if (scoringMode === 'area') {
-    blackScore = blackLivingStones + blackTerritory;
-    whiteScore = whiteLivingStones + whiteTerritory;
+    blackScore = blackLivingStones + blackTerritory + neutralPoints / 2;
+    whiteScore = whiteLivingStones + whiteTerritory + neutralPoints / 2;
   } else {
     // 日韩规则：空地 + 提子 + 死子。
     // deadWhite/deadBlack 的交叉点已计入 blackTerritory/whiteTerritory，
@@ -147,6 +153,7 @@ export function assessTerritory(params: {
     deadWhite,
     blackLivingStones,
     whiteLivingStones,
+    neutralPoints,
     blackScore,
     whiteScore,
     lead,

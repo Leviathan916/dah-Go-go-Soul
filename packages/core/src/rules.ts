@@ -55,7 +55,7 @@ export function groupAt(pos: Position, start: number): { stones: number[]; liber
   return { stones, liberties: [...libs] };
 }
 
-export type PlayFailure = 'out-of-bounds' | 'occupied' | 'suicide' | 'ko';
+export type PlayFailure = 'out-of-bounds' | 'occupied' | 'suicide' | 'ko' | 'superko';
 export type PlayResult =
   | { ok: true; pos: Position; captured: number }
   | { ok: false; reason: PlayFailure };
@@ -165,6 +165,7 @@ export function playFailureMessage(reason: PlayFailure): string {
   switch (reason) {
     case 'occupied': return '该交叉点已有棋子';
     case 'ko': return '打劫禁着（不能立即提回）';
+    case 'superko': return '全局同形再现（中国规则 2002 禁止）';
     case 'suicide': return '自杀手（落子后己方棋串无气）';
     case 'out-of-bounds': return '坐标越界';
   }
@@ -183,7 +184,7 @@ export class RulesMappingError extends Error {
 
 /** 已建立精确映射、可双向往返的规则组合。 */
 export const SUPPORTED_GO_RULES: ReadonlyArray<{ rules: GoRules; kataGo: string }> = [
-  { rules: { scoring: 'area', ko: 'simple', suicide: false, komi: 0 }, kataGo: 'chinese' },
+  { rules: { scoring: 'area', ko: 'positional', suicide: false, komi: 0 }, kataGo: 'chinese' },
   { rules: { scoring: 'territory', ko: 'simple', suicide: false, komi: 0 }, kataGo: 'japanese' },
   { rules: { scoring: 'area', ko: 'positional', suicide: true, komi: 0 }, kataGo: 'tromp-taylor' },
 ];

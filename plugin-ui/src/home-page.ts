@@ -1,5 +1,5 @@
 import type { GameSnapshot } from '@gosoul/core';
-import type { EngineStatusView } from '@gosoul/board-ui';
+import { rulesLabel, type EngineStatusView } from '@gosoul/board-ui';
 import type { ReviewUiReportPayload } from '@gosoul/evaluator';
 import { ENGINE_LABEL, ENGINE_TONE, glassCard, miniButton, primaryButton, subCard } from './ui-theme';
 
@@ -29,7 +29,7 @@ export function HomePage(props: HomePageProps) {
     h('div', { style: glassCard },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 } },
         h('strong', { style: { fontSize: 15 } }, '当前棋局'),
-        h('span', { style: { fontSize: 11, opacity: 0.7 } }, snap ? `${snap.size.w}×${snap.size.h} · ${snap.info.rules} · 贴目 ${snap.info.komi}` : '未连接')),
+        h('span', { style: { fontSize: 11, opacity: 0.7 } }, snap ? `${snap.size.w}×${snap.size.h} · ${rulesLabel(snap.info.rules)} · 贴目 ${snap.info.komi}` : '未连接')),
       snap
         ? h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
             h('div', { style: { fontSize: 13, lineHeight: 1.5 } },

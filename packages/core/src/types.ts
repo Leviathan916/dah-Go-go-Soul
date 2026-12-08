@@ -33,7 +33,7 @@ export interface GoRules {
   komi: number;
 }
 
-export const DEFAULT_GO_RULES: GoRules = { scoring: 'area', ko: 'simple', suicide: false, komi: 7.5 };
+export const DEFAULT_GO_RULES: GoRules = { scoring: 'area', ko: 'positional', suicide: false, komi: 7.5 };
 
 export interface GameInfo {
   size: BoardSize;
@@ -55,7 +55,7 @@ export interface GameInfo {
 
 export function defaultInfo(partial: Partial<GameInfo> = {}): GameInfo {
   return {
-    size: { w: 19, h: 19 }, komi: 6.5, handicap: 0, rules: 'chinese',
+    size: { w: 19, h: 19 }, komi: 7.5, handicap: 0, rules: 'chinese',
     playerBlack: '', playerWhite: '', rankBlack: '', rankWhite: '',
     result: '', date: '', event: '', name: '', extra: {}, ...partial,
   };

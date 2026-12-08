@@ -90,15 +90,16 @@ function parseInfo(props: Record<string, string[]>, warnings: string[]): GameInf
   }
   const ha = Number(first('HA'));
   info.handicap = Number.isFinite(ha) && ha > 0 ? Math.floor(ha) : 0;
+  const ru = first('RU') || info.rules;
   const km = first('KM');
   const kmNum = Number(km);
   // 与 setInfo 的范围保持一致；异常 KM（例如 375）不能污染整盘评估。
   if (km !== '' && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100) info.komi = kmNum;
   else {
-    info.komi = info.handicap > 0 ? 0.5 : 6.5;
+    info.komi = info.handicap > 0 ? 0.5 : (/^japanese$/i.test(ru.trim()) ? 6.5 : 7.5);
     if (km !== '' && Number.isFinite(kmNum)) warnings.push(`ignored out-of-range KM[${km}]`);
   }
-  info.rules = first('RU') || info.rules;
+  info.rules = ru;
   info.playerBlack = first('PB'); info.playerWhite = first('PW');
   info.rankBlack = first('BR'); info.rankWhite = first('WR');
   info.result = first('RE'); info.date = first('DT'); info.event = first('EV'); info.name = first('GN');

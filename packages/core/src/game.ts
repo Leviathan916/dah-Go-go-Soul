@@ -119,7 +119,7 @@ export class Game {
   static create(opts: { size?: BoardSize; komi?: number; handicap?: number; rules?: string } = {}): Game {
     const size = opts.size ?? { w: 19, h: 19 };
     const handicap = opts.handicap && opts.handicap >= 2 ? opts.handicap : 0;
-    const info = defaultInfo({ size, handicap, rules: opts.rules ?? 'chinese', komi: opts.komi ?? (handicap ? 0.5 : 6.5) });
+    const info = defaultInfo({ size, handicap, rules: opts.rules ?? 'chinese', komi: opts.komi ?? (handicap ? 0.5 : (/^japanese$/i.test(opts.rules ?? 'chinese') ? 6.5 : 7.5)) });
     const root = new GameNode('n0');
     if (handicap) root.setup = { B: handicapPoints(size, handicap), W: [], E: [] };
     return new Game({ root, info, warnings: [], nextId: 1 });
@@ -189,6 +189,22 @@ export class Game {
     const out = this.pathTo(node);
     for (let n = node.children[0]; n; n = n.children[0]) out.push(n);
     return out;
+  }
+
+  /** 中国规则 2002：禁止全局同形再现（board + next player）。 */
+  private samePosition(a: Position, b: Position): boolean {
+    if (a.next !== b.next || a.w !== b.w || a.h !== b.h) return false;
+    for (let i = 0; i < a.cells.length; i++) if (a.cells[i] !== b.cells[i]) return false;
+    return true;
+  }
+
+  private chineseSuperko(): boolean {
+    return /^(?:cn|chinese)$/i.test(this._info.rules.trim());
+  }
+
+  private repeatedPosition(pos: Position): boolean {
+    if (!this.chineseSuperko()) return false;
+    return this.pathTo(this._current).some((n) => this.samePosition(this.positionAt(n), pos));
   }
 
   positionAt(node: GameNode): Position {
@@ -264,6 +280,7 @@ export class Game {
     if (existing) { this.selectNode(existing.id); return { ok: true, node: existing, created: false }; }
     const r = playMove(pos, move);
     if (!r.ok) return r;
+    if (move.point && this.repeatedPosition(r.pos)) return { ok: false, reason: 'superko' };
     const node = this.attach(this._current, { move });
     this.positions.set(node.id, r.pos);
     this._current = node;
@@ -284,14 +301,24 @@ export class Game {
     let pos = this.positionAt(from);
     let cursor: GameNode | undefined = from;
     const plan: { move: Move; pos: Position; existing?: GameNode }[] = [];
+    const seen = new Set(this.pathTo(from).map((n) => `${this.positionAt(n).next}:${this.positionAt(n).cells.join('')}`));
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i]!;
       const existing: GameNode | undefined = cursor?.children.find((c) => sameMove(c.move, move));
-      if (existing) { pos = this.positionAt(existing); plan.push({ move, pos, existing }); cursor = existing; continue; }
+      if (existing) {
+        pos = this.positionAt(existing);
+        plan.push({ move, pos, existing });
+        seen.add(`${pos.next}:${pos.cells.join('')}`);
+        cursor = existing;
+        continue;
+      }
       cursor = undefined;
       const r = playMove(pos, move);
       if (!r.ok) return { ok: false, index: i, reason: r.reason };
       pos = r.pos;
+      const key = `${pos.next}:${pos.cells.join('')}`;
+      if (move.point && this.chineseSuperko() && seen.has(key)) return { ok: false, index: i, reason: 'superko' };
+      seen.add(key);
       plan.push({ move, pos });
     }
 
