@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>棋魂 GoSoul · 全产品生态 UI 原型（Mock）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; color: #e6edf3; font-family: system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 25% 15%, #1e3a5f, #0f172a 60%, #020617);
+      min-height: 100vh; padding: 12px 12px 84px;
+    }
+    .shell { max-width: 1240px; margin: 0 auto; }
+    .glass {
+      background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 12px; padding: 12px;
+    }
+    .sub { background: rgba(2, 6, 23, 0.42); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 9px; padding: 10px; }
+    .btn {
+      min-height: 40px; padding: 0 12px; border-radius: 8px; cursor: pointer; font-size: 13px;
+      border: 1px solid rgba(148,163,184,0.28); background: rgba(15,23,42,0.68); color: inherit;
+    }
+    .btn-primary { border-color: #e8c479; background: rgba(232,196,121,0.18); color: #e8c479; font-weight: 600; }
+    .desktop-shell { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; align-items: start; }
+    .review-grid { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 16px; align-items: start; }
+    .bottom-nav {
+      display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+      grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 6px 10px;
+      background: rgba(10, 15, 26, 0.86); backdrop-filter: blur(14px); border-top: 1px solid rgba(148,163,184,0.22);
+    }
+    @media (max-width: 899px) {
+      .desktop-shell { display: block; }
+      .desktop-rail { display: none !important; }
+      .review-grid { grid-template-columns: 1fr; }
+      .bottom-nav { display: grid; }
+    }
+    .board {
+      width: 100%; max-width: 680px; aspect-ratio: 1/1; margin: 0 auto;
+      background: #dcb35c; border-radius: 8px; padding: 12px; display: flex; align-items: center; justify-content: center;
+      color: #6b4f1d; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .badge { font-size: 10px; padding: 2px 6px; border-radius: 99px; background: rgba(245,158,11,0.18); color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="glass" style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+      <strong style="font-size:15px;">棋魂 GoSoul</strong>
+      <span style="padding:3px 8px;border-radius:99px;font-size:11px;border:1px solid rgba(148,163,184,0.28);">主干</span>
+      <span style="flex:1"></span>
+      <span style="font-size:12px;">● 已连接（Mock）</span>
+      <button class="btn" style="min-height:34px;border-radius:17px;">×</button>
+    </div>
+
+    <div class="desktop-shell">
+      <div class="glass desktop-rail" style="display:flex;flex-direction:column;gap:6px;padding:8px;">
+        <button class="btn" onclick="go('home')">首页</button>
+        <button class="btn" onclick="go('library')">棋谱库</button>
+        <button class="btn btn-primary" onclick="go('review')">复盘</button>
+        <button class="btn" onclick="go('mine')">我的</button>
+      </div>
+
+      <div>
+        <div id="page-home" style="display:none;flex-direction:column;gap:12px;">
+          <div class="glass"><strong>当前棋局</strong><p style="font-size:13px;opacity:.8;">当前第 103 手 · 中国规则 · 贴目 7.5（Mock）</p><button class="btn btn-primary" onclick="go('review')">继续复盘 / 研究</button></div>
+          <div class="glass"><strong>成长与训练</strong><div class="sub" style="margin-top:8px;font-size:12px;opacity:.75;">暂无历史趋势数据；棋魂不会绘制虚构成长曲线。死活训练规划中。</div></div>
+        </div>
+
+        <div id="page-library" style="display:none;">
+          <div class="glass"><strong>棋谱库（Mock 示例）</strong><div class="sub" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;"><span>黑方甲 vs 白方乙 · 103 手</span><button class="btn btn-primary" onclick="go('review')">打开</button></div></div>
+        </div>
+
+        <div id="page-review" class="review-grid">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;gap:6px;"><button class="btn btn-primary">复盘</button><button class="btn">研究</button><button class="btn">打谱</button></div>
+            <div class="board">19×19 棋盘主舞台（#dcb35c）</div>
+            <div class="glass" style="display:flex;gap:6px;"><button class="btn">⏮</button><button class="btn">上一手</button><button class="btn">下一手</button><button class="btn">⏭</button></div>
+          </div>
+          <div class="glass">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>复盘报告</strong><span class="badge">实验/未校准</span></div>
+            <div class="sub" style="font-size:12px;margin-bottom:8px;">全盘 · 黑损目 0.92 · 一选 55.8% · 好手 76.9%</div>
+            <div class="sub" style="font-size:12px;">发挥水准六档柱状分布 · 关键手跳转卡片</div>
+          </div>
+        </div>
+
+        <div id="page-mine" style="display:none;flex-direction:column;gap:12px;">
+          <div class="glass"><strong>KataGo 引擎与一键部署</strong><p style="font-size:12px;opacity:.75;">状态：已连接 · 一键安装/修复 · 移动单栏/桌面双栏切换</p></div>
+          <div class="glass" style="font-size:12px;opacity:.75;">棋力估计标为「实验/未校准」；Human SL 入口保持隐藏。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom-nav">
+    <button class="btn" style="border:0;background:transparent;" onclick="go('home')">首页</button>
+    <button class="btn" style="border:0;background:transparent;" onclick="go('library')">棋谱库</button>
+    <button class="btn" style="border:0;color:#e8c479;font-weight:600;" onclick="go('review')">复盘</button>
+    <button class="btn" style="border:0;background:transparent;" onclick="go('mine')">我的</button>
+  </div>
+
+  <script>
+    function go(id) {
+      ['home','library','review','mine'].forEach(p => {
+        const el = document.getElementById('page-' + p);
+        el.style.display = p === id ? (p === 'review' ? 'grid' : 'flex') : 'none';
+      });
+    }
+  </script>
+</body>
+</html>

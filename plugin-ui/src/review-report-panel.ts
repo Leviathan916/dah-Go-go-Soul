@@ -1,4 +1,5 @@
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
+import { glassCard, subCard } from './ui-theme';
 
 export interface ReviewReportPanelProps {
   React: typeof import('react');
@@ -29,7 +30,16 @@ const PHASE_TABS: Array<{ id: GamePhase; label: string }> = [
   { id: 'endgame', label: '官子' },
 ];
 
-const TIER_LABEL: Record<string, { text: string; color: string }> = {
+const QUALITY_BUCKETS: Array<{ key: 'best' | 'good' | 'normal' | 'inaccuracy' | 'mistake' | 'blunder'; label: string; color: string }> = [
+  { key: 'best', label: '最佳', color: '#2fa36b' },
+  { key: 'good', label: '好手', color: '#2aa7c9' },
+  { key: 'normal', label: '一般', color: '#94a3b8' },
+  { key: 'inaccuracy', label: '欠佳', color: '#d4a017' },
+  { key: 'mistake', label: '失误', color: '#a9662a' },
+  { key: 'blunder', label: '恶手', color: '#d23b2f' },
+];
+
+const TIER_MAP: Record<string, { text: string; color: string }> = {
   best: { text: '最佳', color: '#2fa36b' },
   good: { text: '好手', color: '#2aa7c9' },
   normal: { text: '一般', color: '#94a3b8' },
@@ -38,14 +48,6 @@ const TIER_LABEL: Record<string, { text: string; color: string }> = {
   blunder: { text: '恶手', color: '#d23b2f' },
   uncertain: { text: '不确定', color: '#cbd5e1' },
 };
-
-const cardStyle = {
-  background: 'rgba(15, 23, 42, 0.72)',
-  backdropFilter: 'blur(12px)',
-  border: '1px solid rgba(148, 163, 184, 0.22)',
-  borderRadius: 10,
-  padding: 12,
-} as const;
 
 /**
  * 复盘报告面板（只消费 ReviewUiReportPayload / EvaluationReport，不在 UI 重算任何算法）。
@@ -69,14 +71,19 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
     return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10 } },
       header,
       error ? h('div', { style: { fontSize: 12, color: '#ffb4a8' } }, error) : null,
-      h('div', { style: { ...cardStyle, fontSize: 13, opacity: 0.8, lineHeight: 1.5 } },
-        loading ? '正在汇总棋局评估与关键手，请稍候…' : '还没有生成复盘报告。点击「生成复盘报告」即可查看阶段统计、关键手与棋力参考。'));
+      h('div', { style: { ...glassCard, fontSize: 13, opacity: 0.82, lineHeight: 1.55 } },
+        loading ? '正在汇总棋局评估与关键手，请稍候…' : '还没有生成复盘报告。点击「生成复盘报告」即可查看阶段统计、六档发挥分布、关键手与棋力参考。'));
   }
 
   const { report, payload, analysisRevision } = result;
   const stale = analysisRevision !== currentRevision;
   const phaseData = report.byPhase[phase] ?? report.byPhase.all;
   const visibleBlunders = phaseData.blunders.filter((b) => !b.suppressed).slice(0, 8);
+
+  const maxBucket = Math.max(
+    1,
+    ...QUALITY_BUCKETS.map((b) => Math.max(phaseData.black.qualityDistribution[b.key] ?? 0, phaseData.white.qualityDistribution[b.key] ?? 0)),
+  );
 
   const caveats: string[] = [];
   if (report.provenance.totalMoves === 0) caveats.push('当前棋谱暂无着法。');
@@ -87,7 +94,7 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
   caveats.push('棋力估计目前仅作参考，未通过正式对局库校准前统一显示「实验/未校准」。');
 
   const renderSideRow = (label: string, m: typeof phaseData.black) => h('div', {
-    style: { display: 'grid', gridTemplateColumns: '48px repeat(4, 1fr)', gap: 6, fontSize: 12, alignItems: 'center', padding: '6px 0', borderTop: '1px solid rgba(148,163,184,0.14)' },
+    style: { display: 'grid', gridTemplateColumns: '44px repeat(4, 1fr)', gap: 6, fontSize: 12, alignItems: 'center', padding: '6px 0', borderTop: '1px solid rgba(148,163,184,0.14)' },
   },
   h('strong', null, label),
   h('span', null, `损目 ${m.avgScoreLoss.toFixed(2)}`),
@@ -104,7 +111,7 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       : null,
 
     // 总览 + 阶段切片
-    h('div', { style: cardStyle },
+    h('div', { style: glassCard },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 } },
         h('span', { style: { fontSize: 13, fontWeight: 600 } }, `总览 · ${report.rules} · 贴目 ${report.komi} · ${report.provenance.totalMoves} 手`),
         h('div', { style: { display: 'flex', gap: 4 } },
@@ -122,31 +129,47 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
       renderSideRow('黑方', phaseData.black),
       renderSideRow('白方', phaseData.white)),
 
+    // 六档发挥水准分布（只读 qualityDistribution）
+    h('div', { style: glassCard },
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 } },
+        h('span', { style: { fontSize: 13, fontWeight: 600 } }, '发挥水准六档分布'),
+        h('span', { style: { fontSize: 11, opacity: 0.7 } }, '黑（实） / 白（浅）')),
+      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, alignItems: 'end', height: 84, paddingTop: 6 } },
+        ...QUALITY_BUCKETS.map((b) => {
+          const bc = phaseData.black.qualityDistribution[b.key] ?? 0;
+          const wc = phaseData.white.qualityDistribution[b.key] ?? 0;
+          const bh = Math.max(4, Math.round((bc / maxBucket) * 44));
+          const wh = Math.max(4, Math.round((wc / maxBucket) * 44));
+          return h('div', { key: b.key, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 } },
+            h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 3, height: 48 } },
+              h('div', { title: `黑 ${b.label}: ${bc}`, style: { width: 10, height: bh, borderRadius: '3px 3px 0 0', background: '#18181b', border: '1px solid rgba(255,255,255,0.3)' } }),
+              h('div', { title: `白 ${b.label}: ${wc}`, style: { width: 10, height: wh, borderRadius: '3px 3px 0 0', background: '#f8fafc', opacity: 0.85 } })),
+            h('span', { style: { fontSize: 10, padding: '1px 5px', borderRadius: 4, background: b.color, color: '#fff', fontWeight: 600 } }, b.label),
+            h('span', { style: { fontSize: 10, opacity: 0.72 } }, `${bc}/${wc}`));
+        }))),
+
     // 棋力卡片（强制保留 实验/未校准 badge）
-    h('div', { style: cardStyle },
+    h('div', { style: glassCard },
       h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 6 } }, '棋力参考'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
         ...(['black', 'white'] as const).map((side) => {
           const s = payload.strengthDisplay[side];
-          return h('div', {
-            key: side,
-            style: { padding: 8, borderRadius: 8, background: 'rgba(2, 6, 23, 0.35)', border: '1px solid rgba(148,163,184,0.16)' },
-          },
-          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, marginBottom: 4 } },
-            h('span', { style: { fontSize: 12, opacity: 0.78 } }, side === 'black' ? '黑方' : '白方'),
-            h('span', { style: { fontSize: 10, padding: '2px 6px', borderRadius: 99, background: 'rgba(245,158,11,0.18)', color: '#fbbf24' } }, s.badge)),
-          h('div', { style: { fontSize: 14, fontWeight: 600 } }, s.rankRange),
-          h('div', { style: { fontSize: 11, opacity: 0.65, marginTop: 4, lineHeight: 1.35 } }, s.basisNote));
+          return h('div', { key: side, style: subCard },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, marginBottom: 4 } },
+              h('span', { style: { fontSize: 12, opacity: 0.78 } }, side === 'black' ? '黑方' : '白方'),
+              h('span', { style: { fontSize: 10, padding: '2px 6px', borderRadius: 99, background: 'rgba(245,158,11,0.18)', color: '#fbbf24' } }, s.badge)),
+            h('div', { style: { fontSize: 14, fontWeight: 600 } }, s.rankRange),
+            h('div', { style: { fontSize: 11, opacity: 0.65, marginTop: 4, lineHeight: 1.35 } }, s.basisNote));
         }))),
 
     // 关键手跳转列表
-    h('div', { style: cardStyle },
+    h('div', { style: glassCard },
       h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 6 } }, `关键问题手（${visibleBlunders.length}）`),
       visibleBlunders.length === 0
         ? h('div', { style: { fontSize: 12, opacity: 0.65 } }, '当前阶段暂无显著失误或恶手。')
         : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             ...visibleBlunders.map((b) => {
-              const meta = TIER_LABEL[b.tier] ?? TIER_LABEL.uncertain!;
+              const meta = TIER_MAP[b.tier] ?? TIER_MAP.uncertain!;
               return h('button', {
                 key: `${b.nodeId}-${b.turn}`,
                 type: 'button',
@@ -162,7 +185,7 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
             }))),
 
     // 限制与不确定性说明
-    h('div', { style: { ...cardStyle, fontSize: 11, opacity: 0.78, lineHeight: 1.5 } },
+    h('div', { style: { ...glassCard, fontSize: 11, opacity: 0.78, lineHeight: 1.5 } },
       h('strong', { style: { display: 'block', marginBottom: 4, fontSize: 12 } }, '可信度与限制说明'),
       ...caveats.map((c, i) => h('div', { key: i }, `• ${c}`))));
 }

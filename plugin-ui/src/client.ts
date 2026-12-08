@@ -1,20 +1,22 @@
 /**
- * GoSoul UI：侧栏「棋魂」行 + 移动端优先/桌面端双栏工作台。
+ * GoSoul UI：侧栏「棋魂」入口 + 涨棋网式四页产品生态（首页 / 棋谱库 / 复盘 / 我的）。
  *
- * 入口沿用 DSH 稳定模式：main 面板 + sidebar.panellist（图标 + label）。
- * 面板只通过 /api/gosoul/rpc 访问宿主持有的棋局/引擎，不直接碰 Node。
- * 只消费 EvaluationReport / ReviewUiReportPayload，不在 UI 复制算法。
+ * 入口沿用 DSH 稳定模式：main 面板 + sidebar.panellist + settings.section。
+ * 只消费 /api/gosoul/rpc 现有契约，不重算算法，不伪造未实现能力。
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, classifyPlayedMove, parseKomi, renderBoardSvg,
-  type MoveQuality,
-  type BoardViewState, type EngineStatusView, type Mode,
+  type MoveQuality, type BoardViewState, type EngineStatusView, type Mode,
 } from '@gosoul/board-ui';
 import type { Evaluation, GameSnapshot, Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
 import { createSettingsPage } from './settings';
 import { ReviewReportPanel } from './review-report-panel';
+import { HomePage } from './home-page';
+import { LibraryPage, type LibraryEntryItem } from './library-page';
+import { MinePage } from './mine-page';
+import { ENGINE_LABEL, ENGINE_TONE, THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
 
 declare global {
   interface Window {
@@ -25,6 +27,8 @@ declare global {
 const PANEL_ID = 'gosoul';
 const API = '/api/gosoul/rpc';
 const DIAG = '/api/go-katago/diag';
+
+type TopPage = 'home' | 'library' | 'review' | 'mine';
 
 interface UiRpc {
   call<T>(type: string, payload?: unknown): Promise<T>;
@@ -39,16 +43,7 @@ interface ReviewReportRpcResult {
   analysisRevision: number;
   requestId: string;
 }
-interface LibraryEntryItem {
-  id: string;
-  name: string;
-  source: string;
-  createdAt: string;
-  moveCount: number;
-  mainlineCount?: number;
-  black: string;
-  white: string;
-}
+interface DeployStatusView { status: string; message: string; version?: string; executable?: string; modelPath?: string; error?: string }
 
 function diag(stage: string, detail: unknown = ''): void {
   try {
@@ -60,7 +55,7 @@ function diag(stage: string, detail: unknown = ''): void {
         detail: typeof detail === 'string' ? detail : JSON.stringify(detail),
         ua: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : '',
       }),
-    }).catch(() => { /* 诊断失败不影响界面 */ });
+    }).catch(() => {});
   } catch { /* 忽略 */ }
 }
 
@@ -102,62 +97,43 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         };
       }
 
-      const ENGINE_LABEL: Record<EngineStatusView['state'], string> = {
-        stopped: '未连接', starting: '正在启动', ready: '已连接', restarting: '正在重启', stopping: '正在停止', failed: '启动失败',
-      };
-      const ENGINE_TONE: Record<EngineStatusView['state'], string> = {
-        stopped: '#9aa4b2', starting: '#d4a017', ready: '#22a06b', restarting: '#d4a017', stopping: '#9aa4b2', failed: '#dc3b30',
-      };
       const fmtPct = (v: number): string => `${(v * 100).toFixed(1)}%`;
       const fmtLead = (v: number): string => `${v >= 0 ? '黑' : '白'}+${Math.abs(v).toFixed(1)}`;
-
       function boardHtmlForUi(state: BoardViewState): string {
         return renderBoardSvg(state).replace(/<rect class="gb-wood"[^>]*\/>/, '');
       }
 
-      const glassCard = {
-        background: 'rgba(15, 23, 42, 0.72)',
-        backdropFilter: 'blur(12px)',
-        border: '1px solid rgba(148, 163, 184, 0.22)',
-        borderRadius: 10,
-        padding: 10,
-      } as const;
-
-      const miniButton = {
-        minWidth: 42, minHeight: 40, padding: '0 10px', borderRadius: 8,
-        border: '1px solid rgba(148, 163, 184, 0.28)',
-        background: 'rgba(15, 23, 42, 0.68)',
-        color: 'inherit', cursor: 'pointer', fontSize: 13,
-      } as const;
-
-      const primaryButton = {
-        ...miniButton,
-        borderColor: '#e8c479',
-        background: 'rgba(232, 196, 121, 0.16)',
-        color: '#e8c479',
-        fontWeight: 600,
-      } as const;
-
-      function tabButton(id: 'analysis' | 'report' | 'settings', label: string, current: string, set: (v: 'analysis' | 'report' | 'settings') => void) {
+      function subTabBtn(id: 'analysis' | 'report' | 'notes', label: string, current: string, set: (v: 'analysis' | 'report' | 'notes') => void) {
         return h('button', {
           type: 'button', onClick: () => set(id),
           style: {
-            flex: 1, minHeight: 42, padding: '0 10px', border: 0, background: 'transparent',
-            color: current === id ? '#e8c479' : 'inherit',
-            borderBottom: current === id ? '2px solid #e8c479' : '2px solid transparent',
+            flex: 1, minHeight: 42, padding: '0 8px', border: 0, background: 'transparent',
+            color: current === id ? THEME_TOKENS.accent : 'inherit',
+            borderBottom: current === id ? `2px solid ${THEME_TOKENS.accent}` : '2px solid transparent',
             cursor: 'pointer', fontSize: 13, fontWeight: current === id ? 600 : 400,
           },
         }, label);
       }
 
+      const NAV_ITEMS: Array<{ id: TopPage; label: string }> = [
+        { id: 'home', label: '首页' },
+        { id: 'library', label: '棋谱库' },
+        { id: 'review', label: '复盘' },
+        { id: 'mine', label: '我的' },
+      ];
+
       function Workbench(props: { onClose: () => void }) {
+        const [page, setPage] = React.useState<TopPage>('review');
         const [snap, setSnap] = React.useState<GameSnapshot | null>(null);
         const [evaluation, setEvaluation] = React.useState<Evaluation | null>(null);
         const [analysisRevision, setAnalysisRevision] = React.useState(0);
         const [evalRevision, setEvalRevision] = React.useState<number | null>(null);
         const [engine, setEngine] = React.useState<EngineStatusView | undefined>();
+        const [deploy, setDeploy] = React.useState<DeployStatusView | null>(null);
+        const [deployBusy, setDeployBusy] = React.useState(false);
+
         const [mode, setMode] = React.useState<Mode>('review');
-        const [tab, setTab] = React.useState<'analysis' | 'report' | 'settings'>('analysis');
+        const [reviewTab, setReviewTab] = React.useState<'analysis' | 'report' | 'notes'>('analysis');
         const [auto, setAuto] = React.useState(true);
         const [error, setError] = React.useState('');
         const [message, setMessage] = React.useState('');
@@ -166,7 +142,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [dirty, setDirty] = React.useState(false);
         const [showPv, setShowPv] = React.useState(false);
 
-        // 复盘报告状态（只消费 reviewReport RPC）
+        // 复盘报告状态
         const [reportResult, setReportResult] = React.useState<ReviewReportRpcResult | null>(null);
         const [reportLoading, setReportLoading] = React.useState(false);
         const [reportProgress, setReportProgress] = React.useState('');
@@ -174,11 +150,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [reportPhase, setReportPhase] = React.useState<GamePhase>('all');
         const reportReqIdRef = React.useRef<string | null>(null);
 
-        // 棋谱库快捷列表
+        // 棋谱库状态
         const [libEntries, setLibEntries] = React.useState<LibraryEntryItem[]>([]);
         const [libBusy, setLibBusy] = React.useState('');
+        const [libQuery, setLibQuery] = React.useState('');
+        const [libSource, setLibSource] = React.useState<'all' | 'review' | 'study' | 'import'>('all');
+        const [libSort, setLibSort] = React.useState<'recent' | 'moves'>('recent');
 
-        // 视口宽度与桌面/移动偏好
         const [uiMode, setUiMode] = React.useState<'mobile' | 'desktop'>(() => {
           try { return localStorage.getItem('gosoul.uiMode') === 'desktop' ? 'desktop' : 'mobile'; } catch { return 'mobile'; }
         });
@@ -193,16 +171,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
         React.useEffect(() => {
           const onResize = (): void => setWideViewport(window.innerWidth >= 900);
-          const onMode = (event: Event): void => {
-            const next = (event as CustomEvent<string>).detail;
-            setUiMode(next === 'desktop' ? 'desktop' : 'mobile');
-          };
+          const onMode = (event: Event): void => setUiMode((event as CustomEvent<string>).detail === 'desktop' ? 'desktop' : 'mobile');
           window.addEventListener('resize', onResize);
           window.addEventListener('gosoul-ui-mode', onMode);
-          return () => {
-            window.removeEventListener('resize', onResize);
-            window.removeEventListener('gosoul-ui-mode', onMode);
-          };
+          return () => { window.removeEventListener('resize', onResize); window.removeEventListener('gosoul-ui-mode', onMode); };
         }, []);
 
         React.useEffect(() => {
@@ -257,6 +229,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 }
               });
               void rpc.call<EngineStatusView>('engineStatus').then(setEngine).catch(() => {});
+              void rpc.call<DeployStatusView>('deployStatus').then(setDeploy).catch(() => {});
               void rpc.call<{ entries: LibraryEntryItem[] }>('libraryList').then((r) => setLibEntries(r.entries)).catch(() => {});
               diag('panel-sync-ok');
               try {
@@ -283,7 +256,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         }, []);
 
         React.useEffect(() => {
-          if (!snap || !auto || mode === 'kifu') return;
+          if (!snap || !auto || mode === 'kifu' || page !== 'review') return;
           if (!engine || engine.state !== 'ready') return;
           const key = `${snap.currentId}:${analysisRevision}:${mode}`;
           if (requestedRef.current === key) return;
@@ -294,7 +267,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               .catch((e: Error) => setMessage(`分析请求失败：${e.message}`));
           }, 180);
           return () => clearTimeout(timer);
-        }, [snap?.currentId, analysisRevision, auto, mode, engine?.state]);
+        }, [snap?.currentId, analysisRevision, auto, mode, engine?.state, page]);
 
         const call = async <T,>(type: string, payload?: unknown): Promise<T | undefined> => {
           try {
@@ -319,10 +292,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const game = gameRef.current;
           if (!game || !snap) return;
           const entry = snap.line[turn];
-          if (entry) {
-            game.selectNode(entry.id);
-            setMessage(`已跳转到第 ${turn} 手`);
-          }
+          if (entry) { game.selectNode(entry.id); setMessage(`已跳转到第 ${turn} 手`); }
         };
 
         const playAt = (event: React.MouseEvent<HTMLDivElement>): void => {
@@ -353,9 +323,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           } catch (e) {
             setReportError(e instanceof Error ? e.message : String(e));
             setReportProgress('');
-          } finally {
-            setReportLoading(false);
-          }
+          } finally { setReportLoading(false); }
         };
 
         const cancelReport = async (): Promise<void> => {
@@ -363,13 +331,23 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           try {
             await rpcRef.current.call('cancelReviewReport', reportReqIdRef.current ? { targetRequestId: reportReqIdRef.current } : {});
             setReportProgress('已取消');
-          } catch (e) {
-            setReportError(e instanceof Error ? e.message : String(e));
-          }
+          } catch (e) { setReportError(e instanceof Error ? e.message : String(e)); }
         };
 
         const engineAction = (action: 'engineStart' | 'engineStop' | 'engineRestart'): void => {
           void call(action).then((status) => { if (status) setEngine(status as EngineStatusView); });
+        };
+
+        const refreshDeploy = async (): Promise<void> => {
+          const d = await call<DeployStatusView>('deployStatus');
+          if (d) setDeploy(d);
+        };
+
+        const installDeploy = async (): Promise<void> => {
+          setDeployBusy(true);
+          const d = await call<DeployStatusView>('deployInstall');
+          setDeployBusy(false);
+          if (d) { setDeploy(d); setMessage(d.message); }
         };
 
         const newGame = async (): Promise<void> => {
@@ -377,7 +355,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (typeof window !== 'undefined' && !window.confirm('新建空棋局会清空当前变化树，确定？')) return;
           const blank = `(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[${snap.info.komi}]RU[${snap.info.rules}])`;
           const result = await call('loadSgf', { sgf: blank });
-          if (result) { requestedRef.current = ''; setReportResult(null); setMessage('已新建空棋局'); }
+          if (result) { requestedRef.current = ''; setReportResult(null); setMessage('已新建空棋局'); setPage('review'); }
         };
 
         const importSgf = async (file: File): Promise<void> => {
@@ -385,7 +363,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           try {
             const text = await file.text();
             const result = await call('loadSgf', { sgf: text, mode: 'lenient' });
-            if (result) { requestedRef.current = ''; setReportResult(null); setMessage(`已导入 ${file.name}`); }
+            if (result) { requestedRef.current = ''; setReportResult(null); setMessage(`已导入 ${file.name}`); setPage('review'); }
           } catch (e) { setMessage(`导入失败：${e instanceof Error ? e.message : String(e)}`); }
         };
 
@@ -433,7 +411,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             requestedRef.current = '';
             setReportResult(null);
             setMessage(`已打开「${title}」（第 0 手主干）`);
-            setTab('analysis');
+            setPage('review');
+            setReviewTab('analysis');
           }
         };
 
@@ -479,10 +458,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           : undefined;
         const turn = snap?.nextPlayer === 'W' ? '白' : '黑';
         const engineState = engine?.state ?? 'stopped';
-        const isDesktopDual = uiMode === 'desktop' && wideViewport;
+        const isDesktop = uiMode === 'desktop' && wideViewport;
         const hasVariations = !!snap && snap.variations.length > 1;
 
-        const renderAnalysis = (): any => {
+        const renderAnalysisTab = (): any => {
           const parts: any[] = [
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
               h('button', { type: 'button', onClick: analyzeNow, style: primaryButton, disabled: engineState !== 'ready' }, '分析当前'),
@@ -499,7 +478,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             parts.push(h('div', { style: { ...glassCard, marginTop: 10, fontSize: 13, opacity: 0.78 } }, '打谱模式：AI 候选与胜率已隐藏，防止剧透。'));
           } else if (!evaluation) {
             parts.push(h('div', { style: { ...glassCard, marginTop: 10, fontSize: 13, opacity: 0.78 } },
-              engineState === 'ready' ? '暂无当前局面评估，点击「分析当前」开始计算。' : '引擎未连接，请先在「设置」中启动 KataGo 引擎。'));
+              engineState === 'ready' ? '暂无当前局面评估，点击「分析当前」开始计算。' : '引擎未连接，请前往「我的」启动 KataGo 引擎。'));
           } else {
             const rows: any[] = [];
             if (stale) rows.push(h('div', { style: { fontSize: 12, color: '#fde68a', marginBottom: 6 } }, '设置已更改，待重新分析；旧评估仅作参考'));
@@ -518,88 +497,131 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           return h('div', { style: { paddingTop: 10 } }, ...parts);
         };
 
-        const renderSettings = (): any => h('div', { style: { paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
-          // 规则与贴目
-          h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('strong', { style: { fontSize: 13 } }, '棋局规则与贴目'),
-            h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-              h('button', { type: 'button', style: miniButton, onClick: () => { setKomiDraft(String((Number(komiDraft) || 0) - 0.5)); setDirty(true); } }, '−0.5'),
-              h('input', {
-                value: komiDraft, inputMode: 'decimal',
-                onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setKomiDraft(e.target.value); setDirty(true); },
-                style: { width: 90, minHeight: 40, borderRadius: 7, border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(2,6,23,0.4)', color: 'inherit', textAlign: 'center' },
-              }),
-              h('button', { type: 'button', style: miniButton, onClick: () => { setKomiDraft(String((Number(komiDraft) || 0) + 0.5)); setDirty(true); } }, '+0.5')),
-            h('select', {
-              value: rulesDraft,
-              onChange: (e: React.ChangeEvent<HTMLSelectElement>) => { setRulesDraft(e.target.value); setDirty(true); },
-              style: { minHeight: 42, borderRadius: 7, border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 8px' },
-            }, ...RULES_OPTIONS.map((r) => h('option', { key: r.value, value: r.value }, r.label))),
-            h('div', { style: { display: 'flex', gap: 8 } },
-              h('button', { type: 'button', onClick: () => void applySettings(), style: primaryButton, disabled: !dirty }, '应用设置'),
-              h('button', { type: 'button', onClick: () => { if (snap) { setKomiDraft(String(snap.info.komi)); setRulesDraft(snap.info.rules); } setDirty(false); setMessage(''); }, style: miniButton }, '还原'))),
+        const renderNotesTab = (): any => h('div', { style: { paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('div', { style: glassCard },
+            h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '当前节点注释'),
+            h('div', { style: { fontSize: 13, opacity: 0.8, lineHeight: 1.5 } }, snap?.comment ? snap.comment : '当前手暂无棋谱注释。')),
+          h('div', { style: glassCard },
+            h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '主干与分支（前瞻预留）'),
+            h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 8 } },
+              hasVariations ? `当前节点有 ${snap!.variations.length} 条后续分支。` : '当前位于主干路线上。'),
+            h('button', { type: 'button', style: miniButton, onClick: () => { navigate('start'); setMessage('已回到主干起点'); } }, '回到第 0 手主干')));
 
-          // 引擎与布局模式
-          h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('strong', { style: { fontSize: 13 } }, 'KataGo 引擎与界面布局'),
-            h('div', { style: { fontSize: 12, opacity: 0.78 } },
-              `状态：${ENGINE_LABEL[engineState]}${engine?.version ? ` · v${engine.version}` : ''}${engine?.model ? ` · ${engine.model}` : ''}${engine?.backend ? ` (${engine.backend})` : ''}`),
+        const renderReviewPage = () => {
+          if (error) {
+            return h('div', { style: { ...glassCard, borderColor: 'rgba(224,93,93,0.5)', color: '#ffb4a8', fontSize: 13 } }, `连接宿主失败：${error}`);
+          }
+          if (!snap) {
+            return h('div', { style: { ...glassCard, padding: 24, opacity: 0.75, fontSize: 13 } }, '正在连接棋局…');
+          }
+          return h('div', {
+            style: isDesktop
+              ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 390px', gap: 16, alignItems: 'start' }
+              : { display: 'flex', flexDirection: 'column', gap: 10 },
+          },
+          // 棋盘主舞台
+          h('div', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' } },
+              ...MODES.map((m) => h('button', {
+                key: m, type: 'button', onClick: () => { setMode(m); setMessage(''); },
+                'aria-pressed': m === mode,
+                style: m === mode ? primaryButton : miniButton,
+              }, MODE_LABELS[m])),
+              h('span', { style: { flex: 1 } }),
+              h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`)),
+
+            h('div', {
+              className: 'gosoul-board',
+              onClick: playAt,
+              style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
+              dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
+            }),
+
+            h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: 8 } },
+              h('button', { type: 'button', onClick: () => navigate('start'), style: miniButton }, '⏮'),
+              h('button', { type: 'button', onClick: () => navigate('prev'), style: miniButton }, '上一手'),
+              h('button', { type: 'button', onClick: () => navigate('next'), style: miniButton }, '下一手'),
+              h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
+              h('span', { style: { flex: 1 } }),
+              quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
+
             h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-              h('button', { type: 'button', style: miniButton, onClick: () => engineAction('engineStart'), disabled: engineState !== 'stopped' && engineState !== 'failed' }, '启动引擎'),
-              h('button', { type: 'button', style: miniButton, onClick: () => engineAction('engineStop'), disabled: engineState !== 'ready' && engineState !== 'starting' }, '停止'),
-              h('button', { type: 'button', style: miniButton, onClick: () => engineAction('engineRestart') }, '重启')),
-            engine?.error ? h('div', { style: { fontSize: 12, color: '#ffb4a8' } }, engine.error) : null,
-            h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 } },
-              h('span', { style: { fontSize: 12, opacity: 0.75 } }, '界面布局：'),
-              h('button', { type: 'button', style: uiMode === 'mobile' ? primaryButton : miniButton, onClick: () => switchUiMode('mobile') }, '移动单栏'),
-              h('button', { type: 'button', style: uiMode === 'desktop' ? primaryButton : miniButton, onClick: () => switchUiMode('desktop') }, '桌面双栏'))),
+              h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已回到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '回到 0 手'),
+              h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
+              h('button', { type: 'button', onClick: () => fileRef.current?.click(), style: miniButton }, '导入 SGF'),
+              h('button', { type: 'button', onClick: () => void exportSgfFile(), style: miniButton }, '导出 SGF'),
+              h('button', { type: 'button', onClick: () => void saveToLibrary(), style: primaryButton }, '保存棋谱'))),
 
-          // 棋谱库快捷管理
-          h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
-              h('strong', { style: { fontSize: 13 } }, `棋谱库（${libEntries.length}）`),
-              h('button', { type: 'button', style: { ...miniButton, minHeight: 32, fontSize: 12 }, onClick: () => void refreshLibrary() }, '刷新')),
-            libEntries.length === 0
-              ? h('div', { style: { fontSize: 12, opacity: 0.65 } }, '暂无保存的棋谱，先在棋魂里保存一局吧。')
-              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflow: 'auto' } },
-                  ...libEntries.map((item) => h('div', {
-                    key: item.id,
-                    style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, background: 'rgba(2,6,23,0.4)', border: '1px solid rgba(148,163,184,0.14)' },
-                  },
-                  h('div', { style: { flex: 1, minWidth: 0 } },
-                    h('div', { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, item.name),
-                    h('div', { style: { fontSize: 11, opacity: 0.65 } }, `${item.source === 'study' ? '打谱' : '复盘'} · ${item.moveCount} 手 · ${item.createdAt.slice(0, 10)}`)),
-                  h('button', { type: 'button', disabled: libBusy === item.id, style: { ...miniButton, minHeight: 34, fontSize: 12 }, onClick: () => void openFromLibrary(item.id, item.name) }, libBusy === item.id ? '载入中…' : '打开'),
-                  h('button', { type: 'button', disabled: libBusy === item.id, style: { ...miniButton, minHeight: 34, fontSize: 12, color: '#fca5a5' }, onClick: () => void deleteFromLibrary(item.id, item.name) }, '删'))))),
+          // 右侧 / 下方控制台
+          h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
+            h('div', { style: { display: 'flex', borderBottom: THEME_TOKENS.border } },
+              subTabBtn('analysis', '分析', reviewTab, setReviewTab),
+              subTabBtn('report', '复盘报告', reviewTab, setReviewTab),
+              subTabBtn('notes', '笔记与分支', reviewTab, setReviewTab)),
+            reviewTab === 'analysis'
+              ? renderAnalysisTab()
+              : reviewTab === 'report'
+                ? h(ReviewReportPanel, {
+                    React, h, result: reportResult, currentRevision: analysisRevision,
+                    loading: reportLoading, progressText: reportProgress, error: reportError,
+                    phase: reportPhase, onPhaseChange: setReportPhase,
+                    onGenerate: () => void generateReport(),
+                    onCancel: () => void cancelReport(),
+                    onJumpToTurn: jumpToTurn,
+                    buttonStyle: miniButton,
+                    primaryButtonStyle: primaryButton,
+                  })
+                : renderNotesTab()));
+        };
 
-          h('div', { style: { fontSize: 11, opacity: 0.55, lineHeight: 1.45 } },
-            '说明：当前棋力估计处于实验阶段（未校准）；Human SL 人类风格诊断需等待权重接入，暂未开放入口。'));
-
-        const renderConsole = () => h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } },
-          message ? h('div', { style: { marginBottom: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(232,196,121,0.14)', border: '1px solid rgba(232,196,121,0.35)', fontSize: 12, color: '#fde68a' } }, message) : null,
-          h('div', { style: { display: 'flex', borderBottom: '1px solid rgba(148, 163, 184, 0.22)' } },
-            tabButton('analysis', '分析', tab, setTab),
-            tabButton('report', '复盘报告', tab, setTab),
-            tabButton('settings', '设置', tab, setTab)),
-          tab === 'analysis'
-            ? renderAnalysis()
-            : tab === 'report'
-              ? h(ReviewReportPanel, {
-                  React, h, result: reportResult, currentRevision: analysisRevision,
-                  loading: reportLoading, progressText: reportProgress, error: reportError,
-                  phase: reportPhase, onPhaseChange: setReportPhase,
-                  onGenerate: () => void generateReport(),
-                  onCancel: () => void cancelReport(),
-                  onJumpToTurn: jumpToTurn,
-                  buttonStyle: miniButton,
-                  primaryButtonStyle: primaryButton,
-                })
-              : renderSettings());
+        const renderActivePage = () => {
+          if (page === 'home') {
+            return h(HomePage, {
+              h, snap, engine, deployStatus: deploy,
+              recentReport: reportResult ? { payload: reportResult.payload, gameId: reportResult.report.gameId } : null,
+              libraryCount: libEntries.length,
+              onGoReview: () => setPage('review'),
+              onGoLibrary: () => setPage('library'),
+              onGoMine: () => setPage('mine'),
+              onNewGame: () => void newGame(),
+              onImportClick: () => fileRef.current?.click(),
+            });
+          }
+          if (page === 'library') {
+            return h(LibraryPage, {
+              h, entries: libEntries, busyId: libBusy,
+              query: libQuery, sourceFilter: libSource, sortBy: libSort,
+              onQueryChange: setLibQuery, onSourceFilterChange: setLibSource, onSortByChange: setLibSort,
+              onRefresh: () => void refreshLibrary(),
+              onImportClick: () => fileRef.current?.click(),
+              onOpen: (id, name) => void openFromLibrary(id, name),
+              onDelete: (id, name) => void deleteFromLibrary(id, name),
+            });
+          }
+          if (page === 'mine') {
+            return h(MinePage, {
+              h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty,
+              onKomiChange: (v) => { setKomiDraft(v); setDirty(true); },
+              onRulesChange: (v) => { setRulesDraft(v); setDirty(true); },
+              onApplyRules: () => void applySettings(),
+              onResetRules: () => { if (snap) { setKomiDraft(String(snap.info.komi)); setRulesDraft(snap.info.rules); } setDirty(false); setMessage(''); },
+              onEngineAction: engineAction,
+              onDeployInstall: () => void installDeploy(),
+              onRefreshDeploy: () => void refreshDeploy(),
+              onUiModeChange: switchUiMode,
+              onGoLibrary: () => setPage('library'),
+              onImportClick: () => fileRef.current?.click(),
+              onExportClick: () => void exportSgfFile(),
+            });
+          }
+          return renderReviewPage();
+        };
 
         return h('div', {
           className: 'gosoul-main',
           style: {
-            height: '100%', overflowX: 'hidden', overflowY: 'auto', boxSizing: 'border-box', padding: '10px 12px 28px',
+            height: '100%', overflowX: 'hidden', overflowY: 'auto', boxSizing: 'border-box',
+            padding: isDesktop ? '14px 16px 24px' : 'max(48px, env(safe-area-inset-top, 48px)) 12px 84px',
             background: 'transparent', color: 'var(--dsw-alias-label-primary, #e6edf3)',
             fontFamily: 'var(--dsw-font-family, system-ui, sans-serif)',
           },
@@ -618,86 +640,67 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           + '.gosoul-main .gb-sc{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:2.2px;font:600 9px system-ui,sans-serif}'
           + '.gosoul-main .gb-pvstone{opacity:.84;pointer-events:none}'),
 
-        h('div', { style: { maxWidth: isDesktopDual ? 1200 : 720, margin: '0 auto' } },
-          // 顶栏（含壁纸半透明卡 + 引擎状态 + 主干/分支占位 + 关闭 ×）
-          h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, padding: '8px 10px' } },
-            h('span', { style: { width: 26, height: 26, display: 'inline-flex', color: '#e8c479', flexShrink: 0 } }, h(SidebarIcon, { size: 26 })),
+        h('input', {
+          ref: fileRef, type: 'file', accept: '.sgf,application/x-go-sgf,text/plain', style: { display: 'none' },
+          onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+            const file = e.target.files?.[0];
+            if (file) void importSgf(file);
+            e.target.value = '';
+          },
+        }),
+
+        h('div', { style: { maxWidth: isDesktop ? 1240 : 720, margin: '0 auto' } },
+          // 顶栏（避让 DSH 顶部挂件 + 引擎状态 + 主干占位 + 关闭 ×）
+          h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, padding: '8px 12px' } },
+            h('span', { style: { width: 24, height: 24, display: 'inline-flex', color: THEME_TOKENS.accent, flexShrink: 0 } }, h(SidebarIcon, { size: 24 })),
             h('div', { style: { display: 'flex', flexDirection: 'column', lineHeight: 1.15 } },
               h('strong', { style: { fontSize: 15, letterSpacing: '.04em' } }, '棋魂'),
               h('span', { style: { fontSize: 10, opacity: 0.6 } }, 'GoSoul')),
-            // 主干/分支前瞻占位徽章
-            snap
-              ? h('button', {
-                  type: 'button',
-                  title: '主干/分支锚点占位（点击回到第 0 手主干）',
-                  onClick: () => { navigate('start'); setMessage('已回到主干起点'); },
-                  style: {
-                    marginLeft: 6, padding: '3px 8px', borderRadius: 99, fontSize: 11, cursor: 'pointer',
-                    border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(2,6,23,0.4)', color: '#cbd5e1',
-                  },
-                }, mode === 'research' ? '研究中 · 回到主干' : (hasVariations ? '含分支 · 主干' : '主干'))
-              : null,
+            snap ? h('button', {
+              type: 'button',
+              onClick: () => { navigate('start'); setPage('review'); setMessage('已回到主干起点'); },
+              style: { marginLeft: 6, padding: '3px 8px', borderRadius: 99, fontSize: 11, cursor: 'pointer', border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.4)', color: '#cbd5e1' },
+            }, mode === 'research' ? '研究中 · 回到主干' : (hasVariations ? '含分支 · 主干' : '主干')) : null,
             h('span', { style: { flex: 1 } }),
             h('span', { title: engine?.error ?? engineState, style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, opacity: 0.85 } },
               h('i', { style: { width: 8, height: 8, borderRadius: 4, background: ENGINE_TONE[engineState] } }),
               ENGINE_LABEL[engineState]),
             h('button', {
               type: 'button', onClick: props.onClose, 'aria-label': '关闭棋魂工作台',
-              style: { width: 34, height: 34, borderRadius: 17, border: '1px solid rgba(148,163,184,0.32)', background: 'rgba(2,6,23,0.4)', color: 'inherit', cursor: 'pointer', flexShrink: 0 },
+              style: { width: 34, height: 34, borderRadius: 17, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: 'inherit', cursor: 'pointer', flexShrink: 0 },
             }, '×')),
 
-          error
-            ? h('div', { style: { ...glassCard, borderColor: 'rgba(224,93,93,0.5)', color: '#ffb4a8', fontSize: 13 } }, `连接宿主失败：${error}`)
-            : snap
-              ? h('div', {
-                  style: isDesktopDual
-                    ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 16, alignItems: 'start' }
-                    : { display: 'flex', flexDirection: 'column', gap: 10 },
-                },
-                // 左侧 / 顶部：模式栏 + 棋盘 + 导航与快捷动作
-                h('div', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
-                  h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' } },
-                    ...MODES.map((m) => h('button', {
-                      key: m, type: 'button', onClick: () => { setMode(m); setMessage(''); },
-                      'aria-pressed': m === mode,
-                      style: m === mode ? primaryButton : miniButton,
-                    }, MODE_LABELS[m])),
-                    h('span', { style: { flex: 1 } }),
-                    h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`)),
+          message ? h('div', { style: { marginBottom: 10, padding: '7px 10px', borderRadius: 8, background: 'rgba(232,196,121,0.14)', border: '1px solid rgba(232,196,121,0.35)', fontSize: 12, color: '#fde68a' } }, message) : null,
 
-                  h('div', {
-                    className: 'gosoul-board',
-                    onClick: playAt,
-                    style: { width: '100%', maxWidth: isDesktopDual ? 740 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-                    dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
-                  }),
+          isDesktop
+            ? h('div', { style: { display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 14, alignItems: 'start' } },
+                // 桌面端左侧导航 Rail
+                h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: 8, position: 'sticky', top: 12 } },
+                  ...NAV_ITEMS.map((item) => h('button', {
+                    key: item.id, type: 'button', onClick: () => setPage(item.id),
+                    style: { ...(page === item.id ? primaryButton : miniButton), textAlign: 'left', padding: '0 12px' },
+                  }, item.label))),
+                h('div', { style: { minWidth: 0 } }, renderActivePage()))
+            : renderActivePage()),
 
-                  h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-                    h('button', { type: 'button', onClick: () => navigate('start'), style: miniButton }, '⏮'),
-                    h('button', { type: 'button', onClick: () => navigate('prev'), style: miniButton }, '上一手'),
-                    h('button', { type: 'button', onClick: () => navigate('next'), style: miniButton }, '下一手'),
-                    h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
-                    h('span', { style: { flex: 1 } }),
-                    quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
-
-                  h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-                    h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已回到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '回到 0 手'),
-                    h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
-                    h('button', { type: 'button', onClick: () => fileRef.current?.click(), style: miniButton }, '导入 SGF'),
-                    h('button', { type: 'button', onClick: () => void exportSgfFile(), style: miniButton }, '导出 SGF'),
-                    h('button', { type: 'button', onClick: () => void saveToLibrary(), style: primaryButton }, '保存棋谱'),
-                    h('input', {
-                      ref: fileRef, type: 'file', accept: '.sgf,application/x-go-sgf,text/plain', style: { display: 'none' },
-                      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-                        const file = e.target.files?.[0];
-                        if (file) void importSgf(file);
-                        e.target.value = '';
-                      },
-                    }))),
-
-                // 右侧 / 底部：控制台
-                renderConsole())
-              : h('div', { style: { ...glassCard, padding: 24, opacity: 0.75, fontSize: 13 } }, '正在连接棋局…')));
+        // 移动端底部 4-Tab 玻璃导航栏
+        !isDesktop
+          ? h('div', {
+              style: {
+                position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 20,
+                display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: '6px 10px calc(6px + env(safe-area-inset-bottom, 0px))',
+                background: THEME_TOKENS.bgNav, backdropFilter: 'blur(14px)', borderTop: THEME_TOKENS.border,
+              },
+            }, ...NAV_ITEMS.map((item) => h('button', {
+              key: item.id, type: 'button', onClick: () => setPage(item.id),
+              style: {
+                minHeight: 42, borderRadius: 8, border: 0, cursor: 'pointer', fontSize: 13,
+                background: page === item.id ? 'rgba(232,196,121,0.18)' : 'transparent',
+                color: page === item.id ? THEME_TOKENS.accent : 'rgba(230,237,243,0.78)',
+                fontWeight: page === item.id ? 600 : 400,
+              },
+            }, item.label)))
+          : null);
       }
 
       return {
