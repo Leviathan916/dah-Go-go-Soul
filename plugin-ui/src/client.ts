@@ -186,13 +186,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 if (!pending) return;
                 try {
                   const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf: pending });
+                  let finalSnap = loaded?.snapshot;
+                  let finalRevision = loaded?.analysisRevision ?? 0;
+                  if (finalSnap?.line?.length) {
+                    const last = finalSnap.line[finalSnap.line.length - 1]!.id;
+                    const end = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: last });
+                    if (end?.snapshot) { finalSnap = end.snapshot; finalRevision = end.analysisRevision; }
+                  }
                   try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
-                  if (loaded?.snapshot) {
-                    setSnap(loaded.snapshot);
-                    setAnalysisRevision(loaded.analysisRevision);
-                    setEvaluation(loaded.snapshot.evaluation ?? null);
-                    setKomiDraft(String(loaded.snapshot.info.komi));
-                    setRulesDraft(loaded.snapshot.info.rules);
+                  if (finalSnap) {
+                    setSnap(finalSnap);
+                    setAnalysisRevision(finalRevision);
+                    setEvaluation(finalSnap.evaluation ?? null);
+                    setKomiDraft(String(finalSnap.info.komi));
+                    setRulesDraft(finalSnap.info.rules);
                     diag('pending-load', 'ok');
                   }
                 } catch (e) {

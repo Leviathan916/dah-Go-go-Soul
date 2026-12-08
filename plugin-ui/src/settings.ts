@@ -112,7 +112,11 @@ export function createSettingsPage(deps: SettingsPageDeps) {
         if (loaded) {
           // 先写入接力槽：即使设置页里的 loadSgf 失败/面板尚未挂载，工作台挂载时也会再取一次。
           try { localStorage.setItem(PENDING_SGF_KEY, loaded.sgf); } catch { /* 容量不足时仍走 RPC */ }
-          const result = await call('loadSgf', { sgf: loaded.sgf });
+          const result = await call<{ snapshot: { line: Array<{ id: string }> } }>('loadSgf', { sgf: loaded.sgf });
+          if (result?.snapshot?.line?.length) {
+            const last = result.snapshot.line[result.snapshot.line.length - 1]!.id;
+            await call('navigate', { nodeId: last });
+          }
           diag('library-load', { ok: !!result, bytes: loaded.sgf.length });
           openWorkbench();
         }
