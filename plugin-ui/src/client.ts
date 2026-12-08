@@ -100,10 +100,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
           size: snap.size, board: snap.board, moveOrder: snap.moveOrder, lastMove: snap.lastMove,
-          koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: [...snap.markers, ...(previewPv ?? []).map((gtp, i) => {
+          koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: snap.markers,
+          ...(previewPv?.length ? { previewPv: previewPv.map((gtp, i) => {
             const p = gtpToPoint(gtp, snap.size);
-            return p ? { kind: 'LB' as const, point: p, label: String(i + 1) } : null;
-          }).filter((x): x is NonNullable<typeof x> => x !== null)],
+            return p ? { point: p, color: (i % 2 === 0 ? (evaluation?.toPlay ?? snap.nextPlayer) : ((evaluation?.toPlay ?? snap.nextPlayer) === 'B' ? 'W' : 'B')) as 'B' | 'W' } : null;
+          }).filter((x): x is NonNullable<typeof x> => x !== null) } : {}),
           candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer,
           ...(showTerritory && evaluation?.ownership ? { ownership: evaluation.ownership, ...(territory ? { deadStones: territory.deadStones } : {}) } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
@@ -343,13 +344,19 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           };
         }, []);
 
+        const previousNodeIdRef = React.useRef<string | null>(null);
         React.useEffect(() => {
-          // 跳转/载入新节点后，旧评估候选不能继续画在新棋盘上；等新分析事件回来再显示。
-          setEvaluation(null);
-          setEvalRevision(null);
-          setPvIndex(null);
-          setPreviewPv(null);
-        }, [snap?.currentId, analysisRevision]);
+          // 只在节点真正变化时清空旧评估；首次载入必须保留 snapshot.evaluation。
+          // 不能监听 analysisRevision：首次载入/同步 revision 时会把刚拿到的候选清掉。
+          const id = snap?.currentId ?? null;
+          if (previousNodeIdRef.current !== null && id !== previousNodeIdRef.current) {
+            setEvaluation(null);
+            setEvalRevision(null);
+            setPvIndex(null);
+            setPreviewPv(null);
+          }
+          previousNodeIdRef.current = id;
+        }, [snap?.currentId]);
 
         React.useEffect(() => {
           if (!snap || !auto || mode === 'kifu' || page !== 'review') return;

@@ -27,6 +27,8 @@ export interface BoardViewState {
   qualityColor?: string;
   /** 常驻变化图（0 = 一选），与 hover 的 PV 共用图层 */
   pvIndex?: number | null;
+  /** Commentary 面板的独立 PV 预览（真实黑白棋子，不是 LB 文字） */
+  previewPv?: { point: Point; color: Color }[];
   /** 形势判断：死子标记矩阵（deadStones[y][x] = true 表示该棋子判死） */
   deadStones?: boolean[][];
 }
@@ -45,6 +47,17 @@ function stoneShapes(s: BoardViewState): string {
     const show = s.showMoveNumbers === 'all' || (s.showMoveNumbers === 'last' && n > 0 && n > maxOrder - s.lastN);
     if (show && n > 0) out += `<text class="gb-num ${st === 'B' ? 'on-b' : 'on-w'}" x="${px(x)}" y="${px(y)}" style="fill:${st === 'B' ? '#fff' : '#111'};font-size:13px;font-weight:600;text-anchor:middle">${n}</text>`;
   }
+  return out;
+}
+
+function previewPvShapes(s: BoardViewState): string {
+  if (!s.previewPv?.length) return '';
+  let out = '';
+  s.previewPv.forEach((m, i) => {
+    if (s.board[m.point.y]?.[m.point.x]) return;
+    out += `<circle class="gb-pvstone gb-${m.color === 'B' ? 'b' : 'w'}" cx="${px(m.point.x)}" cy="${px(m.point.y)}" r="${R}" fill="url(#${s.uid}-${m.color === 'B' ? 'b' : 'w'})" opacity="0.9"/>` +
+      `<text class="gb-num ${m.color === 'B' ? 'on-b' : 'on-w'}" x="${px(m.point.x)}" y="${px(m.point.y)}" style="fill:${m.color === 'B' ? '#fff' : '#111'};font-size:13px;font-weight:600;text-anchor:middle">${i + 1}</text>`;
+  });
   return out;
 }
 
@@ -161,5 +174,5 @@ export function renderBoardSvg(s: BoardViewState): string {
     `<path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g>` +
     `<g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g>` +
     `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand">${candidateShapes(s)}</g>` +
-    `<g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
+    `<g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
 }
