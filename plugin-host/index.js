@@ -7545,7 +7545,7 @@ var CommentaryService = class {
     const provider = this.getLlm();
     if (!provider) return { ok: false, provider: "none", message: "\u6CA1\u6709\u53EF\u7528\u7684 LLM \u914D\u7F6E" };
     try {
-      const res = await provider.completeStructured({ prompt: '\u53EA\u8F93\u51FA JSON\uFF1A{"ok":true}', maxTokens: 20 }, (raw) => {
+      const res = await provider.completeStructured({ prompt: '\u53EA\u8F93\u51FA JSON\uFF1A{"ok":true}', maxTokens: 300 }, (raw) => {
         if (typeof raw !== "object" || raw === null) throw new Error("\u4E0D\u662F JSON \u5BF9\u8C61");
         return raw;
       });

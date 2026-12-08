@@ -143,7 +143,7 @@ export class CommentaryService {
     const provider = this.getLlm();
     if (!provider) return { ok: false, provider: 'none', message: '没有可用的 LLM 配置' };
     try {
-      const res = await provider.completeStructured({ prompt: '只输出 JSON：{"ok":true}', maxTokens: 20 }, (raw) => {
+      const res = await provider.completeStructured({ prompt: '只输出 JSON：{"ok":true}', maxTokens: 300 }, (raw) => {
         if (typeof raw !== 'object' || raw === null) throw new Error('不是 JSON 对象');
         return raw as { ok: boolean };
       });
