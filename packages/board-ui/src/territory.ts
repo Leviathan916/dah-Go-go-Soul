@@ -49,6 +49,18 @@ export function assessTerritory(params: {
   let blackLivingStones = 0;
   let whiteLivingStones = 0;
 
+  // 空盘没有可争夺的死活/领地；KataGo 的 ownership 在空盘上仍会有轻微正偏，
+  // 不能把这种噪声解释成十几目黑地。
+  const stoneCount = board.reduce((n, row) => n + row.filter(Boolean).length, 0);
+  if (stoneCount === 0) {
+    const r = rules.toLowerCase();
+    const scoringMode: 'area' | 'territory' = r === 'japanese' || r === 'korean' ? 'territory' : 'area';
+    return {
+      deadStones, owner, blackTerritory: 0, whiteTerritory: 0, deadBlack: 0, deadWhite: 0,
+      blackLivingStones: 0, whiteLivingStones: 0, blackScore: 0, whiteScore: 0, lead: -komi, scoringMode,
+    };
+  }
+
   // 1. 按围棋连通块判定整块棋的死活
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
