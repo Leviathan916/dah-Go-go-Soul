@@ -32,16 +32,30 @@ test('parseTsumegoSgfCollection parses MakaGO multi-problem SGF and solution tre
   assert.ok(first.root.children.some((c) => c.isWrong));
 });
 
-test('all builtin problems have a legal correct first move and a legal wrong branch', () => {
+test('all builtin problems have a legal multi-step solution and a legal wrong branch', () => {
   const problems = loadBuiltinTsumegoProblems();
   assert.equal(problems.length, 10);
   for (const problem of problems) {
     const session = new TsumegoSession(problem);
-    const correct = problem.root.children.find((c) => c.isCorrect);
-    assert.ok(correct?.move?.point, `${problem.id} missing correct move`);
-    const right = session.playMove(correct!.move!.point!);
-    assert.equal(right.accepted, true, `${problem.id} correct move should be legal`);
-    assert.equal(right.status, 'solved', `${problem.id} should solve`);
+    let status = session.getStatus();
+    let turns = 0;
+    while (status === 'playing' && turns < 12) {
+      const hint = session.getHintPoint();
+      assert.ok(hint, `${problem.id} ran out of hints`);
+      const res = session.playMove(hint!);
+      assert.equal(res.accepted, true, `${problem.id} correct move should be legal`);
+      status = res.status;
+      turns++;
+    }
+    assert.equal(status, 'solved', `${problem.id} should solve through its tree`);
+
+    const wrong = new TsumegoSession(problem);
+    const wrongMove = problem.root.children.find((c) => c.isWrong)?.move?.point;
+    if (wrongMove) {
+      const res = wrong.playMove(wrongMove);
+      assert.equal(res.accepted, true, `${problem.id} wrong branch should be legal`);
+      assert.equal(res.status, 'wrong', `${problem.id} wrong branch should fail`);
+    }
   }
 });
 
