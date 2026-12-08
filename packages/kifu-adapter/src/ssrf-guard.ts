@@ -171,6 +171,9 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
           res.on('error', (err) => reject(new KifuAdapterError('FETCH_FAILED', err.message)));
         },
       );
+      const onAbort = () => req.destroy();
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      req.on('close', () => options.signal?.removeEventListener('abort', onAbort));
       req.setTimeout(timeoutMs, () => {
         req.destroy();
         reject(new KifuAdapterError('FETCH_FAILED', `请求超时（${timeoutMs}ms）`));
