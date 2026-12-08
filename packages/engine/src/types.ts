@@ -1,4 +1,4 @@
-import type { Evaluation, GoRules, PositionSpec } from '@gosoul/core';
+import type { Color, Evaluation, GoRules, MovePoint, PositionSpec } from '@gosoul/core';
 
 /** KataGo 报告胜率/目差/领地时所用的视角（本服务会统一换算为黑方视角） */
 export type ReportAs = 'BLACK' | 'WHITE' | 'SIDETOMOVE';
@@ -42,6 +42,13 @@ export interface KataGoConfig {
   rules?: GoRules;
 }
 
+export interface AllowMovesSpec {
+  player: Color;
+  moves: MovePoint[];
+  /** KataGo 必填；默认 1（只在根节点强制该着手，之后正常搜索） */
+  untilDepth?: number;
+}
+
 export interface AnalyzeOptions {
   maxVisits?: number;
   includeOwnership?: boolean;
@@ -63,6 +70,8 @@ export interface AnalyzeOptions {
   reportDuringSearchEvery?: number;
   onPartial?: (ev: Evaluation) => void;
   overrideSettings?: Record<string, unknown>;
+  /** 定向补算指定候选着手（用于同根复盘补齐未进前 N 的实战手） */
+  allowMoves?: AllowMovesSpec[];
 }
 
 export interface AnalyzeTurnsOptions extends Omit<AnalyzeOptions, 'onPartial' | 'reportDuringSearchEvery' | 'debounceMs'> {

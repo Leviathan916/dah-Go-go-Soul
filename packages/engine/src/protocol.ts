@@ -3,7 +3,7 @@ import {
   type Candidate, type Evaluation, type EvaluationMetadata, type MovePoint, type PositionSpec,
 } from '@gosoul/core';
 import { KataGoError } from './errors';
-import type { ReportAs } from './types';
+import type { AllowMovesSpec, ReportAs } from './types';
 
 export interface QueryParams {
   maxVisits?: number;
@@ -12,6 +12,7 @@ export interface QueryParams {
   priority?: number;
   reportDuringSearchEvery?: number;
   overrideSettings?: Record<string, unknown>;
+  allowMoves?: AllowMovesSpec[];
 }
 
 /** 构造 Analysis Engine 查询（JSON-lines 的一行） */
@@ -42,6 +43,22 @@ export function buildQuery(id: string, spec: PositionSpec, turns: number[], p: Q
     ['overrideSettings', p.overrideSettings],
   ];
   for (const [k, v] of opt) if (v !== undefined) body[k] = v;
+  if (p.allowMoves && p.allowMoves.length > 0) {
+    const seen = new Set<string>();
+    body.allowMoves = p.allowMoves.map((a) => {
+      if (seen.has(a.player)) throw new KataGoError('CONFIG', `allowMoves only allows one entry per player (${a.player})`);
+      seen.add(a.player);
+      if (a.moves.length === 0) throw new KataGoError('CONFIG', 'allowMoves entry must have at least one move');
+      if (a.untilDepth !== undefined && (!Number.isInteger(a.untilDepth) || a.untilDepth < 1)) {
+        throw new KataGoError('CONFIG', `invalid allowMoves untilDepth: ${a.untilDepth}`);
+      }
+      return {
+        player: a.player,
+        moves: a.moves.map((m) => pointToGtp(m, spec.size)),
+        untilDepth: a.untilDepth ?? 1,
+      };
+    });
+  }
   return body;
 }
 

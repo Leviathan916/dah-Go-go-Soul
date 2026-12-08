@@ -325,6 +325,7 @@ export class KataGoEngine extends EventEmitter implements AnalysisEngine {
         priority: o.priority,
         reportDuringSearchEvery: ao.reportDuringSearchEvery,
         overrideSettings: o.overrideSettings,
+        allowMoves: o.allowMoves,
       };
       try { buildQuery('probe', spec, turns, params); } catch (e) { return reject(e); } // 提前校验，错误即时抛出
       if (o.signal?.aborted) return reject(new KataGoError('CANCELLED', 'aborted before start'));

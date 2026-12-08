@@ -131,3 +131,35 @@ test('validateConfig: unsupported structured rules are reported instead of silen
   }));
   assert.equal(good.some((p) => p.includes('rules 配置')), false);
 });
+
+test('buildQuery: serializes allowMoves and validates constraints', () => {
+  const spec = {
+    size: { w: 19, h: 19 },
+    komi: 7.5,
+    rules: 'chinese',
+    initialStones: [],
+    initialPlayer: 'B' as const,
+    moves: [],
+    nodeIds: ['root'],
+  };
+  const q = buildQuery('q-allow', spec, [0], {
+    maxVisits: 200,
+    allowMoves: [{ player: 'B', moves: [{ x: 3, y: 3 }, null], untilDepth: 1 }],
+  });
+  assert.deepEqual(q.allowMoves, [{ player: 'B', moves: ['D16', 'pass'], untilDepth: 1 }]);
+  const defaultDepth = buildQuery('q-allow2', spec, [0], { allowMoves: [{ player: 'B', moves: [{ x: 3, y: 3 }] }] });
+  assert.deepEqual(defaultDepth.allowMoves, [{ player: 'B', moves: ['D16'], untilDepth: 1 }]);
+
+  assert.throws(
+    () => buildQuery('q-bad1', spec, [0], { allowMoves: [{ player: 'B', moves: [] }] }),
+    /at least one move/,
+  );
+  assert.throws(
+    () => buildQuery('q-bad2', spec, [0], { allowMoves: [{ player: 'B', moves: [{ x: 3, y: 3 }], untilDepth: 0 }] }),
+    /invalid allowMoves untilDepth/,
+  );
+  assert.throws(
+    () => buildQuery('q-bad3', spec, [0], { allowMoves: [{ player: 'B', moves: [{ x: 3, y: 3 }] }, { player: 'B', moves: [{ x: 15, y: 3 }] }] }),
+    /one entry per player/,
+  );
+});
