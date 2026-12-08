@@ -186,21 +186,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 if (!pending) return;
                 try {
                   let sgf = pending;
-                  let cursorPath: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> | undefined;
                   try {
-                    const parsed = JSON.parse(pending) as { sgf?: string; cursorPath?: typeof cursorPath };
-                    if (parsed && typeof parsed.sgf === 'string') { sgf = parsed.sgf; cursorPath = parsed.cursorPath; }
+                    const parsed = JSON.parse(pending) as { sgf?: string };
+                    if (parsed && typeof parsed.sgf === 'string') sgf = parsed.sgf;
                   } catch { /* 旧格式：纯 SGF */ }
-                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf, ...(cursorPath ? { cursorPath } : {}) });
-                  let finalSnap = loaded?.snapshot;
-                  let finalRevision = loaded?.analysisRevision ?? 0;
-                  if (!cursorPath) {
-                    const candidate = finalSnap?.line?.length ? finalSnap.line[finalSnap.line.length - 1]!.id : undefined;
-                    if (candidate) {
-                      const moved = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: candidate });
-                      if (moved?.snapshot) { finalSnap = moved.snapshot; finalRevision = moved.analysisRevision; }
-                    }
-                  }
+                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf });
+                  const finalSnap = loaded?.snapshot;
+                  const finalRevision = loaded?.analysisRevision ?? 0;
                   try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
                   if (finalSnap) {
                     setSnap(finalSnap);
@@ -459,7 +451,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('button', { type: 'button', onClick: () => navigate('next'), style: miniButton }, '下一手'),
                   h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
                   h('span', { style: { flex: 1 } }),
-                  h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.line.length} 手 · ${turn}方`),
+                  h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.moveNumber} 手 · ${turn}方`),
+                  h('button', { type: 'button', onClick: () => { navigate('start'); setMessage('已重置到第 0 手'); }, style: miniButton, disabled: snap.moveNumber === 0 }, '重置棋盘'),
                   h('button', { type: 'button', onClick: () => void saveToLibrary(), style: miniButton }, '保存棋谱'),
                   quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
 

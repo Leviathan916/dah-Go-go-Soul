@@ -110,15 +110,10 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       try {
         const loaded = await call<{ sgf: string; entry?: { cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number } }>('libraryLoad', { id });
         if (loaded) {
-          const cursorPath = loaded.entry?.cursorPath;
-          // 先写入接力槽：即使设置页里的 loadSgf 失败/面板尚未挂载，工作台挂载时也会再取一次。
-          try { localStorage.setItem(PENDING_SGF_KEY, JSON.stringify({ sgf: loaded.sgf, cursorPath })); } catch { /* 容量不足时仍走 RPC */ }
-          const result = await call<{ snapshot: { line: Array<{ id: string }>; currentId: string; moveNumber: number } }>('loadSgf', { sgf: loaded.sgf, ...(cursorPath ? { cursorPath } : {}) });
-          if (result && !cursorPath && result.snapshot.line.length > 1) {
-            const fallback = result.snapshot.line[result.snapshot.line.length - 1]!.id;
-            await call('navigate', { nodeId: fallback });
-          }
-          diag('library-load', { ok: !!result, cursor: cursorPath ? 'path' : 'end', targetMove: loaded.entry?.cursorMoveNumber ?? null, actualMove: result?.snapshot?.moveNumber ?? null, bytes: loaded.sgf.length });
+          // 默认从第 0 手打开；保存落点仍留在 metadata 里，重置按钮可随时回 0。
+          try { localStorage.setItem(PENDING_SGF_KEY, JSON.stringify({ sgf: loaded.sgf })); } catch { /* 容量不足时仍走 RPC */ }
+          const result = await call<{ snapshot: { line: Array<{ id: string }>; currentId: string; moveNumber: number } }>('loadSgf', { sgf: loaded.sgf });
+          diag('library-load', { ok: !!result, startMove: 0, actualMove: result?.snapshot?.moveNumber ?? null, bytes: loaded.sgf.length });
           openWorkbench();
         }
       } finally { setBusy(''); }
