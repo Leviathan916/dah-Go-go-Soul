@@ -6,6 +6,8 @@ import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
 import type { GoCoachTools } from '@gosoul/coach';
+import type { GameLibrary } from '../library';
+import type { DeployService } from '../deploy-service';
 import {
   fail, ok, type GoRpcEvent, type GoRpcRequest, type GoRpcResponse, type RpcPollHostLike,
 } from '@gosoul/dsh-adapter';
@@ -44,6 +46,10 @@ export interface GoRpcHostOptions {
   maxEvents?: number;
   /** 已处理 requestId 的记忆上限（重复请求会被拒绝） */
   maxSeenRequests?: number;
+  /** 棋谱库；不传时 library* 方法明确报不可用 */
+  library?: GameLibrary;
+  /** 一键部署门面；不传时 deploy* 方法明确报不可用 */
+  deploy?: DeployService;
 }
 
 interface Waiter {
@@ -69,6 +75,8 @@ export class GoRpcHost implements RpcPollHostLike {
   private liveOptions: LiveOptionsView;
   private readonly modelLabel?: string;
   private readonly backendLabel?: string;
+  private readonly library?: GameLibrary;
+  private readonly deploy?: DeployService;
   private seq = 0;
   private events: GoRpcEvent[] = [];
   private readonly listeners = new Set<(event: GoRpcEvent) => void>();
@@ -92,6 +100,8 @@ export class GoRpcHost implements RpcPollHostLike {
     this.autoAnalyze = options.autoAnalyze ?? true;
     this.modelLabel = options.modelLabel;
     this.backendLabel = options.backendLabel;
+    this.library = options.library;
+    this.deploy = options.deploy;
     this.maxEvents = options.maxEvents ?? 500;
     this.maxSeenRequests = options.maxSeenRequests ?? 2000;
 
@@ -164,6 +174,12 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'cancelAnalysis': return this.cancelAnalysis(request.requestId);
         case 'setAutoAnalyze': return this.setAutoAnalyze(request.requestId, payload as unknown as SetAutoAnalyzePayload);
         case 'setLiveOptions': return this.setLiveOptions(request.requestId, payload as unknown as SetLiveOptionsPayload);
+        case 'libraryList': return await this.libraryList(request.requestId);
+        case 'librarySave': return await this.librarySave(request.requestId, payload as unknown as { name?: string; sgf: string; source?: 'study' | 'review' | 'import' });
+        case 'libraryLoad': return await this.libraryLoad(request.requestId, payload as unknown as { id: string });
+        case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
+        case 'deployStatus': return await this.deployStatus(request.requestId);
+        case 'deployInstall': return await this.deployInstall(request.requestId);
         default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
       }
     } catch (error) {
@@ -456,6 +472,43 @@ export class GoRpcHost implements RpcPollHostLike {
     } finally {
       this.controllers.delete(requestId);
     }
+  }
+
+  private async libraryList(requestId: string): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    try { return ok(requestId, { entries: await this.library.list() }); }
+    catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async librarySave(requestId: string, payload: { name?: string; sgf: string; source?: 'study' | 'review' | 'import' }): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必须是字符串');
+    try { return ok(requestId, await this.library.save(payload)); }
+    catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async libraryLoad(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    try { return ok(requestId, await this.library.load(payload?.id)); }
+    catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async libraryDelete(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    try { await this.library.delete(payload?.id); return ok(requestId, { deleted: true }); }
+    catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async deployStatus(requestId: string): Promise<GoRpcResponse> {
+    if (!this.deploy) return fail(requestId, 'UNAVAILABLE', '部署服务未启用');
+    try { return ok(requestId, await this.deploy.status()); }
+    catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async deployInstall(requestId: string): Promise<GoRpcResponse> {
+    if (!this.deploy) return fail(requestId, 'UNAVAILABLE', '部署服务未启用');
+    try { return ok(requestId, await this.deploy.install()); }
+    catch (e) { return fail(requestId, 'DEPLOY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
   private emit(type: string, payload: unknown): void {

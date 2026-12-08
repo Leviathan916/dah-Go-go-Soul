@@ -9,6 +9,8 @@ import type { KataGoEngine, KataGoPluginConfig } from '@gosoul/engine';
 import { GoWorkbench, type WorkbenchOptions } from '@gosoul/board-ui';
 import type { LiveAnalysisController, LiveOptions } from './live-analysis';
 import { GoGameService } from './game-service';
+import { GameLibrary } from './library';
+import { DeployService } from './deploy-service';
 import { mountGoRpcBridge } from './rpc/bridge';
 
 export interface GoSuiteConfig {
@@ -21,6 +23,10 @@ export interface GoSuiteConfig {
   komi?: number;
   /** 启动时载入的 SGF 文本（可选；SGF 里的 KM 优先） */
   initialSgf?: string;
+  /** 棋谱库目录；缺省 ~/.gosoul/library */
+  libraryDir?: string;
+  /** 一键部署目标目录；缺省 ~/.gosoul/runtime */
+  deployDir?: string;
 }
 
 const bootLog = (message: string): void => {
@@ -39,6 +45,8 @@ export const Config = {
     autoAnalyze: { type: 'boolean', default: true },
     komi: { type: 'number', default: 7.5 },
     initialSgf: { type: 'string' },
+    libraryDir: { type: 'string' },
+    deployDir: { type: 'string' },
   },
 };
 
@@ -75,6 +83,14 @@ export async function apply(ctx: CordisLikeContext, config: Partial<GoSuiteConfi
     live: cfg.live,
     autoAnalyze: cfg.autoAnalyze !== false,
     ...(modelPath ? { modelLabel: basename(modelPath) } : {}),
+    library: new GameLibrary(cfg.libraryDir ? { dir: cfg.libraryDir } : {}),
+    ...(engine.config?.executable && engine.config?.modelPath ? {
+      deploy: new DeployService({
+        sourceExecutable: engine.config.executable,
+        sourceModel: engine.config.modelPath,
+        ...(cfg.deployDir ? { destDir: cfg.deployDir } : {}),
+      }),
+    } : {}),
     onError: (e) => logger.warn(`实时分析失败: ${(e as Error).message}`),
     onReview: () => {
       void gs.coach.call('batch_review_game', {}).then((r) => logger.info(r.ok ? '整盘复盘完成' : `整盘复盘失败: ${r.error.message}`));

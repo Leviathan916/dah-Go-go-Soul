@@ -12,6 +12,7 @@
     "@gosoul/engine": "*",
     "@gosoul/coach": "*",
     "@gosoul/board-ui": "*",
-    "@gosoul/dsh-adapter": "*"
+    "@gosoul/dsh-adapter": "*",
+    "@gosoul/deploy": "*"
   }
 }

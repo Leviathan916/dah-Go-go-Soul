@@ -7,6 +7,8 @@ import { createGoCoachTools, type CoachDefaults, type GoCoachTools } from '@goso
 import type { KataGoEngine } from '@gosoul/engine';
 import { DEFAULT_LIVE, LiveAnalysisController, type LiveOptions } from './live-analysis';
 import { DEFAULT_LIVE_VIEW, createGoRpcHost, type GoRpcHost } from './rpc/host';
+import type { GameLibrary } from './library';
+import type { DeployService } from './deploy-service';
 
 export interface GameServiceOptions {
   engine: KataGoEngine;
@@ -19,6 +21,8 @@ export interface GameServiceOptions {
   autoAnalyze?: boolean;
   modelLabel?: string;
   backendLabel?: string;
+  library?: GameLibrary;
+  deploy?: DeployService;
   onError?: (error: unknown) => void;
   onReview?: () => void;
 }
@@ -49,6 +53,8 @@ export class GoGameService {
       autoAnalyze: options.autoAnalyze !== false,
       ...(options.modelLabel ? { modelLabel: options.modelLabel } : {}),
       ...(options.backendLabel ? { backendLabel: options.backendLabel } : {}),
+      ...(options.library ? { library: options.library } : {}),
+      ...(options.deploy ? { deploy: options.deploy } : {}),
     });
   }
 

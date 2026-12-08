@@ -31,7 +31,13 @@ export type GoRpcMethod =
   | 'requestAnalysis'
   | 'cancelAnalysis'
   | 'setAutoAnalyze'
-  | 'setLiveOptions';
+  | 'setLiveOptions'
+  | 'libraryList'
+  | 'librarySave'
+  | 'libraryLoad'
+  | 'libraryDelete'
+  | 'deployStatus'
+  | 'deployInstall';
 
 export interface SnapshotPayload {
   snapshot: GameSnapshot;
@@ -143,3 +149,13 @@ export interface ReviewPayload {
   includeDecided?: boolean;
   annotate?: boolean;
 }
+
+
+export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import' }
+export interface LibraryIdPayload { id: string }
+export interface LibraryEntryPayload {
+  id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; boardSize: number; black: string; white: string;
+}
+export interface LibraryLoadResult { entry: LibraryEntryPayload; sgf: string }
+
+export interface DeployStatusPayload { status: string; task_id: string | null; version?: string; installDir?: string; executable?: string; modelPath?: string; error?: string; message: string }

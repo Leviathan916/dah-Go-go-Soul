@@ -11,6 +11,7 @@ import {
   type BoardViewState, type EngineStatusView, type Mode,
 } from '@gosoul/board-ui';
 import type { Evaluation, GameSnapshot, Point } from '@gosoul/core';
+import { createSettingsPage } from './settings';
 
 declare global {
   interface Window {
@@ -100,11 +101,23 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
         const [dirty, setDirty] = React.useState(false);
         const [showPv, setShowPv] = React.useState(false);
+        const [uiMode, setUiMode] = React.useState<'mobile' | 'desktop'>(() => {
+          try { return localStorage.getItem('gosoul.uiMode') === 'desktop' ? 'desktop' : 'mobile'; } catch { return 'mobile'; }
+        });
         const gameRef = React.useRef<RemoteGame | null>(null);
         const rpcRef = React.useRef<UiRpc | null>(null);
         const requestedRef = React.useRef('');
         const dirtyRef = React.useRef(false);
         dirtyRef.current = dirty;
+
+        React.useEffect(() => {
+          const onMode = (event: Event): void => {
+            const next = (event as CustomEvent<string>).detail;
+            setUiMode(next === 'desktop' ? 'desktop' : 'mobile');
+          };
+          window.addEventListener('gosoul-ui-mode', onMode);
+          return () => window.removeEventListener('gosoul-ui-mode', onMode);
+        }, []);
 
         React.useEffect(() => {
           let disposed = false;
@@ -220,6 +233,15 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const engineAction = (action: 'engineStart' | 'engineStop' | 'engineRestart'): void => {
           void call(action).then((status) => { if (status) setEngine(status as EngineStatusView); });
         };
+        const saveToLibrary = async (): Promise<void> => {
+          if (!snap || !rpcRef.current) return;
+          const exported = await call<{ sgf: string }>('exportSgf');
+          if (!exported?.sgf) return;
+          const name = `${snap.info.playerBlack || '黑'} vs ${snap.info.playerWhite || '白'}`;
+          const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review' });
+          if (entry) setMessage('已保存到棋谱库');
+        };
+
         const applySettings = async (): Promise<void> => {
           const parsed = parseKomi(komiDraft);
           if (!parsed.ok) { setMessage(parsed.error); return; }
@@ -331,7 +353,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           + '.gosoul-main .gb-wr{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:2.2px;font:700 11px system-ui,sans-serif}'
           + '.gosoul-main .gb-sc{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:2.2px;font:600 9px system-ui,sans-serif}'
           + '.gosoul-main .gb-pvstone{opacity:.84;pointer-events:none}'),
-        h('div', { style: { maxWidth: 820, margin: '0 auto' } },
+        h('div', { style: { maxWidth: uiMode === 'desktop' ? 1180 : 820, margin: '0 auto' } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 } },
             h('span', { style: { width: 28, height: 28, display: 'inline-flex', color: '#e8c479' } }, h(SidebarIcon, { size: 28 })),
             h('div', { style: { display: 'flex', flexDirection: 'column', lineHeight: 1.15 } },
@@ -360,7 +382,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 h('div', {
                   className: 'gosoul-board',
                   onClick: playAt,
-                  style: { width: '100%', maxWidth: 600, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
+                  style: { width: '100%', maxWidth: uiMode === 'desktop' ? 760 : 600, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box' },
                   dangerouslySetInnerHTML: { __html: renderBoardSvg(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, showPv)) },
                 }),
                 h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' } },
@@ -370,6 +392,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('button', { type: 'button', onClick: () => navigate('end'), style: miniButton }, '⏭'),
                   h('span', { style: { flex: 1 } }),
                   h('span', { style: { fontSize: 12, opacity: 0.72 } }, `${snap.line.length} 手 · ${turn}方`),
+                  h('button', { type: 'button', onClick: () => void saveToLibrary(), style: miniButton }, '保存棋谱'),
                   quality ? h('span', { style: { fontSize: 12, color: quality.color, fontWeight: 600 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · 亏 ${quality.loss.toFixed(1)} 目`}`) : null),
 
                 h('div', { style: { display: 'flex', gap: 4, marginTop: 12, borderBottom: '1px solid var(--dsw-alias-border-l1, #2b4b63)' } },
@@ -409,6 +432,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           try {
             ctx.slots.inject('main', () => {
               const dispose = ctx.slots.register({ name: 'main', key: PANEL_ID }, () => h(Workbench, { onClose: close }));
+              return dispose;
+            });
+            const SettingsPage = createSettingsPage({ React, h, onOpenWorkbench: () => ctx.layout?.selectPanel?.(PANEL_ID) });
+            ctx.slots.inject('settings.section', () => {
+              const dispose = ctx.slots.register({ name: 'settings.section', id: 'gosoul', order: 60, label: () => '棋魂' }, SettingsPage);
               return dispose;
             });
             ctx.slots.inject('sidebar.panellist', () => {
