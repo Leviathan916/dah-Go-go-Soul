@@ -6,10 +6,10 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, parseKomi, renderBoardSvg, isBranchRoute, nearestTrunkNode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, isBranchRoute, nearestTrunkNode,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
-import type { Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
+import { pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
 import { createSettingsPage } from './settings';
 import { ReviewReportPanel } from './review-report-panel';
@@ -645,15 +645,30 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           return h('div', { style: { paddingTop: 10 } }, ...parts);
         };
 
-        const renderNotesTab = (): any => h('div', { style: { paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
-          h('div', { style: glassCard },
-            h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '当前节点注释'),
-            h('div', { style: { fontSize: 13, opacity: 0.8, lineHeight: 1.5 } }, snap?.comment ? snap.comment : '当前手暂无棋谱注释。')),
-          h('div', { style: glassCard },
-            h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '主干与分支（前瞻预留）'),
-            h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 8 } },
-              hasVariations ? `当前节点有 ${snap!.variations.length} 条后续分支。` : '当前位于主干路线上。'),
-            h('button', { type: 'button', style: miniButton, onClick: () => { navigate('start'); setMessage('已回到主干起点'); } }, '回到第 0 手主干')));
+        const renderNotesTab = (): any => {
+          const branches = snap ? listBranches(snap) : [];
+          return h('div', { style: { paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('div', { style: glassCard },
+              h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, '当前节点注释'),
+              h('div', { style: { fontSize: 13, opacity: 0.8, lineHeight: 1.5 } }, snap?.comment ? snap.comment : '当前手暂无棋谱注释。')),
+            h('div', { style: glassCard },
+              h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, `主干与分支（${branches.length}）`),
+              h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 8 } },
+                branches.length > 0 ? '第一子链为主干；点击分支进入，点击「主线」把它提升为主干。' : '当前棋谱没有分支。'),
+              branches.length > 0
+                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+                    ...branches.map((b) => h('div', { key: b.nodeId, style: { display: 'flex', gap: 4 } },
+                      h('button', {
+                        type: 'button', onClick: () => gameRef.current?.selectNode(b.nodeId),
+                        style: { ...miniButton, flex: 1, minHeight: 32, textAlign: 'left', fontSize: 11 },
+                      }, `${b.name ?? '分支'} · 第 ${b.anchorMoveNumber} 手后 · ${b.move ? pointToGtp(b.move.point, snap!.size) : '?'} · ${b.length} 手`),
+                      h('button', {
+                        type: 'button', onClick: () => void promoteVariation(b.nodeId),
+                        style: { ...miniButton, minHeight: 32, padding: '0 7px', fontSize: 11 },
+                      }, '主线'))))
+                : null,
+              h('button', { type: 'button', style: { ...miniButton, marginTop: 8 }, onClick: returnToTrunk }, '回到最近主干')));
+        };
 
         const renderReviewPage = () => {
           if (error) {
