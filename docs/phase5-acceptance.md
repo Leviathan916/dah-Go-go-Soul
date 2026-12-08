@@ -2,7 +2,7 @@
 
 - 日期：2026-12-09（Asia/Shanghai）
 - 环境：Android proot arm64 · Node.js v22.23.2 · 本地 KataGo
-- 基线：Phase 4 完成，311/311 测试；本阶段 **314/314**
+- 基线：Phase 4 完成，311/311 测试；本阶段 **321/321**
 - 范围：测试矩阵、真实引擎基准、LLM 延迟/Token、EvalCache 命中率
 - 未包含：PlayerModel（按规范延后，需多盘稳定统计）
 
@@ -63,7 +63,7 @@ packages/commentary/test/phase5-matrix.test.ts
 
 ```text
 npm run typecheck   通过
-npm test            314/314 通过
+npm test            321/321 通过
 npm run build:ui    通过
 npm run build:bundles 通过
 ```
