@@ -25,6 +25,7 @@ export interface LibraryPageProps {
   onSortByChange: (s: 'recent' | 'moves') => void;
   onRefresh: () => void;
   onImportClick: () => void;
+  onImportUrl?: (url: string, customName?: string) => Promise<void>;
   onOpen: (id: string, name: string) => void;
   onRename: (id: string, nextName: string) => void;
   onDelete: (id: string, name: string) => void;
@@ -34,6 +35,10 @@ export function LibraryPage(props: LibraryPageProps) {
   const { React, h, entries, aliases, busyId, query, sourceFilter, sortBy } = props;
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [nameDraft, setNameDraft] = React.useState('');
+  const [urlPanelOpen, setUrlPanelOpen] = React.useState(false);
+  const [urlDraft, setUrlDraft] = React.useState('');
+  const [urlNameDraft, setUrlNameDraft] = React.useState('');
+  const [urlBusy, setUrlBusy] = React.useState(false);
   const q = query.trim().toLowerCase();
 
   const displayName = (item: LibraryEntryItem): string => (aliases[item.id] ?? item.name).trim() || item.name;
@@ -54,7 +59,39 @@ export function LibraryPage(props: LibraryPageProps) {
         h('strong', { style: { fontSize: 15 } }, `棋谱库（${filtered.length}/${entries.length}）`),
         h('div', { style: { display: 'flex', gap: 6 } },
           h('button', { type: 'button', style: { ...primaryButton, minHeight: 36, fontSize: 12 }, onClick: props.onImportClick }, '导入 SGF'),
+          props.onImportUrl ? h('button', { type: 'button', style: { ...miniButton, minHeight: 36, fontSize: 12 }, onClick: () => setUrlPanelOpen((v) => !v) }, '链接导入') : null,
           h('button', { type: 'button', style: { ...miniButton, minHeight: 36, fontSize: 12 }, onClick: props.onRefresh }, '刷新'))),
+
+      urlPanelOpen && props.onImportUrl
+        ? h('div', { style: { ...subCard, marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+            h('div', { style: { fontSize: 12, fontWeight: 600 } }, '多平台棋谱链接转换入库（OGS / .sgf / .gib / .ngf / 分享页）'),
+            h('input', {
+              value: urlDraft,
+              placeholder: '粘贴棋谱链接（如 https://online-go.com/game/...）',
+              onChange: (e: { target: { value: string } }) => setUrlDraft(e.target.value),
+              style: { minHeight: 36, borderRadius: 7, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 9px', fontSize: 12 },
+            }),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h('input', {
+                value: urlNameDraft,
+                placeholder: '可选：自定义棋谱昵称',
+                onChange: (e: { target: { value: string } }) => setUrlNameDraft(e.target.value),
+                style: { flex: '1 1 140px', minHeight: 34, borderRadius: 7, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 9px', fontSize: 12 },
+              }),
+              h('button', {
+                type: 'button', disabled: urlBusy || !urlDraft.trim(),
+                style: { ...primaryButton, minHeight: 34, fontSize: 12 },
+                onClick: async () => {
+                  setUrlBusy(true);
+                  try {
+                    await props.onImportUrl!(urlDraft.trim(), urlNameDraft.trim() || undefined);
+                    setUrlDraft('');
+                    setUrlNameDraft('');
+                    setUrlPanelOpen(false);
+                  } finally { setUrlBusy(false); }
+                },
+              }, urlBusy ? '转换拉取中…' : '转换并存入')))
+        : null,
 
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         h('input', {

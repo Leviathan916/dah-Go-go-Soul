@@ -7,6 +7,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { installTsumegoPack, listInstalledTsumegoPacks, type TsumegoPackManifest } from '@gosoul/deploy';
+import { fetchAndAdaptKifu } from '@gosoul/kifu-adapter';
 import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
@@ -202,6 +203,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
         case 'libraryRename': return await this.libraryRename(request.requestId, payload as unknown as { id: string; name: string });
         case 'libraryOpen': return await this.libraryOpen(request.requestId, payload as unknown as LibraryOpenPayload);
+        case 'libraryImportUrl': return await this.libraryImportUrl(request.requestId, payload as unknown as { url: string; name?: string });
         case 'deployStatus': return await this.deployStatus(request.requestId);
         case 'deployInstall': return await this.deployInstall(request.requestId);
         case 'tsumegoPackList': return await this.tsumegoPackList(request.requestId);
@@ -654,6 +656,16 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!payload || typeof payload.id !== 'string' || typeof payload.name !== 'string') return fail(requestId, 'BAD_REQUEST', 'id/name 必填');
     try { return ok(requestId, await this.library.rename(payload.id, payload.name)); }
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
+  }
+
+  private async libraryImportUrl(requestId: string, payload: { url: string; name?: string }): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    if (!payload?.url || typeof payload.url !== 'string') return fail(requestId, 'BAD_REQUEST', '缺少棋谱链接 url');
+    try {
+      const adapted = await fetchAndAdaptKifu(payload.url);
+      const entry = await this.library.save({ name: (payload.name ?? '').trim() || adapted.title, sgf: adapted.sgf, source: 'import' });
+      return ok(requestId, { entry, platform: adapted.platform, title: adapted.title, metadata: adapted.metadata });
+    } catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
   private async libraryDelete(requestId: string, payload: { id: string }): Promise<GoRpcResponse> {

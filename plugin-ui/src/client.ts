@@ -493,6 +493,14 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
         };
 
+        const importLibraryUrl = async (url: string, customName?: string): Promise<void> => {
+          const res = await call<{ entry: LibraryEntryItem; platform: string }>('libraryImportUrl', { url, name: customName });
+          if (res?.entry) {
+            setMessage(`已从 ${res.platform} 转换并存入「${res.entry.name}」`);
+            await refreshLibrary();
+          }
+        };
+
         const refreshLibrary = async (): Promise<void> => {
           const res = await call<{ entries: LibraryEntryItem[] }>('libraryList');
           if (res) setLibEntries(res.entries);
@@ -888,6 +896,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onQueryChange: setLibQuery, onSourceFilterChange: setLibSource, onSortByChange: setLibSort,
               onRefresh: () => void refreshLibrary(),
               onImportClick: () => fileRef.current?.click(),
+              onImportUrl: importLibraryUrl,
               onOpen: (id, name) => void openFromLibrary(id, name),
               onRename: renameLibraryEntry,
               onDelete: (id, name) => void deleteFromLibrary(id, name),

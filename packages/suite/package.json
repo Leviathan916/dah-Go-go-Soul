@@ -14,6 +14,7 @@
     "@gosoul/coach": "*",
     "@gosoul/board-ui": "*",
     "@gosoul/dsh-adapter": "*",
-    "@gosoul/deploy": "*"
+    "@gosoul/deploy": "*",
+    "@gosoul/kifu-adapter": "*"
   }
 }

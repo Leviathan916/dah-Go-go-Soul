@@ -43,6 +43,7 @@ export type GoRpcMethod =
   | 'libraryDelete'
   | 'libraryRename'
   | 'libraryOpen'
+  | 'libraryImportUrl'
   | 'deployStatus'
   | 'deployInstall'
   | 'tsumegoPackList'
