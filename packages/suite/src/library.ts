@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Game } from '@gosoul/core';
 
+export interface CursorStep { color: 'B' | 'W'; point: { x: number; y: number } | null }
+
 export interface LibraryEntry {
   id: string;
   name: string;
@@ -17,6 +19,10 @@ export interface LibraryEntry {
   white: string;
   /** 保存时所在的节点 id；载入后恢复到同一手/同一分支 */
   cursorNodeId?: string;
+  /** 根到保存节点的着法序列；节点 id 在重新导出后会漂移，这个不会 */
+  cursorPath?: CursorStep[];
+  /** 保存时当前路径的手数，用于诊断落点恢复是否成功 */
+  cursorMoveNumber?: number;
 }
 
 export type LibraryErrorCode = 'INVALID_ID' | 'INVALID_SGF' | 'TOO_LARGE' | 'NOT_FOUND' | 'IO_ERROR';
@@ -72,7 +78,7 @@ export class GameLibrary {
     return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async save(payload: { name?: unknown; sgf?: unknown; source?: unknown; cursorNodeId?: unknown }): Promise<LibraryEntry> {
+  async save(payload: { name?: unknown; sgf?: unknown; source?: unknown; cursorNodeId?: unknown; cursorPath?: unknown; cursorMoveNumber?: unknown }): Promise<LibraryEntry> {
     const sgf = typeof payload.sgf === 'string' ? payload.sgf : '';
     if (!sgf) throw new LibraryError('INVALID_SGF', 'SGF 不能为空');
     if (Buffer.byteLength(sgf, 'utf8') > MAX_BYTES) throw new LibraryError('TOO_LARGE', 'SGF 超过 5MB 上限');
@@ -92,6 +98,20 @@ export class GameLibrary {
       white: game.info.playerWhite,
       ...(typeof payload.cursorNodeId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload.cursorNodeId)
         ? { cursorNodeId: payload.cursorNodeId }
+        : {}),
+      ...(typeof payload.cursorMoveNumber === 'number' && Number.isInteger(payload.cursorMoveNumber) && payload.cursorMoveNumber >= 0
+        ? { cursorMoveNumber: payload.cursorMoveNumber }
+        : {}),
+      ...(Array.isArray(payload.cursorPath)
+        ? { cursorPath: payload.cursorPath.filter((step): step is CursorStep => {
+            if (!step || typeof step !== 'object') return false;
+            const s = step as Record<string, unknown>;
+            if (s.color !== 'B' && s.color !== 'W') return false;
+            if (s.point === null) return true;
+            if (!s.point || typeof s.point !== 'object') return false;
+            const pt = s.point as Record<string, unknown>;
+            return typeof pt.x === 'number' && typeof pt.y === 'number' && pt.x >= 0 && pt.y >= 0 && pt.x < 19 && pt.y < 19;
+          }).slice(0, 1000) }
         : {}),
     };
     await fs.mkdir(this.dir, { recursive: true });

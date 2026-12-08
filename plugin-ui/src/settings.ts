@@ -38,7 +38,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
   function SettingsPage(owner?: { close?: () => void }): any {
     const [engine, setEngine] = React.useState<{ state: string; version?: string; model?: string; backend?: string; error?: string } | null>(null);
     const [deploy, setDeploy] = React.useState<{ status: string; message: string; version?: string; task_id?: string | null; installDir?: string; error?: string } | null>(null);
-    const [entries, setEntries] = React.useState<Array<{ id: string; name: string; source: string; createdAt: string; moveCount: number; black: string; white: string; cursorNodeId?: string }>>([]);
+    const [entries, setEntries] = React.useState<Array<{ id: string; name: string; source: string; createdAt: string; moveCount: number; black: string; white: string; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }>>([]);
     const [error, setError] = React.useState('');
     const [busy, setBusy] = React.useState('');
     const [mode, setModeState] = React.useState<'mobile' | 'desktop'>(() => {
@@ -108,23 +108,17 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       setBusy(`load:${id}`);
       setError('');
       try {
-        const loaded = await call<{ sgf: string; entry?: { cursorNodeId?: string } }>('libraryLoad', { id });
+        const loaded = await call<{ sgf: string; entry?: { cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number } }>('libraryLoad', { id });
         if (loaded) {
-          const cursorNodeId = loaded.entry?.cursorNodeId;
+          const cursorPath = loaded.entry?.cursorPath;
           // 先写入接力槽：即使设置页里的 loadSgf 失败/面板尚未挂载，工作台挂载时也会再取一次。
-          try { localStorage.setItem(PENDING_SGF_KEY, JSON.stringify({ sgf: loaded.sgf, cursorNodeId })); } catch { /* 容量不足时仍走 RPC */ }
-          const result = await call<{ snapshot: { line: Array<{ id: string }>; currentId: string } }>('loadSgf', { sgf: loaded.sgf });
-          if (result) {
-            const candidate = cursorNodeId ?? result.snapshot.line[result.snapshot.line.length - 1]?.id;
-            if (candidate) {
-              const moved = await call('navigate', { nodeId: candidate });
-              if (!moved) {
-                const fallback = result.snapshot.line[result.snapshot.line.length - 1]?.id;
-                if (fallback) await call('navigate', { nodeId: fallback });
-              }
-            }
+          try { localStorage.setItem(PENDING_SGF_KEY, JSON.stringify({ sgf: loaded.sgf, cursorPath })); } catch { /* 容量不足时仍走 RPC */ }
+          const result = await call<{ snapshot: { line: Array<{ id: string }>; currentId: string; moveNumber: number } }>('loadSgf', { sgf: loaded.sgf, ...(cursorPath ? { cursorPath } : {}) });
+          if (result && !cursorPath && result.snapshot.line.length > 1) {
+            const fallback = result.snapshot.line[result.snapshot.line.length - 1]!.id;
+            await call('navigate', { nodeId: fallback });
           }
-          diag('library-load', { ok: !!result, cursor: cursorNodeId ?? 'end', bytes: loaded.sgf.length });
+          diag('library-load', { ok: !!result, cursor: cursorPath ? 'path' : 'end', targetMove: loaded.entry?.cursorMoveNumber ?? null, actualMove: result?.snapshot?.moveNumber ?? null, bytes: loaded.sgf.length });
           openWorkbench();
         }
       } finally { setBusy(''); }

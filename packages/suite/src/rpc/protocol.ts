@@ -112,7 +112,7 @@ export interface NavigatePayload { nodeId: string }
 export interface SetNamePayload { nodeId: string; name: string }
 export interface DeleteNodePayload { nodeId: string }
 export interface PlayPayload { point: Point | null; color?: Color }
-export interface LoadSgfPayload { sgf: string; mode?: 'strict' | 'lenient' }
+export interface LoadSgfPayload { sgf: string; mode?: 'strict' | 'lenient'; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }
 export interface ExportSgfPayload { sgf: string }
 
 export interface AnalyzePayload {
@@ -151,10 +151,11 @@ export interface ReviewPayload {
 }
 
 
-export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string }
+export interface LibrarySavePayload { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }
 export interface LibraryIdPayload { id: string }
 export interface LibraryEntryPayload {
-  id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; boardSize: number; black: string; white: string; cursorNodeId?: string;
+  id: string; name: string; source: string; createdAt: string; size: number; moveCount: number; boardSize: number; black: string; white: string; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>;
+  cursorMoveNumber?: number;
 }
 export interface LibraryLoadResult { entry: LibraryEntryPayload; sgf: string }
 

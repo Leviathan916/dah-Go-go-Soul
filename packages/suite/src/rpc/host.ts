@@ -175,7 +175,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'setAutoAnalyze': return this.setAutoAnalyze(request.requestId, payload as unknown as SetAutoAnalyzePayload);
         case 'setLiveOptions': return this.setLiveOptions(request.requestId, payload as unknown as SetLiveOptionsPayload);
         case 'libraryList': return await this.libraryList(request.requestId);
-        case 'librarySave': return await this.librarySave(request.requestId, payload as unknown as { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string });
+        case 'librarySave': return await this.librarySave(request.requestId, payload as unknown as { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number });
         case 'libraryLoad': return await this.libraryLoad(request.requestId, payload as unknown as { id: string });
         case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
         case 'deployStatus': return await this.deployStatus(request.requestId);
@@ -301,6 +301,16 @@ export class GoRpcHost implements RpcPollHostLike {
     try {
       this.live?.cancelAnalysis();
       this.game.loadSgf(payload.sgf, { mode: payload.mode ?? 'lenient' });
+      if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
+        let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
+        for (const step of payload.cursorPath) {
+          const child = node?.children.find((c) => c.move && c.move.color === step.color &&
+            (c.move.point === null ? step.point === null : !!step.point && c.move.point.x === step.point.x && c.move.point.y === step.point.y));
+          if (!child) break;
+          node = child;
+        }
+        if (node) this.game.selectNode(node.id);
+      }
       const next = this.snapshotPayload();
       this.emit('snapshot', next);
       return ok(requestId, next);
@@ -482,7 +492,7 @@ export class GoRpcHost implements RpcPollHostLike {
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
   }
 
-  private async librarySave(requestId: string, payload: { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string }): Promise<GoRpcResponse> {
+  private async librarySave(requestId: string, payload: { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number }): Promise<GoRpcResponse> {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必须是字符串');
     try { return ok(requestId, await this.library.save(payload)); }

@@ -186,18 +186,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 if (!pending) return;
                 try {
                   let sgf = pending;
-                  let cursorNodeId: string | undefined;
+                  let cursorPath: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> | undefined;
                   try {
-                    const parsed = JSON.parse(pending) as { sgf?: string; cursorNodeId?: string };
-                    if (parsed && typeof parsed.sgf === 'string') { sgf = parsed.sgf; cursorNodeId = parsed.cursorNodeId; }
+                    const parsed = JSON.parse(pending) as { sgf?: string; cursorPath?: typeof cursorPath };
+                    if (parsed && typeof parsed.sgf === 'string') { sgf = parsed.sgf; cursorPath = parsed.cursorPath; }
                   } catch { /* 旧格式：纯 SGF */ }
-                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf });
+                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf, ...(cursorPath ? { cursorPath } : {}) });
                   let finalSnap = loaded?.snapshot;
                   let finalRevision = loaded?.analysisRevision ?? 0;
-                  const candidate = cursorNodeId ?? (finalSnap?.line?.length ? finalSnap.line[finalSnap.line.length - 1]!.id : undefined);
-                  if (candidate) {
-                    const moved = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: candidate });
-                    if (moved?.snapshot) { finalSnap = moved.snapshot; finalRevision = moved.analysisRevision; }
+                  if (!cursorPath) {
+                    const candidate = finalSnap?.line?.length ? finalSnap.line[finalSnap.line.length - 1]!.id : undefined;
+                    if (candidate) {
+                      const moved = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('navigate', { nodeId: candidate });
+                      if (moved?.snapshot) { finalSnap = moved.snapshot; finalRevision = moved.analysisRevision; }
+                    }
                   }
                   try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
                   if (finalSnap) {
@@ -297,7 +299,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const exported = await call<{ sgf: string }>('exportSgf');
           if (!exported?.sgf) return;
           const name = `${snap.info.playerBlack || '黑'} vs ${snap.info.playerWhite || '白'}`;
-          const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review', cursorNodeId: snap.currentId });
+          const byId = new Map(snap.line.map((entry) => [entry.id, entry]));
+          const cursorPath = snap.path.slice(1).map((id) => byId.get(id)?.move).filter((move): move is NonNullable<typeof move> => !!move)
+            .map((move) => ({ color: move.color, point: move.point }));
+          const entry = await call<{ id: string }>('librarySave', { name, sgf: exported.sgf, source: mode === 'kifu' ? 'study' : 'review', cursorNodeId: snap.currentId, cursorPath, cursorMoveNumber: snap.path.length - 1 });
           if (entry) setMessage('已保存到棋谱库');
         };
 
