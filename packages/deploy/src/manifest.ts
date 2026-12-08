@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { sha256File } from './checksum';
-import type { EngineManifest, Manifest, ModelManifest, PlatformInfo, Provenance, ResourceSource } from './types';
+import type { EngineManifest, Manifest, ModelManifest, PlatformInfo, Provenance, ResourceSource, TsumegoPackManifest } from './types';
 
 export interface ManifestProblem { field: string; message: string }
 
@@ -32,7 +32,7 @@ export function validateManifest(manifest: unknown): ManifestProblem[] {
   const problems: ManifestProblem[] = [];
   if (!isObject(manifest)) return [{ field: '$', message: 'manifest 必须是对象' }];
   if (manifest.schemaVersion !== 1) problems.push({ field: 'schemaVersion', message: '必须为 1' });
-  if (manifest.kind !== 'engine' && manifest.kind !== 'model') problems.push({ field: 'kind', message: '必须是 engine 或 model' });
+  if (manifest.kind !== 'engine' && manifest.kind !== 'model' && manifest.kind !== 'tsumego-pack') problems.push({ field: 'kind', message: '必须是 engine、model 或 tsumego-pack' });
   for (const field of ['id', 'version', 'filename'] as const) {
     if (typeof manifest[field] !== 'string' || manifest[field].length === 0) problems.push({ field, message: '必须是非空字符串' });
   }
@@ -58,6 +58,20 @@ export function validateManifest(manifest: unknown): ManifestProblem[] {
   }
   if (manifest.kind === 'model' && !['verified', 'unverified', 'planned'].includes(String(manifest.compatibility))) {
     problems.push({ field: 'compatibility', message: '必须是 verified/unverified/planned' });
+  }
+  if (manifest.kind === 'tsumego-pack') {
+    if (typeof manifest.problemCount !== 'number' || !Number.isInteger(manifest.problemCount) || manifest.problemCount <= 0) {
+      problems.push({ field: 'problemCount', message: '必须是正整数' });
+    }
+    if (!Array.isArray(manifest.rankRange) || manifest.rankRange.length !== 2) {
+      problems.push({ field: 'rankRange', message: '必须是长度为 2 的级别区间数组，如 ["30k", "9d"]' });
+    }
+    if (!['makago-sgf', 'sgf-collection', 'makago-zip'].includes(String(manifest.format))) {
+      problems.push({ field: 'format', message: '必须是 makago-sgf / sgf-collection / makago-zip' });
+    }
+    if (!['verified', 'unverified', 'planned'].includes(String(manifest.compatibility))) {
+      problems.push({ field: 'compatibility', message: '必须是 verified/unverified/planned' });
+    }
   }
   return problems;
 }
@@ -94,10 +108,13 @@ export interface CreateManifestOptions {
   backend?: string;
   license: string;
   provenance: Provenance;
-  kind: 'engine' | 'model';
+  kind: 'engine' | 'model' | 'tsumego-pack';
   compatibility?: 'verified' | 'unverified' | 'planned';
   source?: ResourceSource;
   network?: ModelManifest['network'];
+  problemCount?: number;
+  rankRange?: [string, string];
+  format?: TsumegoPackManifest['format'];
 }
 
 /** 从本地文件生成 Manifest；哈希与大小来自真实文件。 */
@@ -123,6 +140,15 @@ export async function createManifestFromFile(options: CreateManifestOptions): Pr
       kind: 'engine',
       platform: options.platform as EngineManifest['platform'],
       backend: options.backend as EngineManifest['backend'],
+    };
+  }
+  if (options.kind === 'tsumego-pack') {
+    return {
+      ...base,
+      kind: 'tsumego-pack',
+      problemCount: options.problemCount ?? 1,
+      rankRange: options.rankRange ?? ['30k', '9d'],
+      format: options.format ?? 'makago-sgf',
     };
   }
   return { ...base, kind: 'model', ...(options.network ? { network: options.network } : {}) };

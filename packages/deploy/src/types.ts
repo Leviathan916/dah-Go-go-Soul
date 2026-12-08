@@ -2,7 +2,7 @@
 
 export type DeployState =
   | 'IDLE' | 'DETECTING' | 'CHECKING_COMPATIBILITY' | 'RESOLVING_DEPENDENCIES'
-  | 'DOWNLOADING_ENGINE' | 'DOWNLOADING_MODEL' | 'VERIFYING' | 'INSTALLING'
+  | 'DOWNLOADING_ENGINE' | 'DOWNLOADING_MODEL' | 'DOWNLOADING_TSUMEGO_PACK' | 'VERIFYING' | 'INSTALLING'
   | 'CONFIGURING' | 'STARTING' | 'SELF_TESTING' | 'READY'
   | 'FAILED' | 'CANCELLED' | 'ROLLING_BACK';
 
@@ -77,6 +77,42 @@ export interface ModelManifest extends ResourceBase {
   minEngineVersion?: string;
 }
 
+export interface TsumegoPackManifest extends ResourceBase {
+  kind: 'tsumego-pack';
+  problemCount: number;
+  rankRange: [string, string];
+  format: 'makago-sgf' | 'sgf-collection' | 'makago-zip';
+  compatibility: 'verified' | 'unverified' | 'planned';
+}
+
+export interface TsumegoPackInstance {
+  id: string;
+  version: string;
+  installDir: string;
+  filePath: string;
+  problemCount: number;
+  rankRange: [string, string];
+  format: TsumegoPackManifest['format'];
+  sha256: string;
+  installedAt: string;
+}
+
+export interface TsumegoPackInstallOptions {
+  destDir: string;
+  pack: TsumegoPackManifest;
+  cacheDir?: string;
+  offline?: boolean;
+  allowUnverified?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (event: ProgressEvent) => void;
+}
+
+export interface TsumegoPackInstallResult {
+  instance: TsumegoPackInstance;
+  reused: boolean;
+  durationMs: number;
+}
+
 export interface EngineInstance {
   id: string;
   engineVersion: string;
@@ -148,4 +184,4 @@ export interface InstallationRecord {
   config: Record<string, unknown>;
 }
 
-export type Manifest = EngineManifest | ModelManifest;
+export type Manifest = EngineManifest | ModelManifest | TsumegoPackManifest;

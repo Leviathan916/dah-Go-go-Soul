@@ -9,3 +9,4 @@ export * from './records';
 export * from './registry';
 export * from './gtp';
 export * from './installer';
+export * from './tsumego-installer';
