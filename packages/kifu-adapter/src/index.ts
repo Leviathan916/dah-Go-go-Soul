@@ -22,3 +22,5 @@ export {
 } from './adapter';
 
 export { assertSafeRemoteUrl, fetchPinnedText, isPrivateOrReservedIp, type DnsLookupFn, type DnsLookupResult, type PinnedFetchOptions, type PinnedTarget } from './ssrf-guard';
+
+export { fetchFoxKifu, parseFoxShareUrl, type FetchFoxOptions, type FoxShareParsed } from './foxwq';

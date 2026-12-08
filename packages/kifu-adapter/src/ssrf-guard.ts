@@ -101,6 +101,8 @@ export interface PinnedFetchOptions {
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  method?: 'GET' | 'POST';
+  body?: string;
   lookupFn?: DnsLookupFn;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -130,11 +132,12 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
           hostname: url.hostname,
           port: url.port || undefined,
           path: `${url.pathname}${url.search}`,
-          method: 'GET',
+          method: options.method ?? 'GET',
           ...(options.signal ? { signal: options.signal } : {}),
           headers: {
             'user-agent': 'GoSoul-KifuAdapter/0.4',
             accept: 'application/x-go-sgf, application/json, text/plain, text/html;q=0.9',
+            ...(options.body ? { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(Buffer.byteLength(options.body)) } : {}),
             ...options.headers,
           },
           // 关键：直接返回已校验的固定 IP，彻底消除解析与连接之间的 TOCTOU
@@ -183,6 +186,7 @@ export async function fetchPinnedText(rawUrl: string, options: PinnedFetchOption
         else if (options.signal?.aborted || (err as { name?: string }).name === 'AbortError') reject(new KifuAdapterError('CANCELLED', '已取消'));
         else reject(new KifuAdapterError('FETCH_FAILED', `网络请求失败：${err.message}`));
       });
+      if (options.body) req.write(options.body);
       req.end();
     });
 

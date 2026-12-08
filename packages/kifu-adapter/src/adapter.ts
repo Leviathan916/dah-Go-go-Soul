@@ -2,6 +2,7 @@ import { Game } from '@gosoul/core';
 import { extractSgfFromHtml, gibToSgf, jsonMovesToSgf, ngfToSgf, type GenericKifuJson } from './converters';
 import { KifuAdapterError, type AdaptedKifuResult, type KifuPlatformId } from './types';
 import { fetchPinnedText } from './ssrf-guard';
+import { fetchFoxKifu, parseFoxShareUrl } from './foxwq';
 
 function isPrivateHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -148,6 +149,10 @@ export interface AdaptKifuOptions {
  * 拉取多平台棋谱链接，转换为标准 SGF 并用 @gosoul/core 校验棋谱树合法性。
  */
 export async function fetchAndAdaptKifu(rawUrl: string, options: AdaptKifuOptions = {}): Promise<AdaptedKifuResult> {
+  // 野狐 h5 分享页：走公开 TXWQFetchChess 接口，而不是抓 SPA HTML。
+  if (!options.fetchImpl && parseFoxShareUrl(rawUrl)) {
+    return fetchFoxKifu(rawUrl, { signal: options.signal });
+  }
   const { platform, fetchUrl } = resolveKifuUrl(rawUrl);
   let rawText: string;
   try {
