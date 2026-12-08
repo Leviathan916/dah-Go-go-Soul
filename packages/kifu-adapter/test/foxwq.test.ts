@@ -14,8 +14,9 @@ test('parseFoxShareUrl extracts chessid and desc from yehunewshare URL', () => {
 test('fetchFoxKifu parses TXWQFetchChess JSON chess field into validated SGF', async () => {
   const url = 'https://h5.foxwq.com/yehunewshare/?chessid=1796551545030054767&boardsize=19';
   const adapted = await fetchFoxKifu(url, {
-    fetchTextImpl: async (_endpoint, body) => {
-      assert.equal(body, 'chessid=1796551545030054767');
+    fetchTextImpl: async (endpoint, body) => {
+      assert.match(endpoint, /YHWQFetchChess\?chessid=1796551545030054767/);
+      assert.equal(body, '');
       return JSON.stringify({
         chess: '(;GM[1]FF[4]SZ[19]PB[黑方甲]BR[6段]PW[白方乙]WR[6段]RE[B+R]KM[3.75];B[pd];W[dp])',
       });

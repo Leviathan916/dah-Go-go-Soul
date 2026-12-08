@@ -2,8 +2,10 @@ import { Game } from '@gosoul/core';
 import { fetchPinnedText, type DnsLookupFn } from './ssrf-guard';
 import { KifuAdapterError, type AdaptedKifuResult } from './types';
 
-const FOX_CHESS_API = 'https://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess';
-const FOX_CHESS_API_HTTP = 'http://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess';
+// 新分享页使用的公开棋谱接口（直接返回 JSON，chess 字段内是 SGF）
+const FOX_CHESS_API = 'https://h5.foxwq.com/yehuDiamond/chessbook_local/YHWQFetchChess';
+// 旧接口仅作历史对局兜底；部分新对局在旧接口会返回 FetchChessFromDB Failed。
+const FOX_CHESS_API_LEGACY = 'https://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess';
 
 export interface FoxShareParsed {
   chessid: string;
@@ -55,13 +57,33 @@ export async function fetchFoxKifu(rawUrl: string, options: FetchFoxOptions = {}
   let rawJson = '';
   let lastErr: unknown;
 
-  const endpoints = options.fetchTextImpl ? [FOX_CHESS_API] : [FOX_CHESS_API, FOX_CHESS_API_HTTP];
-  for (const endpoint of endpoints) {
+  const getUrl = `${FOX_CHESS_API}?chessid=${encodeURIComponent(parsed.chessid)}`;
+  const attempts: Array<{ url: string; method: 'GET' | 'POST'; body?: string }> = options.fetchTextImpl
+    ? [{ url: getUrl, method: 'GET' }]
+    : [
+        { url: getUrl, method: 'GET' },
+        { url: FOX_CHESS_API_LEGACY, method: 'POST', body },
+      ];
+  for (const attempt of attempts) {
     try {
-      rawJson = options.fetchTextImpl
-        ? await options.fetchTextImpl(endpoint, body)
-        : await fetchPinnedText(endpoint, { method: 'POST', body, signal: options.signal, lookupFn: options.lookupFn });
-      if (rawJson) break;
+      const text = options.fetchTextImpl
+        ? await options.fetchTextImpl(attempt.url, attempt.body ?? '')
+        : await fetchPinnedText(attempt.url, {
+            method: attempt.method,
+            ...(attempt.body ? { body: attempt.body } : {}),
+            signal: options.signal,
+            lookupFn: options.lookupFn,
+          });
+      if (text) {
+        // 新接口返回 JSON，{chess: SGF}；旧接口同样返回 JSON。
+        try {
+          const probe = JSON.parse(text) as { chess?: string; result?: number; resultstr?: string; msg?: string };
+          if (typeof probe.chess === 'string' && probe.chess.trim().startsWith('(;')) { rawJson = text; break; }
+          lastErr = new KifuAdapterError('INVALID_KIFU', probe.resultstr || probe.msg || '野狐接口未返回有效 SGF 棋谱');
+        } catch {
+          lastErr = new KifuAdapterError('UNSUPPORTED_FORMAT', '野狐接口返回非 JSON 数据');
+        }
+      }
     } catch (e) {
       lastErr = e;
       if (options.signal?.aborted) throw e;
@@ -90,7 +112,8 @@ export async function fetchFoxKifu(rawUrl: string, options: FetchFoxOptions = {}
   const snap = game.getSnapshot();
   const black = snap.info.playerBlack || '黑方';
   const white = snap.info.playerWhite || '白方';
-  const title = parsed.title || snap.info.name || parsed.desc || `${black} vs ${white}`;
+  // SGF 的 PB/PW 才是可靠的黑白顺序；Fox 分享页的 desc 有时是「白 VS 黑」，不能拿来当 fallback。
+  const title = parsed.title || snap.info.name || `${black} vs ${white}`;
 
   return {
     platform: 'fox',

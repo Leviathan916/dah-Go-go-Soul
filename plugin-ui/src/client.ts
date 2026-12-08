@@ -540,7 +540,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           setLibBusy('');
           if (res) {
             const parsed = splitMatchTitle(title);
-            setMatchMeta({ fallbackBlack: parsed.black, fallbackWhite: parsed.white, title });
+            const entry = (res as { entry?: { black?: string; white?: string } }).entry;
+            setMatchMeta({
+              ...(entry?.black ? { black: entry.black } : {}),
+              ...(entry?.white ? { white: entry.white } : {}),
+              fallbackBlack: parsed.black, fallbackWhite: parsed.white, title,
+            });
             setEditingMatch(false);
             setSavePromptOpen(false);
             requestedRef.current = '';

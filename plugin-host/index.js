@@ -1767,8 +1767,8 @@ async function fetchPinnedText(rawUrl, options = {}) {
 }
 
 // packages/kifu-adapter/src/foxwq.ts
-var FOX_CHESS_API = "https://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess";
-var FOX_CHESS_API_HTTP = "http://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess";
+var FOX_CHESS_API = "https://h5.foxwq.com/yehuDiamond/chessbook_local/YHWQFetchChess";
+var FOX_CHESS_API_LEGACY = "https://happyapp.huanle.qq.com/cgi-bin/CommonMobileCGI/TXWQFetchChess";
 function parseFoxShareUrl(rawUrl) {
   let url;
   try {
@@ -1798,11 +1798,31 @@ async function fetchFoxKifu(rawUrl, options = {}) {
   const body = `chessid=${encodeURIComponent(parsed.chessid)}`;
   let rawJson = "";
   let lastErr;
-  const endpoints = options.fetchTextImpl ? [FOX_CHESS_API] : [FOX_CHESS_API, FOX_CHESS_API_HTTP];
-  for (const endpoint of endpoints) {
+  const getUrl = `${FOX_CHESS_API}?chessid=${encodeURIComponent(parsed.chessid)}`;
+  const attempts = options.fetchTextImpl ? [{ url: getUrl, method: "GET" }] : [
+    { url: getUrl, method: "GET" },
+    { url: FOX_CHESS_API_LEGACY, method: "POST", body }
+  ];
+  for (const attempt of attempts) {
     try {
-      rawJson = options.fetchTextImpl ? await options.fetchTextImpl(endpoint, body) : await fetchPinnedText(endpoint, { method: "POST", body, signal: options.signal, lookupFn: options.lookupFn });
-      if (rawJson) break;
+      const text = options.fetchTextImpl ? await options.fetchTextImpl(attempt.url, attempt.body ?? "") : await fetchPinnedText(attempt.url, {
+        method: attempt.method,
+        ...attempt.body ? { body: attempt.body } : {},
+        signal: options.signal,
+        lookupFn: options.lookupFn
+      });
+      if (text) {
+        try {
+          const probe = JSON.parse(text);
+          if (typeof probe.chess === "string" && probe.chess.trim().startsWith("(;")) {
+            rawJson = text;
+            break;
+          }
+          lastErr = new KifuAdapterError("INVALID_KIFU", probe.resultstr || probe.msg || "\u91CE\u72D0\u63A5\u53E3\u672A\u8FD4\u56DE\u6709\u6548 SGF \u68CB\u8C31");
+        } catch {
+          lastErr = new KifuAdapterError("UNSUPPORTED_FORMAT", "\u91CE\u72D0\u63A5\u53E3\u8FD4\u56DE\u975E JSON \u6570\u636E");
+        }
+      }
     } catch (e) {
       lastErr = e;
       if (options.signal?.aborted) throw e;
@@ -1825,7 +1845,7 @@ async function fetchFoxKifu(rawUrl, options = {}) {
   const snap = game.getSnapshot();
   const black = snap.info.playerBlack || "\u9ED1\u65B9";
   const white = snap.info.playerWhite || "\u767D\u65B9";
-  const title = parsed.title || snap.info.name || parsed.desc || `${black} vs ${white}`;
+  const title = parsed.title || snap.info.name || `${black} vs ${white}`;
   return {
     platform: "fox",
     sourceUrl: rawUrl.trim(),
