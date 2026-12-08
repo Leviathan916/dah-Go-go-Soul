@@ -180,34 +180,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               });
               void rpc.call<EngineStatusView>('engineStatus').then(setEngine).catch(() => { /* 首屏失败显示未连接 */ });
               diag('panel-sync-ok');
-              // 棋谱库接力：设置页已经 loadSgf 时这里通常为空；没有就再载一次。
-              void (async () => {
-                let pending: string | null = null;
-                try { pending = localStorage.getItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
-                if (!pending) return;
-                try {
-                  let sgf = pending;
-                  try {
-                    const parsed = JSON.parse(pending) as { sgf?: string };
-                    if (parsed && typeof parsed.sgf === 'string') sgf = parsed.sgf;
-                  } catch { /* 旧格式：纯 SGF */ }
-                  const loaded = await rpc.call<{ snapshot: GameSnapshot; analysisRevision: number }>('loadSgf', { sgf });
-                  const finalSnap = loaded?.snapshot;
-                  const finalRevision = loaded?.analysisRevision ?? 0;
-                  try { localStorage.removeItem('gosoul.pendingSgf'); } catch { /* 忽略 */ }
-                  if (finalSnap) {
-                    setSnap(finalSnap);
-                    setAnalysisRevision(finalRevision);
-                    setEvaluation(finalSnap.evaluation ?? null);
-                    setKomiDraft(String(finalSnap.info.komi));
-                    setRulesDraft(finalSnap.info.rules);
-                    diag('pending-load', 'ok');
-                  }
-                } catch (e) {
-                  diag('pending-load-fail', e instanceof Error ? e.message : String(e));
-                  setError(e instanceof Error ? e.message : String(e));
+              // 旧版 pendingSgf 已退役：发现就清掉，绝不再 load。
+              try {
+                if (localStorage.getItem('gosoul.pendingSgf')) {
+                  localStorage.removeItem('gosoul.pendingSgf');
+                  diag('pending-discarded');
                 }
-              })();
+              } catch { /* 忽略 */ }
             })
             .catch((e: unknown) => {
               const text = e instanceof Error ? e.message : String(e);

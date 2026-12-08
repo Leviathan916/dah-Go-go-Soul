@@ -36,13 +36,24 @@ export type GoRpcMethod =
   | 'librarySave'
   | 'libraryLoad'
   | 'libraryDelete'
+  | 'libraryOpen'
   | 'deployStatus'
   | 'deployInstall';
+
+export interface SnapshotStamp {
+  bootId: string;
+  docEpoch: number;
+  rev: number;
+}
 
 export interface SnapshotPayload {
   snapshot: GameSnapshot;
   analysisRevision: number;
+  stamp?: SnapshotStamp;
 }
+
+export interface LibraryOpenPayload { id: string; restore?: 'start' }
+export interface LibraryOpenResult extends SnapshotPayload { entry: LibraryEntryPayload; sgfHash: string; stamp: SnapshotStamp }
 
 /** 引擎/分析面板用的只读状态；全部来自真实引擎，不做推测 */
 export interface EngineLogEntry {

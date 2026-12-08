@@ -11,7 +11,6 @@ export interface SettingsPageDeps {
 }
 
 const UI_MODE_KEY = 'gosoul.uiMode';
-const PENDING_SGF_KEY = 'gosoul.pendingSgf';
 
 function diag(stage: string, detail: unknown = ''): void {
   try {
@@ -108,12 +107,9 @@ export function createSettingsPage(deps: SettingsPageDeps) {
       setBusy(`load:${id}`);
       setError('');
       try {
-        const loaded = await call<{ sgf: string; entry?: { cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number } }>('libraryLoad', { id });
-        if (loaded) {
-          // 默认从第 0 手打开；保存落点仍留在 metadata 里，重置按钮可随时回 0。
-          try { localStorage.setItem(PENDING_SGF_KEY, JSON.stringify({ sgf: loaded.sgf })); } catch { /* 容量不足时仍走 RPC */ }
-          const result = await call<{ snapshot: { line: Array<{ id: string }>; currentId: string; moveNumber: number } }>('loadSgf', { sgf: loaded.sgf });
-          diag('library-load', { ok: !!result, startMove: 0, actualMove: result?.snapshot?.moveNumber ?? null, bytes: loaded.sgf.length });
+        const result = await call<{ snapshot: { moveNumber: number }; sgfHash: string; entry?: { id: string } }>('libraryOpen', { id, restore: 'start' });
+        if (result) {
+          diag('library-load', { ok: true, startMove: 0, sgfHash: result.sgfHash });
           openWorkbench();
         }
       } finally { setBusy(''); }

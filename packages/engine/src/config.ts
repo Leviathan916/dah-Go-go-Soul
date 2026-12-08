@@ -34,7 +34,7 @@ export function resolveConfig(patch: Partial<KataGoConfig> | undefined): KataGoC
 
 /** 构造 katago 命令行参数。-override-config 强制汇报视角，保证与本服务的换算假设一致。 */
 export function buildArgs(cfg: KataGoConfig): string[] {
-  const overrides = { reportAnalysisWinratesAs: cfg.reportAs, ...cfg.overrides };
+  const overrides = { ...cfg.overrides, reportAnalysisWinratesAs: cfg.reportAs };
   const o = Object.entries(overrides).map(([k, v]) => `${k}=${v}`).join(',');
   return [...cfg.prefixArgs, 'analysis', '-config', cfg.configPath, '-model', cfg.modelPath, '-override-config', o, ...cfg.extraArgs];
 }

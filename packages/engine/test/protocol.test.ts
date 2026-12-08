@@ -21,7 +21,11 @@ test('buildQuery: GTP coords (no I), pass, initialStones, analyzeTurns, optional
 test('buildArgs forces reportAnalysisWinratesAs and keeps wrappers first', () => {
   const a = buildArgs(resolveConfig({ modelPath: 'm.gz', configPath: 'a.cfg', prefixArgs: ['--wsl'], overrides: { numSearchThreads: 8 } }));
   assert.deepEqual(a.slice(0, 6), ['--wsl', 'analysis', '-config', 'a.cfg', '-model', 'm.gz']);
-  assert.match(a[7]!, /reportAnalysisWinratesAs=BLACK,numSearchThreads=8/);
+  assert.match(a[7]!, /numSearchThreads=8,reportAnalysisWinratesAs=BLACK/);
+  const forced = buildArgs(resolveConfig({ modelPath: 'm.gz', configPath: 'a.cfg', overrides: { reportAnalysisWinratesAs: 'SIDETOMOVE' } }));
+  const forcedOverrides = forced[forced.length - 1]!;
+  assert.match(forcedOverrides, /reportAnalysisWinratesAs=BLACK/);
+  assert.doesNotMatch(forcedOverrides, /SIDETOMOVE/);
 });
 
 const raw = (over: Record<string, unknown> = {}) => ({

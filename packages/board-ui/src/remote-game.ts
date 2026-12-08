@@ -19,6 +19,8 @@ export interface RemoteRpc {
   subscribe(listener: (event: RemoteRpcEvent) => void): () => void;
 }
 
+export interface RemoteSnapshotStamp { bootId: string; docEpoch: number; rev: number }
+
 export interface RemoteGameOptions {
   onError?: (error: unknown) => void;
 }
@@ -27,6 +29,7 @@ export class RemoteGame {
   private snapshotState: GameSnapshot;
   private revisionState = 0;
   private sourceInfoState: GameInfo | undefined;
+  private stampState: RemoteSnapshotStamp | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribe: () => void;
 
@@ -35,23 +38,37 @@ export class RemoteGame {
     revision: number,
     private readonly rpc: RemoteRpc,
     private readonly options: RemoteGameOptions = {},
+    stamp?: RemoteSnapshotStamp,
   ) {
     this.snapshotState = snapshot;
     this.revisionState = revision;
+    this.stampState = stamp;
     this.unsubscribe = rpc.subscribe((event) => {
       if (event.type !== 'snapshot') return;
-      const payload = event.payload as { snapshot?: GameSnapshot; analysisRevision?: number } | undefined;
-      if (!payload?.snapshot) return;
+      const payload = event.payload as { snapshot?: GameSnapshot; analysisRevision?: number; stamp?: RemoteSnapshotStamp } | undefined;
+      if (!payload?.snapshot || !this.accepts(payload.snapshot, payload.stamp)) return;
       this.snapshotState = payload.snapshot;
       if (typeof payload.analysisRevision === 'number') this.revisionState = payload.analysisRevision;
+      if (payload.stamp) this.stampState = payload.stamp;
       this.notify();
     });
   }
 
+  /** 版本栅栏：旧 sync、乱序事件、重复 rev 一律丢弃。 */
+  private accepts(snapshot: GameSnapshot, stamp?: RemoteSnapshotStamp): boolean {
+    if (!stamp || !this.stampState) return true;
+    if (stamp.bootId !== this.stampState.bootId) return true;
+    if (stamp.docEpoch > this.stampState.docEpoch) return true;
+    if (stamp.docEpoch === this.stampState.docEpoch && stamp.rev > this.stampState.rev) return true;
+    return false;
+  }
+
+  get stamp(): RemoteSnapshotStamp | undefined { return this.stampState; }
+
   /** 连接宿主并拉取完整状态（断线重连也走这里）。 */
   static async connect(rpc: RemoteRpc, options: RemoteGameOptions = {}): Promise<RemoteGame> {
-    const sync = await rpc.call<{ snapshot: GameSnapshot; analysisRevision?: number; sourceInfo?: GameInfo }>('sync', { sinceSeq: 0 });
-    const game = new RemoteGame(sync.snapshot, sync.analysisRevision ?? 0, rpc, options);
+    const sync = await rpc.call<{ snapshot: GameSnapshot; analysisRevision?: number; sourceInfo?: GameInfo; stamp?: RemoteSnapshotStamp }>('sync', { sinceSeq: 0 });
+    const game = new RemoteGame(sync.snapshot, sync.analysisRevision ?? 0, rpc, options, sync.stamp);
     if (sync.sourceInfo) game.sourceInfoState = sync.sourceInfo;
     return game;
   }

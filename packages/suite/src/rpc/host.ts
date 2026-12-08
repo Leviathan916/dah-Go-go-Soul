@@ -2,6 +2,7 @@
  * 宿主侧 RPC 实现：唯一权威棋局 + 引擎 + 教练工具。
  * 前端永远拿不到引擎对象，只能通过请求/事件访问。
  */
+import { createHash, randomUUID } from 'node:crypto';
 import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
@@ -16,7 +17,7 @@ import type {
   AnalyzePayload, AnalyzeResult, CancelPayload, EngineLogEntry, EngineStatusPayload, EvaluationEventPayload,
   ExportSgfPayload, LiveOptionsView, LoadSgfPayload, NavigatePayload, PlayPayload, RequestAnalysisPayload,
   RequestAnalysisResult, ReviewPayload, SetAutoAnalyzePayload, SetInfoPayload, SetInfoResult,
-  SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload,
+  SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
 } from './protocol';
 
 /** 宿主实时分析控制器的结构（LiveAnalysisController 实现它；单测可传假实现） */
@@ -77,6 +78,9 @@ export class GoRpcHost implements RpcPollHostLike {
   private readonly backendLabel?: string;
   private readonly library?: GameLibrary;
   private readonly deploy?: DeployService;
+  private readonly bootId = randomUUID();
+  private docEpoch = 0;
+  private replacing = false;
   private seq = 0;
   private events: GoRpcEvent[] = [];
   private readonly listeners = new Set<(event: GoRpcEvent) => void>();
@@ -178,6 +182,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'librarySave': return await this.librarySave(request.requestId, payload as unknown as { name?: string; sgf: string; source?: 'study' | 'review' | 'import'; cursorNodeId?: string; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }>; cursorMoveNumber?: number });
         case 'libraryLoad': return await this.libraryLoad(request.requestId, payload as unknown as { id: string });
         case 'libraryDelete': return await this.libraryDelete(request.requestId, payload as unknown as { id: string });
+        case 'libraryOpen': return await this.libraryOpen(request.requestId, payload as unknown as LibraryOpenPayload);
         case 'deployStatus': return await this.deployStatus(request.requestId);
         case 'deployInstall': return await this.deployInstall(request.requestId);
         default: return fail(request.requestId, 'BAD_REQUEST', `未知 RPC type: ${request.type}`);
@@ -214,8 +219,26 @@ export class GoRpcHost implements RpcPollHostLike {
     if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
   }
 
+  private stamp(): SnapshotStamp { return { bootId: this.bootId, docEpoch: this.docEpoch, rev: this.game.version }; }
+
   private snapshotPayload(): SnapshotPayload {
-    return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision };
+    return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision, stamp: this.stamp() };
+  }
+
+  /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
+  private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
+    this.live?.cancelAnalysis();
+    this.docEpoch++;
+    this.game.loadSgf(sgf, { mode });
+    if (restore === 'start') this.game.goToStart();
+    return this.snapshotPayload();
+  }
+
+  private replaceGame(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
+    if (this.replacing) throw new Error('LIBRARY_BUSY: 另一个整局替换正在进行');
+    this.replacing = true;
+    try { return this.replaceGameLocked(sgf, mode, restore); }
+    finally { this.replacing = false; }
   }
 
   private async syncPayload(sinceSeq: number): Promise<SyncPayload> {
@@ -299,8 +322,7 @@ export class GoRpcHost implements RpcPollHostLike {
   private loadSgf(requestId: string, payload: LoadSgfPayload): GoRpcResponse {
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必填');
     try {
-      this.live?.cancelAnalysis();
-      this.game.loadSgf(payload.sgf, { mode: payload.mode ?? 'lenient' });
+      const next = this.replaceGame(payload.sgf, payload.mode ?? 'lenient', 'start');
       if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
         let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
         for (const step of payload.cursorPath) {
@@ -311,9 +333,9 @@ export class GoRpcHost implements RpcPollHostLike {
         }
         if (node) this.game.selectNode(node.id);
       }
-      const next = this.snapshotPayload();
-      this.emit('snapshot', next);
-      return ok(requestId, next);
+      const after = this.snapshotPayload();
+      this.emit('snapshot', after);
+      return ok(requestId, after);
     } catch (error) {
       return fail(requestId, 'INVALID_SGF', error instanceof Error ? error.message : String(error));
     }
@@ -484,6 +506,23 @@ export class GoRpcHost implements RpcPollHostLike {
     } finally {
       this.controllers.delete(requestId);
     }
+  }
+
+  private async libraryOpen(requestId: string, payload: LibraryOpenPayload): Promise<GoRpcResponse> {
+    if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
+    if (!payload || typeof payload.id !== 'string') return fail(requestId, 'BAD_REQUEST', 'id 必填');
+    if (this.replacing) return fail(requestId, 'LIBRARY_BUSY', '已有整局替换正在进行');
+    this.replacing = true;
+    try {
+      const loaded = await this.library.load(payload.id);
+      const sgfHash = createHash('sha256').update(loaded.sgf, 'utf8').digest('hex');
+      const next = this.replaceGameLocked(loaded.sgf, 'lenient', payload.restore ?? 'start');
+      this.emit('snapshot', next);
+      const result: LibraryOpenResult = { ...next, stamp: next.stamp!, entry: loaded.entry, sgfHash };
+      return ok(requestId, result);
+    } catch (e) {
+      return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e));
+    } finally { this.replacing = false; }
   }
 
   private async libraryList(requestId: string): Promise<GoRpcResponse> {
