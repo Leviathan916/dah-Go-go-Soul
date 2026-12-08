@@ -96,4 +96,19 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'review_evaluation_report',
+    description:
+      '只消费已生成的 EvaluationReport 生成结构化教练视图（CoachReviewView）、证据链与人类可读复盘讲解。' +
+      '不重新运行引擎，也不重算损目/六档/吻合度/棋力；所有数字必须追溯到 report 字段。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        report: { type: 'object', description: 'EvaluationReport 对象' },
+        maxKeyMoves: { type: 'integer', minimum: 1, maximum: 20, description: '最多返回关键手数量，默认 5' },
+      },
+      required: ['report'],
+      additionalProperties: false,
+    },
+  },
 ];

@@ -10,6 +10,7 @@
   "dependencies": {
     "@gosoul/core": "*",
     "@gosoul/engine": "*",
+    "@gosoul/evaluator": "*",
     "@gosoul/dsh-adapter": "*"
   }
 }

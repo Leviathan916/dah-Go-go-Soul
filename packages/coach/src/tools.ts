@@ -6,6 +6,7 @@ import { KataGoError, isCancelled, type AnalysisEngine } from '@gosoul/engine';
 import { boardAscii, ownershipAscii, stonesIn, summarizeOwnership } from './ascii';
 import { computeLoss, computeLosses, pickKeyMoves, summarizeSides, type KeyMove, type MoveLoss, type Severity } from './review';
 import { EvidenceCollector } from './evidence';
+import { buildCoachReviewView, buildCoachUiPayload, isValidEvaluationReport } from './report-evidence';
 import { TOOL_DEFINITIONS, type ToolDefinition } from './schemas';
 import { validateArgs } from './validate';
 
@@ -402,11 +403,30 @@ export function createGoCoachTools(deps: CoachDeps): GoCoachTools {
     };
   }
 
+  /* ───────── review_evaluation_report ───────── */
+  async function reviewEvaluationReport(a: { report: unknown; maxKeyMoves?: number }): Promise<ToolResult> {
+    if (!isValidEvaluationReport(a.report)) {
+      return fail('INVALID_ARGUMENTS', 'report 不是合法的 EvaluationReport（缺少 gameId / timeline / byPhase / strength / provenance）');
+    }
+    const view = buildCoachReviewView(a.report, { maxKeyMoves: a.maxKeyMoves });
+    const ui = buildCoachUiPayload(view);
+    return {
+      ok: true,
+      data: {
+        view,
+        text: ui.paragraphs.join('\n\n'),
+        caveats: ui.caveats,
+        ui,
+      },
+    };
+  }
+
   const handlers: Record<string, (args: never, ctx: ToolContext) => Promise<ToolResult>> = {
     get_current_board_state: getBoardState as never,
     analyze_position: analyzePosition as never,
     batch_review_game: batchReview as never,
     apply_variation_branch: applyBranch as never,
+    review_evaluation_report: reviewEvaluationReport as never,
   };
 
   return {

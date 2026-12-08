@@ -12,3 +12,12 @@ export { boardAscii, ownershipAscii, stonesIn, summarizeOwnership, type Ownershi
 export { apply, name, inject, using, Config, plugin } from './plugin';
 
 export { EvidenceCollector, EVIDENCE_TYPES, type CoachingEvidence, type EvidenceType } from './evidence';
+export {
+  buildCoachReviewView,
+  buildCoachUiPayload,
+  isValidEvaluationReport,
+  type CoachEvidenceItem,
+  type CoachKeyMove,
+  type CoachReviewView,
+  type CoachUiPayload,
+} from './report-evidence';
