@@ -33,3 +33,5 @@ export * from './ui-session';
 export * from './layout';
 export * from './view-stack';
 export * from './move-quality';
+
+export { assessTerritory, type TerritoryAssessment } from './territory';

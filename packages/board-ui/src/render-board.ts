@@ -27,6 +27,8 @@ export interface BoardViewState {
   qualityColor?: string;
   /** 常驻变化图（0 = 一选），与 hover 的 PV 共用图层 */
   pvIndex?: number | null;
+  /** 形势判断：死子标记矩阵（deadStones[y][x] = true 表示该棋子判死） */
+  deadStones?: boolean[][];
 }
 
 const R = CELL * 0.47;
@@ -37,7 +39,8 @@ function stoneShapes(s: BoardViewState): string {
   for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
     const st = s.board[y]![x];
     if (!st) continue;
-    out += `<circle class="gb-stone gb-${st === 'B' ? 'b' : 'w'}" cx="${px(x)}" cy="${px(y)}" r="${R}" fill="url(#${s.uid}-${st === 'B' ? 'b' : 'w'})"/>`;
+    const isDead = !!s.deadStones?.[y]?.[x];
+    out += `<circle class="gb-stone gb-${st === 'B' ? 'b' : 'w'}${isDead ? ' gb-dead' : ''}" cx="${px(x)}" cy="${px(y)}" r="${R}" fill="url(#${s.uid}-${st === 'B' ? 'b' : 'w'})"${isDead ? ' opacity="0.52"' : ''}/>`;
     const n = s.moveOrder[y]![x]!;
     const show = s.showMoveNumbers === 'all' || (s.showMoveNumbers === 'last' && n > 0 && n > maxOrder - s.lastN);
     if (show && n > 0) out += `<text class="gb-num ${st === 'B' ? 'on-b' : 'on-w'}" x="${px(x)}" y="${px(y)}" style="fill:${st === 'B' ? '#fff' : '#111'};font-size:13px;font-weight:600;text-anchor:middle">${n}</text>`;
@@ -73,10 +76,27 @@ function ownershipShapes(s: BoardViewState): string {
   if (!s.ownership) return '';
   let out = '';
   for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    if (s.board[y]?.[x]) continue;
     const o = s.ownership[y * s.size.w + x] ?? 0;
-    if (Math.abs(o) < 0.15) continue;
-    const half = CELL * 0.2 * Math.min(1, Math.abs(o) + 0.2);
-    out += `<rect class="gb-own ${o > 0 ? 'own-b' : 'own-w'}" x="${px(x) - half}" y="${px(y) - half}" width="${half * 2}" height="${half * 2}" style="fill:${o > 0 ? '#111' : '#fff'};opacity:${(0.25 + 0.5 * Math.abs(o)).toFixed(2)}"/>`;
+    if (Math.abs(o) < 0.22) continue;
+    const half = CELL * 0.19 * Math.min(1, Math.abs(o) + 0.25);
+    const stroke = o > 0 ? 'rgba(255,255,255,0.28)' : 'rgba(17,17,17,0.35)';
+    out += `<rect class="gb-own ${o > 0 ? 'own-b' : 'own-w'}" x="${px(x) - half}" y="${px(y) - half}" width="${half * 2}" height="${half * 2}" style="fill:${o > 0 ? '#111' : '#fff'};stroke:${stroke};stroke-width:0.8;opacity:${(0.45 + 0.45 * Math.abs(o)).toFixed(2)}"/>`;
+  }
+  return out;
+}
+
+function deadStoneShapes(s: BoardViewState): string {
+  if (!s.deadStones) return '';
+  let out = '';
+  const half = CELL * 0.18;
+  for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    if (!s.deadStones[y]?.[x]) continue;
+    const st = s.board[y]?.[x];
+    if (!st) continue;
+    const fill = st === 'B' ? '#ffffff' : '#111111';
+    const stroke = st === 'B' ? '#111111' : '#ffffff';
+    out += `<rect class="gb-dead-mark" x="${px(x) - half}" y="${px(y) - half}" width="${half * 2}" height="${half * 2}" fill="${fill}" stroke="${stroke}" stroke-width="1" pointer-events="none"/>`;
   }
   return out;
 }
@@ -141,5 +161,5 @@ export function renderBoardSvg(s: BoardViewState): string {
     `<path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g>` +
     `<g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g>` +
     `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand">${candidateShapes(s)}</g>` +
-    `<g class="gb-layer-marks">${markerShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
+    `<g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
 }

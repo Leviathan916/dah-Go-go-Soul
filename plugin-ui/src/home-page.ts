@@ -15,6 +15,7 @@ export interface HomePageProps {
   onGoLibrary: () => void;
   onGoMine: () => void;
   onNewGame: () => void;
+  onGoTsumego: () => void;
 }
 
 export function HomePage(props: HomePageProps) {
@@ -77,6 +78,7 @@ export function HomePage(props: HomePageProps) {
           h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 3 } }, '成长曲线'),
           h('div', { style: { fontSize: 12, opacity: 0.68 } }, '暂无历史趋势数据；棋魂不会绘制虚构的段位成长曲线。')),
         h('div', { style: subCard },
-          h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 3 } }, '死活 / 专项训练（规划中）'),
-          h('div', { style: { fontSize: 12, opacity: 0.68 } }, '当前可通过「复盘 → 打谱模式」进行遮罩猜下一手训练。')))));
+          h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 3 } }, '死活题训练（MakaGO 自适应引擎）'),
+          h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 6 } }, '支持 30k–9d 自适应升降级、错题间隔重复与 SGF 题集导入。'),
+          h('button', { type: 'button', style: { ...miniButton, minHeight: 32, fontSize: 12 }, onClick: props.onGoTsumego }, '进入死活训练')))));
 }

@@ -6,8 +6,8 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, classifyPlayedMove, parseKomi, renderBoardSvg,
-  type MoveQuality, type BoardViewState, type EngineStatusView, type Mode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, parseKomi, renderBoardSvg,
+  type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import type { Evaluation, GameInfo, GameSnapshot, Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
@@ -16,6 +16,7 @@ import { ReviewReportPanel } from './review-report-panel';
 import { HomePage } from './home-page';
 import { LibraryPage, type LibraryEntryItem } from './library-page';
 import { MinePage } from './mine-page';
+import { TsumegoPage } from './tsumego-page';
 import { ENGINE_LABEL, ENGINE_TONE, THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
 
 declare global {
@@ -28,7 +29,7 @@ const PANEL_ID = 'gosoul';
 const API = '/api/gosoul/rpc';
 const DIAG = '/api/go-katago/diag';
 
-type TopPage = 'home' | 'library' | 'review' | 'mine';
+type TopPage = 'home' | 'library' | 'review' | 'tsumego' | 'mine';
 
 interface UiRpc {
   call<T>(type: string, payload?: unknown): Promise<T>;
@@ -82,14 +83,14 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           h('circle', { cx: 20.1, cy: 13.2, r: 0.8, fill: '#bfefff' }));
       }
 
-      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null): BoardViewState {
+      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
         const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
           size: snap.size, board: snap.board, moveOrder: snap.moveOrder, lastMove: snap.lastMove,
           koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: snap.markers,
           candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer,
-          ...(behavior.showCandidates && evaluation?.ownership ? { ownership: evaluation.ownership } : {}),
+          ...(showTerritory && evaluation?.ownership ? { ownership: evaluation.ownership, ...(territory ? { deadStones: territory.deadStones } : {}) } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
           perspective: 'black', interactive: behavior.allowPlay && snap.trusted, uid,
           ...(quality && quality.kind !== 'best' ? { qualityColor: quality.color } : {}),
@@ -164,6 +165,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         { id: 'home', label: '首页' },
         { id: 'library', label: '棋谱库' },
         { id: 'review', label: '复盘' },
+        { id: 'tsumego', label: '死活' },
         { id: 'mine', label: '我的' },
       ];
 
@@ -186,6 +188,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
         const [dirty, setDirty] = React.useState(false);
         const [pvIndex, setPvIndex] = React.useState<number | null>(null);
+        const [showTerritory, setShowTerritory] = React.useState(false);
         const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
         const [editingMatch, setEditingMatch] = React.useState(false);
         const [editBlack, setEditBlack] = React.useState('');
@@ -494,32 +497,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (entry) { setSavePromptOpen(false); setMessage(`已保存「${name}」到棋谱库`); void refreshLibrary(); }
         };
 
-        const applyMatchMeta = async (): Promise<void> => {
-          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', {
-            playerBlack: editBlack.trim(),
-            playerWhite: editWhite.trim(),
-            result: editResult.trim(),
+        const renameLibraryEntry = (id: string, nextName: string): void => {
+          setLibAliases((prev) => {
+            const next = { ...prev, [id]: nextName };
+            try { localStorage.setItem('gosoul.libAliases', JSON.stringify(next)); } catch { /* 忽略 */ }
+            return next;
           });
-          if (result) {
-            setMatchMeta((prev) => ({ ...prev, black: editBlack.trim() || undefined, white: editWhite.trim() || undefined, result: editResult.trim() || undefined }));
-            setEditingMatch(false);
-            setMessage('对局信息已更新');
-          }
-        };
-
-        const renameLibraryEntry = async (id: string, nextName: string): Promise<void> => {
-          const name = nextName.trim();
-          if (!name) return;
-          const updated = await call<LibraryEntryItem>('libraryRename', { id, name });
-          if (updated) {
-            setLibEntries((list) => list.map((entry) => entry.id === id ? { ...entry, name: updated.name } : entry));
-            setLibAliases((prev) => {
-              const next = { ...prev, [id]: updated.name };
-              try { localStorage.setItem('gosoul.libAliases', JSON.stringify(next)); } catch { /* 忽略 */ }
-              return next;
-            });
-            setMessage(`已将棋谱重命名为「${updated.name}」`);
-          }
+          setMessage(`已将棋谱重命名为「${nextName}」`);
         };
 
         const openFromLibrary = async (id: string, title: string): Promise<void> => {
@@ -732,7 +716,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   }),
                   h('button', {
                     type: 'button', style: { ...primaryButton, minHeight: 32, padding: '0 10px', fontSize: 11 },
-                    onClick: () => void applyMatchMeta(),
+                    onClick: () => {
+                      setMatchMeta((prev) => ({ ...prev, black: editBlack.trim() || undefined, white: editWhite.trim() || undefined, result: editResult.trim() || undefined }));
+                      setEditingMatch(false);
+                    },
                   }, '确定'))
               : null);
 
@@ -754,30 +741,61 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               h('span', { style: { flex: 1 } }),
               h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`)),
 
-            h('div', {
-              className: 'gosoul-board',
-              onClick: playAt,
-              style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-              dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex)) },
-            }),
-
-            h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px' } },
-              h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.85, flexShrink: 0 } }, '全局'),
-              h('input', {
-                type: 'range', min: 0, max: totalMoves, value: snap.moveNumber, disabled: totalMoves === 0,
-                onChange: (e: React.ChangeEvent<HTMLInputElement>) => jumpToTurn(Number(e.target.value)),
-                style: { flex: 1, minWidth: 80, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
-              }),
-              h('span', { style: { fontSize: 12, opacity: 0.85, flexShrink: 0, fontVariantNumeric: 'tabular-nums' } }, `第${snap.moveNumber}/${totalMoves}手`),
-              h('button', {
-                type: 'button', onClick: () => navigate('prev'), disabled: snap.moveNumber <= 0, 'aria-label': '上一手',
-                style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
-              }, '‹'),
-              h('button', {
-                type: 'button', onClick: () => navigate('next'), disabled: snap.moveNumber >= totalMoves, 'aria-label': '下一手',
-                style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
-              }, '›'),
-              quality ? h('span', { style: { fontSize: 11, color: quality.color, fontWeight: 600, flexShrink: 0 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · -${quality.loss.toFixed(1)}`}`) : null),
+            (() => {
+              const territoryInfo = showTerritory && evaluation?.ownership
+                ? assessTerritory({
+                    size: snap.size, board: snap.board, ownership: evaluation.ownership,
+                    rules: snap.info.rules, komi: snap.info.komi, captures: snap.captures,
+                  })
+                : null;
+              return h(React.Fragment, null,
+                h('div', {
+                  className: 'gosoul-board',
+                  onClick: playAt,
+                  style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', aspectRatio: '1 / 1', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
+                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo)) },
+                }),
+                showTerritory
+                  ? (territoryInfo
+                      ? h('div', { style: { ...glassCard, display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 10, padding: '8px 10px', fontSize: 12 } },
+                          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3 } },
+                            h('div', null, `● ${players.black} · ${territoryInfo.blackScore} 目 · 死白 ${territoryInfo.deadWhite} / 提 ${snap.captures.B}`),
+                            h('div', null, `○ ${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
+                          h('div', { style: { textAlign: 'right' } },
+                            h('div', { style: { fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${territoryInfo.lead >= 0 ? '黑' : '白'}领先 ${Math.abs(territoryInfo.lead).toFixed(1)} 目`),
+                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '数子' : '数目'} · 黑贴 ${snap.info.komi}`)))
+                      : h('div', { style: { ...glassCard, padding: '7px 10px', fontSize: 12, color: '#fde68a' } }, '形势判断已开启：当前局面尚未分析，请点击下方「分析当前」生成领地与死子判定。'))
+                  : null,
+                h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 7, padding: '8px 10px' } },
+                  h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.85, flexShrink: 0 } }, '全局'),
+                  h('input', {
+                    type: 'range', min: 0, max: totalMoves, value: snap.moveNumber, disabled: totalMoves === 0,
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => jumpToTurn(Number(e.target.value)),
+                    style: { flex: 1, minWidth: 70, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
+                  }),
+                  h('span', { style: { fontSize: 11, opacity: 0.85, flexShrink: 0, fontVariantNumeric: 'tabular-nums' } }, `第${snap.moveNumber}/${totalMoves}手`),
+                  h('button', {
+                    type: 'button', onClick: () => navigate('prev'), disabled: snap.moveNumber <= 0, 'aria-label': '上一手',
+                    style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
+                  }, '‹'),
+                  h('button', {
+                    type: 'button', onClick: () => navigate('next'), disabled: snap.moveNumber >= totalMoves, 'aria-label': '下一手',
+                    style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },
+                  }, '›'),
+                  h('button', {
+                    type: 'button',
+                    'aria-pressed': showTerritory,
+                    onClick: () => setShowTerritory((v) => !v),
+                    style: {
+                      minHeight: 28, padding: '0 9px', borderRadius: 7, cursor: 'pointer', fontSize: 11, flexShrink: 0,
+                      border: showTerritory ? `1px solid ${THEME_TOKENS.accent}` : THEME_TOKENS.border,
+                      background: showTerritory ? THEME_TOKENS.accentBg : 'rgba(2,6,23,0.45)',
+                      color: showTerritory ? THEME_TOKENS.accentBright : 'inherit',
+                      fontWeight: showTerritory ? 600 : 400,
+                    },
+                  }, '形势'),
+                  quality ? h('span', { style: { fontSize: 11, color: quality.color, fontWeight: 600, flexShrink: 0 } }, `${quality.label}${quality.kind === 'best' ? '' : ` · -${quality.loss.toFixed(1)}`}`) : null));
+            })(),
 
             h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
               h('button', { type: 'button', onClick: () => void newGame(), style: miniButton }, '新建棋局'),
@@ -838,6 +856,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onGoLibrary: () => setPage('library'),
               onGoMine: () => setPage('mine'),
               onNewGame: () => void newGame(),
+              onGoTsumego: () => setPage('tsumego'),
             });
           }
           if (page === 'library') {
@@ -848,7 +867,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onRefresh: () => void refreshLibrary(),
               onImportClick: () => fileRef.current?.click(),
               onOpen: (id, name) => void openFromLibrary(id, name),
-              onRename: (id, name) => void renameLibraryEntry(id, name),
+              onRename: renameLibraryEntry,
               onDelete: (id, name) => void deleteFromLibrary(id, name),
             });
           }
@@ -864,6 +883,9 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               onRefreshDeploy: () => void refreshDeploy(),
               onUiModeChange: switchUiMode,
             });
+          }
+          if (page === 'tsumego') {
+            return h(TsumegoPage, { React, h });
           }
           return renderReviewPage();
         };
@@ -939,7 +961,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           ? h('div', {
               style: {
                 position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 20,
-                display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: '6px 10px calc(6px + env(safe-area-inset-bottom, 0px))',
+                display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4, padding: '6px 10px calc(6px + env(safe-area-inset-bottom, 0px))',
                 background: THEME_TOKENS.bgNav, backdropFilter: 'blur(14px)', borderTop: THEME_TOKENS.border,
               },
             }, ...NAV_ITEMS.map((item) => h('button', {
