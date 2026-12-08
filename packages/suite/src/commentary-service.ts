@@ -78,9 +78,16 @@ export class CommentaryServiceError extends Error {
 const resultShapeOk = (raw: unknown): raw is CommentaryResult => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
   const r = raw as Record<string, unknown>;
-  return typeof r.gameId === 'string' && typeof r.nodeId === 'string' && typeof r.moveNumber === 'number'
-    && typeof r.analysisRevision === 'number' && typeof r.actualMove === 'string'
-    && typeof r.explanation === 'object' && r.explanation !== null;
+  const e = r.explanation as Record<string, unknown> | null;
+  const ref = r.evidenceRef as Record<string, unknown> | null;
+  return typeof r.gameId === 'string' && typeof r.nodeId === 'string'
+    && typeof r.moveNumber === 'number' && typeof r.analysisRevision === 'number'
+    && typeof r.actualMove === 'string' && (typeof r.recommendedMove === 'string' || r.recommendedMove === null)
+    && typeof r.topic === 'string' && typeof r.severity === 'string'
+    && typeof r.scope === 'string' && typeof r.confidence === 'string'
+    && Array.isArray(r.limitations)
+    && !!e && ['observation', 'reasoning', 'alternative', 'teachingPoint'].every((k) => typeof e[k] === 'string')
+    && !!ref && ref.source === 'KataGo' && typeof ref.visits === 'number' && typeof ref.analysisRevision === 'number';
 };
 
 /**
@@ -176,10 +183,16 @@ export class CommentaryService {
   }
 
   private promptForTask(task: CommentaryTask): string {
+    const visits = task.evidence.before?.visits ?? 0;
+    const evidenceRef = JSON.stringify({ source: 'KataGo', visits, analysisRevision: task.evidence.analysisRevision });
+    const recommended = task.evidence.recommendedMoveGtp ? JSON.stringify(task.evidence.recommendedMoveGtp) : 'null';
+    const template = `{"schemaVersion":1,"gameId":${JSON.stringify(task.evidence.gameId)},"nodeId":${JSON.stringify(task.evidence.nodeId)},"moveNumber":${task.evidence.moveNumber},"analysisRevision":${task.evidence.analysisRevision},"docEpoch":${task.evidence.docEpoch ?? 0},"topic":"MISTAKE","severity":"MISTAKE","actualMove":${JSON.stringify(task.evidence.actualMoveGtp)},"recommendedMove":${recommended},"evidenceRef":${evidenceRef},"explanation":{"observation":"...","reasoning":"...","alternative":"...","teachingPoint":"..."},"scope":"local","confidence":"MEDIUM","limitations":["..."]}`;
     return [
       '你是围棋讲解器。只能使用 task 中已有的 evidence/facts/inferences，不得新增胜率、目差、坐标、PV 或棋手信息。',
-      '只输出 JSON，不要 Markdown。字段：schemaVersion, gameId, nodeId, moveNumber, analysisRevision, docEpoch, topic, severity, actualMove, recommendedMove, evidenceRef, explanation{observation,reasoning,alternative,teachingPoint}, scope, confidence, limitations。',
-      '说明：scope 只能是 local/global；limitations 必须保留 task 的局限并追加“基于 KataGo 搜索估算，仅供参考，不代表绝对结论。”。',
+      '只输出一个 JSON 对象，不要 Markdown、不要解释、不要代码围栏。evidenceRef 必须是对象，不能是字符串。',
+      '输出模板（字段必须齐全）：',
+      template,
+      '约束：scope 只能是 "local" 或 "global"；limitations 必须保留 task 的局限并追加“基于 KataGo 搜索估算，仅供参考，不代表绝对结论。”；evidenceRef.visits 必须等于 task.evidence.before.visits。',
       `TASK:\n${JSON.stringify(task)}`,
     ].join('\n');
   }

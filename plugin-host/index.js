@@ -7485,7 +7485,9 @@ var CommentaryServiceError = class extends Error {
 var resultShapeOk = (raw) => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
   const r = raw;
-  return typeof r.gameId === "string" && typeof r.nodeId === "string" && typeof r.moveNumber === "number" && typeof r.analysisRevision === "number" && typeof r.actualMove === "string" && typeof r.explanation === "object" && r.explanation !== null;
+  const e = r.explanation;
+  const ref = r.evidenceRef;
+  return typeof r.gameId === "string" && typeof r.nodeId === "string" && typeof r.moveNumber === "number" && typeof r.analysisRevision === "number" && typeof r.actualMove === "string" && (typeof r.recommendedMove === "string" || r.recommendedMove === null) && typeof r.topic === "string" && typeof r.severity === "string" && typeof r.scope === "string" && typeof r.confidence === "string" && Array.isArray(r.limitations) && !!e && ["observation", "reasoning", "alternative", "teachingPoint"].every((k) => typeof e[k] === "string") && !!ref && ref.source === "KataGo" && typeof ref.visits === "number" && typeof ref.analysisRevision === "number";
 };
 var CommentaryService = class {
   constructor(game, katago, makeLlm = () => createLlmProvider(loadLlmConfig())) {
@@ -7579,10 +7581,16 @@ var CommentaryService = class {
     }
   }
   promptForTask(task) {
+    const visits = task.evidence.before?.visits ?? 0;
+    const evidenceRef = JSON.stringify({ source: "KataGo", visits, analysisRevision: task.evidence.analysisRevision });
+    const recommended = task.evidence.recommendedMoveGtp ? JSON.stringify(task.evidence.recommendedMoveGtp) : "null";
+    const template = `{"schemaVersion":1,"gameId":${JSON.stringify(task.evidence.gameId)},"nodeId":${JSON.stringify(task.evidence.nodeId)},"moveNumber":${task.evidence.moveNumber},"analysisRevision":${task.evidence.analysisRevision},"docEpoch":${task.evidence.docEpoch ?? 0},"topic":"MISTAKE","severity":"MISTAKE","actualMove":${JSON.stringify(task.evidence.actualMoveGtp)},"recommendedMove":${recommended},"evidenceRef":${evidenceRef},"explanation":{"observation":"...","reasoning":"...","alternative":"...","teachingPoint":"..."},"scope":"local","confidence":"MEDIUM","limitations":["..."]}`;
     return [
       "\u4F60\u662F\u56F4\u68CB\u8BB2\u89E3\u5668\u3002\u53EA\u80FD\u4F7F\u7528 task \u4E2D\u5DF2\u6709\u7684 evidence/facts/inferences\uFF0C\u4E0D\u5F97\u65B0\u589E\u80DC\u7387\u3001\u76EE\u5DEE\u3001\u5750\u6807\u3001PV \u6216\u68CB\u624B\u4FE1\u606F\u3002",
-      "\u53EA\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 Markdown\u3002\u5B57\u6BB5\uFF1AschemaVersion, gameId, nodeId, moveNumber, analysisRevision, docEpoch, topic, severity, actualMove, recommendedMove, evidenceRef, explanation{observation,reasoning,alternative,teachingPoint}, scope, confidence, limitations\u3002",
-      "\u8BF4\u660E\uFF1Ascope \u53EA\u80FD\u662F local/global\uFF1Blimitations \u5FC5\u987B\u4FDD\u7559 task \u7684\u5C40\u9650\u5E76\u8FFD\u52A0\u201C\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002\u201D\u3002",
+      "\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981 Markdown\u3001\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u56F4\u680F\u3002evidenceRef \u5FC5\u987B\u662F\u5BF9\u8C61\uFF0C\u4E0D\u80FD\u662F\u5B57\u7B26\u4E32\u3002",
+      "\u8F93\u51FA\u6A21\u677F\uFF08\u5B57\u6BB5\u5FC5\u987B\u9F50\u5168\uFF09\uFF1A",
+      template,
+      '\u7EA6\u675F\uFF1Ascope \u53EA\u80FD\u662F "local" \u6216 "global"\uFF1Blimitations \u5FC5\u987B\u4FDD\u7559 task \u7684\u5C40\u9650\u5E76\u8FFD\u52A0\u201C\u57FA\u4E8E KataGo \u641C\u7D22\u4F30\u7B97\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u7EDD\u5BF9\u7ED3\u8BBA\u3002\u201D\uFF1BevidenceRef.visits \u5FC5\u987B\u7B49\u4E8E task.evidence.before.visits\u3002',
       `TASK:
 ${JSON.stringify(task)}`
     ].join("\n");
