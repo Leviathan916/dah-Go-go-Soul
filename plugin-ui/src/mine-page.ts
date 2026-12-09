@@ -1,4 +1,4 @@
-import { RULES_OPTIONS, type EngineStatusView } from '@gosoul/board-ui';
+import { RULES_OPTIONS, SETTINGS_PRESETS, type EngineStatusView, type SettingsPreset } from '@gosoul/board-ui';
 import { ENGINE_LABEL, ENGINE_TONE, glassCard, miniButton, primaryButton } from './ui-theme';
 
 export interface MinePageProps {
@@ -14,6 +14,7 @@ export interface MinePageProps {
   dirty: boolean;
   onKomiChange: (v: string) => void;
   onRulesChange: (v: string) => void;
+  onPresetSelect?: (preset: SettingsPreset) => void;
   onApplyRules: () => void;
   onResetRules: () => void;
   onEngineAction: (a: 'engineStart' | 'engineStop' | 'engineRestart') => void;
@@ -102,6 +103,19 @@ export function MinePage(props: MinePageProps) {
     // 3. 棋局规则与贴目
     h('div', { style: glassCard },
       h('strong', { style: { fontSize: 14, display: 'block', marginBottom: 8 } }, '当前棋局规则与贴目'),
+      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
+        ...SETTINGS_PRESETS.map((preset) => {
+          const active = rulesDraft === preset.rules && Number(komiDraft) === preset.komi;
+          return h('button', {
+            key: preset.id,
+            type: 'button',
+            style: active ? primaryButton : miniButton,
+            onClick: () => {
+              if (props.onPresetSelect) props.onPresetSelect(preset);
+              else { props.onKomiChange(String(preset.komi)); props.onRulesChange(preset.rules); }
+            },
+          }, preset.label);
+        })),
       h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 } },
         h('button', { type: 'button', style: miniButton, onClick: () => props.onKomiChange(String((Number(komiDraft) || 0) - 0.5)) }, '−0.5'),
         h('input', {
@@ -113,8 +127,12 @@ export function MinePage(props: MinePageProps) {
       h('select', {
         value: rulesDraft,
         onChange: (e: { target: { value: string } }) => props.onRulesChange(e.target.value),
-        style: { width: '100%', minHeight: 42, borderRadius: 8, border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 10px', marginBottom: 8 },
+        style: { width: '100%', minHeight: 42, borderRadius: 8, border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(2,6,23,0.55)', color: 'inherit', padding: '0 10px', marginBottom: 6 },
       }, ...RULES_OPTIONS.map((r) => h('option', { key: r.value, value: r.value }, r.label))),
+      (() => {
+        const note = RULES_OPTIONS.find((r) => r.value === rulesDraft)?.note;
+        return note ? h('div', { style: { fontSize: 11, opacity: 0.72, marginBottom: 8 } }, note) : null;
+      })(),
       h('div', { style: { display: 'flex', gap: 8 } },
         h('button', { type: 'button', style: primaryButton, disabled: !dirty, onClick: props.onApplyRules }, '应用设置'),
         h('button', { type: 'button', style: miniButton, onClick: props.onResetRules }, '还原'))),

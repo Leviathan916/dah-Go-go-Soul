@@ -27,7 +27,7 @@ export interface RulesOption {
  */
 export const RULES_OPTIONS: readonly RulesOption[] = [
   { value: 'chinese', label: '中国规则（2002）', note: '2002 数子法，贴 3¾ 子（7.5 目）' },
-  { value: 'japanese', label: '日本规则', note: '数目法，常见 6.5 目' },
+  { value: 'japanese', label: '日本规则', note: '日韩数目法（空地 + 提子 + 死子，不计公气），常见 6.5 目' },
   { value: 'tromp-taylor', label: 'Tromp-Taylor', note: '逻辑定义规则，允许自杀' },
 ];
 
@@ -83,6 +83,13 @@ export function canonicalRule(value: string): string {
 export function rulesLabel(value: string): string {
   const canonical = canonicalRule(value);
   return RULES_OPTIONS.find((option) => option.value === canonical)?.label ?? `未知规则（${value}）`;
+}
+
+export function defaultKomiForRules(rules: string): number | undefined {
+  const canonical = canonicalRule(rules);
+  if (canonical === 'chinese') return 7.5;
+  if (canonical === 'japanese') return 6.5;
+  return undefined;
 }
 
 export function rulesSupported(value: string): boolean {

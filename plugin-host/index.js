@@ -5997,6 +5997,22 @@ var DEFAULT_LIVE_VIEW = {
   partialEverySec: 0.5,
   debounceMs: 120
 };
+function applyChineseDefaultToGame(game, sgf) {
+  const info = game.info;
+  const haFromSgf = sgf ? /\bHA\s*\[\s*([2-9]\d*)\s*\]/i.exec(sgf) : null;
+  const haRaw = info.extra?.HA?.[0] ?? haFromSgf?.[1];
+  const handicap = haRaw !== void 0 ? Number(haRaw) : 0;
+  const isHandicap = Number.isFinite(handicap) && handicap >= 2;
+  const prevRules = info.rules.trim().toLowerCase();
+  const needRules = prevRules !== "chinese";
+  const needKomi = !isHandicap && (info.komi === 0 || prevRules === "japanese" && info.komi === 6.5);
+  if (!needRules && !needKomi) return false;
+  game.setInfo({
+    ...needRules ? { rules: "chinese" } : {},
+    ...needKomi ? { komi: 7.5 } : {}
+  });
+  return true;
+}
 function isObj4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -6354,6 +6370,9 @@ var GoRpcHost = class {
     if (!payload || typeof payload.sgf !== "string") return fail2(requestId, "BAD_REQUEST", "sgf \u5FC5\u586B");
     try {
       const next = this.replaceGame(payload.sgf, payload.mode ?? "lenient", "start");
+      if (payload.defaultRules === "chinese") {
+        applyChineseDefaultToGame(this.game, payload.sgf);
+      }
       if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
         let node = this.game.getNode(this.game.getSnapshot().path[0] ?? "");
         for (const step of payload.cursorPath) {
@@ -6597,8 +6616,14 @@ var GoRpcHost = class {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash2("sha256").update(loaded.sgf, "utf8").digest("hex");
       const next = this.replaceGameLocked(loaded.sgf, "lenient", payload.restore ?? "start");
-      this.emit("snapshot", next);
-      const result = { ...next, stamp: next.stamp, entry: loaded.entry, sgfHash };
+      const rulesBefore = this.game.info.rules;
+      const canonicalRules = normalizeRules(rulesBefore);
+      if (canonicalRules !== rulesBefore) this.game.setInfo({ rules: canonicalRules });
+      const base = canonicalRules !== rulesBefore ? this.snapshotPayload() : next;
+      const normalized = loaded.entry.source === "import" && applyChineseDefaultToGame(this.game, loaded.sgf) ? this.snapshotPayload() : base;
+      this.savedRev = this.game.version;
+      this.emit("snapshot", normalized);
+      const result = { ...normalized, stamp: normalized.stamp, entry: loaded.entry, sgfHash };
       return ok(requestId, result);
     } catch (e) {
       return fail2(requestId, "LIBRARY_ERROR", e instanceof Error ? e.message : String(e));
@@ -6650,7 +6675,13 @@ var GoRpcHost = class {
     if (key) this.controllers.set(key, controller);
     try {
       const adapted = await fetchAndAdaptKifu(payload.url, { signal: controller.signal });
-      const entry = await this.library.save({ name: (payload.name ?? "").trim() || adapted.title, sgf: adapted.sgf, source: "import" });
+      let sgf = adapted.sgf;
+      try {
+        const tempGame = Game.fromSgf(sgf, { mode: "lenient" });
+        if (applyChineseDefaultToGame(tempGame, sgf)) sgf = tempGame.toSgf();
+      } catch {
+      }
+      const entry = await this.library.save({ name: (payload.name ?? "").trim() || adapted.title, sgf, source: "import" });
       return ok(requestId, { entry, platform: adapted.platform, title: adapted.title, metadata: adapted.metadata });
     } catch (e) {
       if (controller.signal.aborted) return fail2(requestId, "CANCELLED", "\u5DF2\u53D6\u6D88\u68CB\u8C31\u94FE\u63A5\u5BFC\u5165");
@@ -8717,7 +8748,7 @@ function renderEngineHtml(status, opts = {}) {
 // packages/board-ui/src/settings-panel.ts
 var RULES_OPTIONS = [
   { value: "chinese", label: "\u4E2D\u56FD\u89C4\u5219\uFF082002\uFF09", note: "2002 \u6570\u5B50\u6CD5\uFF0C\u8D34 3\xBE \u5B50\uFF087.5 \u76EE\uFF09" },
-  { value: "japanese", label: "\u65E5\u672C\u89C4\u5219", note: "\u6570\u76EE\u6CD5\uFF0C\u5E38\u89C1 6.5 \u76EE" },
+  { value: "japanese", label: "\u65E5\u672C\u89C4\u5219", note: "\u65E5\u97E9\u6570\u76EE\u6CD5\uFF08\u7A7A\u5730 + \u63D0\u5B50 + \u6B7B\u5B50\uFF0C\u4E0D\u8BA1\u516C\u6C14\uFF09\uFF0C\u5E38\u89C1 6.5 \u76EE" },
   { value: "tromp-taylor", label: "Tromp-Taylor", note: "\u903B\u8F91\u5B9A\u4E49\u89C4\u5219\uFF0C\u5141\u8BB8\u81EA\u6740" }
 ];
 var SETTINGS_PRESETS = [

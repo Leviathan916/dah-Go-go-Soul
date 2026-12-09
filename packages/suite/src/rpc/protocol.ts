@@ -149,7 +149,7 @@ export interface NavigatePayload { nodeId: string }
 export interface SetNamePayload { nodeId: string; name: string }
 export interface DeleteNodePayload { nodeId: string }
 export interface PlayPayload { point: Point | null; color?: Color }
-export interface LoadSgfPayload { sgf: string; mode?: 'strict' | 'lenient'; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }
+export interface LoadSgfPayload { sgf: string; mode?: 'strict' | 'lenient'; defaultRules?: 'chinese'; cursorPath?: Array<{ color: 'B' | 'W'; point: { x: number; y: number } | null }> }
 export interface ExportSgfPayload { sgf: string }
 
 export interface AnalyzePayload {

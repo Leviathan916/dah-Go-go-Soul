@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, formatKomi, isDirty, parseKomi,
+  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, defaultKomiForRules, formatKomi, isDirty, parseKomi,
   renderSettingsHtml, resetDraft, setDraftKomi, setDraftRules, settingsViewModel, stepKomi, syncCurrent,
   validateSettings,
 } from '../src/index';
@@ -133,4 +133,10 @@ test('settings: 折叠后只保留标题行', () => {
   const html = renderSettingsHtml(collapsed);
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /data-field="komi"/);
+});
+
+test('settings: defaultKomiForRules 返回中国 7.5 与日韩 6.5 默认贴目', () => {
+  assert.equal(defaultKomiForRules('chinese'), 7.5);
+  assert.equal(defaultKomiForRules('japanese'), 6.5);
+  assert.equal(defaultKomiForRules('tromp-taylor'), undefined);
 });

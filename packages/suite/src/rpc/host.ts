@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { installTsumegoPack, listInstalledTsumegoPacks, type TsumegoPackManifest } from '@gosoul/deploy';
 import { fetchAndAdaptKifu } from '@gosoul/kifu-adapter';
-import { normalizeRules, type Game, type GameInfo } from '@gosoul/core';
+import { Game, normalizeRules, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
 import type { GoCoachTools } from '@gosoul/coach';
@@ -69,6 +69,24 @@ interface Waiter {
   afterSeq: number;
   resolve: (event: GoRpcEvent | null) => void;
   timer: NodeJS.Timeout;
+}
+
+function applyChineseDefaultToGame(game: Game, sgf?: string): boolean {
+  const info = game.info;
+  // core 当前不把 SGF 的 HA 放进 info.extra；直接从 SGF 根属性识别让子，避免把让子局 KM[0] 改成 7.5。
+  const haFromSgf = sgf ? /\bHA\s*\[\s*([2-9]\d*)\s*\]/i.exec(sgf) : null;
+  const haRaw = info.extra?.HA?.[0] ?? haFromSgf?.[1];
+  const handicap = haRaw !== undefined ? Number(haRaw) : 0;
+  const isHandicap = Number.isFinite(handicap) && handicap >= 2;
+  const prevRules = info.rules.trim().toLowerCase();
+  const needRules = prevRules !== 'chinese';
+  const needKomi = !isHandicap && (info.komi === 0 || (prevRules === 'japanese' && info.komi === 6.5));
+  if (!needRules && !needKomi) return false;
+  game.setInfo({
+    ...(needRules ? { rules: 'chinese' } : {}),
+    ...(needKomi ? { komi: 7.5 } : {}),
+  });
+  return true;
 }
 
 function isObj(value: unknown): value is Record<string, unknown> {
@@ -396,6 +414,9 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必填');
     try {
       const next = this.replaceGame(payload.sgf, payload.mode ?? 'lenient', 'start');
+      if (payload.defaultRules === 'chinese') {
+        applyChineseDefaultToGame(this.game, payload.sgf);
+      }
       if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
         let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
         for (const step of payload.cursorPath) {
@@ -654,8 +675,17 @@ export class GoRpcHost implements RpcPollHostLike {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash('sha256').update(loaded.sgf, 'utf8').digest('hex');
       const next = this.replaceGameLocked(loaded.sgf, 'lenient', payload.restore ?? 'start');
-      this.emit('snapshot', next);
-      const result: LibraryOpenResult = { ...next, stamp: next.stamp!, entry: loaded.entry, sgfHash };
+      const rulesBefore = this.game.info.rules;
+      const canonicalRules = normalizeRules(rulesBefore);
+      if (canonicalRules !== rulesBefore) this.game.setInfo({ rules: canonicalRules });
+      const base = canonicalRules !== rulesBefore ? this.snapshotPayload() : next;
+      const normalized = loaded.entry.source === 'import' && applyChineseDefaultToGame(this.game, loaded.sgf)
+        ? this.snapshotPayload()
+        : base;
+      // 规则/贴目规范化也算本次打开的一部分，不能让下一次 libraryOpen 把它误当成未保存脏局。
+      this.savedRev = this.game.version;
+      this.emit('snapshot', normalized);
+      const result: LibraryOpenResult = { ...normalized, stamp: normalized.stamp!, entry: loaded.entry, sgfHash };
       return ok(requestId, result);
     } catch (e) {
       return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e));
@@ -700,7 +730,12 @@ export class GoRpcHost implements RpcPollHostLike {
     if (key) this.controllers.set(key, controller);
     try {
       const adapted = await fetchAndAdaptKifu(payload.url, { signal: controller.signal });
-      const entry = await this.library.save({ name: (payload.name ?? '').trim() || adapted.title, sgf: adapted.sgf, source: 'import' });
+      let sgf = adapted.sgf;
+      try {
+        const tempGame = Game.fromSgf(sgf, { mode: 'lenient' });
+        if (applyChineseDefaultToGame(tempGame, sgf)) sgf = tempGame.toSgf();
+      } catch { /* 解析失败时保留原始 sgf 交由 library.save 处理 */ }
+      const entry = await this.library.save({ name: (payload.name ?? '').trim() || adapted.title, sgf, source: 'import' });
       return ok(requestId, { entry, platform: adapted.platform, title: adapted.title, metadata: adapted.metadata });
     } catch (e) {
       if (controller.signal.aborted) return fail(requestId, 'CANCELLED', '已取消棋谱链接导入');

@@ -14,6 +14,9 @@ export interface TerritoryAssessment {
   /** 双方活棋之间的中立空点，按 2002 中国规则各得一半 */
   neutralPoints: number;
   /** 按当前规则（中国数子 vs 日韩数目）计算的总目数/子数 */
+  /** 日韩数目法下的俘子总计（提子 + 棋盘死子） */
+  blackPrisoners: number;
+  whitePrisoners: number;
   blackScore: number;
   whiteScore: number;
   /** 正数表示黑领先，负数表示白领先（已扣除 komi） */
@@ -59,7 +62,7 @@ export function assessTerritory(params: {
     const scoringMode: 'area' | 'territory' = r === 'japanese' || r === 'korean' ? 'territory' : 'area';
     return {
       deadStones, owner, blackTerritory: 0, whiteTerritory: 0, deadBlack: 0, deadWhite: 0,
-      blackLivingStones: 0, whiteLivingStones: 0, neutralPoints: 0, blackScore: 0, whiteScore: 0, lead: -komi, scoringMode,
+      blackLivingStones: 0, whiteLivingStones: 0, neutralPoints: 0, blackPrisoners: captures.B, whitePrisoners: captures.W, blackScore: 0, whiteScore: 0, lead: -komi, scoringMode,
     };
   }
 
@@ -130,17 +133,19 @@ export function assessTerritory(params: {
   const r = rules.toLowerCase();
   const scoringMode: 'area' | 'territory' = r === 'japanese' || r === 'korean' ? 'territory' : 'area';
 
+  const blackPrisoners = captures.B + deadWhite;
+  const whitePrisoners = captures.W + deadBlack;
   let blackScore = 0;
   let whiteScore = 0;
   if (scoringMode === 'area') {
     blackScore = blackLivingStones + blackTerritory + neutralPoints / 2;
     whiteScore = whiteLivingStones + whiteTerritory + neutralPoints / 2;
   } else {
-    // 日韩规则：空地 + 提子 + 死子。
+    // 日韩规则：空地 + 提子 + 死子（公气不计目）。
     // deadWhite/deadBlack 的交叉点已计入 blackTerritory/whiteTerritory，
     // 作为“死子 Prisoner”还要再加一次（日韩数目规则）。
-    blackScore = blackTerritory + captures.B + deadWhite;
-    whiteScore = whiteTerritory + captures.W + deadBlack;
+    blackScore = blackTerritory + blackPrisoners;
+    whiteScore = whiteTerritory + whitePrisoners;
   }
 
   const lead = blackScore - whiteScore - komi;
@@ -154,6 +159,8 @@ export function assessTerritory(params: {
     blackLivingStones,
     whiteLivingStones,
     neutralPoints,
+    blackPrisoners,
+    whitePrisoners,
     blackScore,
     whiteScore,
     lead,

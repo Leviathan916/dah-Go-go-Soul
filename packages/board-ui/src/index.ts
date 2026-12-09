@@ -18,7 +18,7 @@ export {
   ENGINE_STATE_META, engineView, renderEngineHtml, type EngineAction, type EngineStateMeta, type EngineView,
 } from './engine-panel';
 export {
-  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, formatKomi, isDirty,
+  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, defaultKomiForRules, formatKomi, isDirty,
   parseKomi, renderSettingsHtml, resetDraft, rulesLabel, rulesSupported, setDraftKomi, setDraftRules,
   settingsViewModel, stepKomi, syncCurrent, validateSettings,
   type RulesOption, type SettingsPanelState, type SettingsPreset, type SettingsViewModel,

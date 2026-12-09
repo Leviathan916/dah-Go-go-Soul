@@ -6,7 +6,7 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, deriveAnalysisStatus, listBranches, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, SETTINGS_PRESETS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, defaultKomiForRules, deriveAnalysisStatus, listBranches, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
   type EvalIdentity, type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type StoredEvaluation, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
@@ -213,6 +213,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const resetAnalysisState = (): void => { setStoredEval(null); setPvIndex(null); };
         const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
         const [editingMatch, setEditingMatch] = React.useState(false);
+        const [editingRules, setEditingRules] = React.useState(false);
         const [editBlack, setEditBlack] = React.useState('');
         const [editWhite, setEditWhite] = React.useState('');
         const [editResult, setEditResult] = React.useState('');
@@ -524,7 +525,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (file.size > 5 * 1024 * 1024) { setMessage('SGF 超过 5MB'); return; }
           try {
             const text = await file.text();
-            const result = await call('loadSgf', { sgf: text, mode: 'lenient' });
+            const result = await call('loadSgf', { sgf: text, mode: 'lenient', defaultRules: 'chinese' });
             if (result) {
               const title = file.name.replace(/\.sgf$/i, '').trim();
               const parsed = splitMatchTitle(title);
@@ -630,14 +631,21 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (res) { setMessage(`已删除「${title}」`); void refreshLibrary(); }
         };
 
-        const applySettings = async (): Promise<void> => {
-          const parsed = parseKomi(komiDraft);
+        const applySettings = async (override?: { komi?: number; rules?: string }): Promise<void> => {
+          const nextKomiRaw = override?.komi !== undefined ? String(override.komi) : komiDraft;
+          const nextRules = override?.rules ?? rulesDraft;
+          const parsed = parseKomi(nextKomiRaw);
           if (!parsed.ok) { setMessage(parsed.error); return; }
-          if (!RULES_OPTIONS.some((r) => r.value === rulesDraft)) { setMessage('不支持的规则'); return; }
-          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', { komi: parsed.value, rules: rulesDraft });
+          if (!RULES_OPTIONS.some((r) => r.value === nextRules)) { setMessage('不支持的规则'); return; }
+          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', { komi: parsed.value, rules: nextRules });
           if (result) {
+            setKomiDraft(String(parsed.value));
+            setRulesDraft(nextRules);
             setDirty(false);
-            setMessage('设置已应用');
+            setEditingRules(false);
+            setReportResult(null);
+            resetAnalysisState();
+            setMessage(`已切换为 ${rulesLabel(nextRules)} · 贴 ${parsed.value} 目`);
             void call('requestAnalysis', { nodeId: snap?.currentId, reason: 'settings', mode });
           }
         };
@@ -838,9 +846,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const totalMoves = Math.max(0, snap.line.length - 1);
           const endedByTwoPasses = snap.line.length >= 2 && snap.line.slice(-2).every((entry) => entry.move !== null && entry.move.point === null);
           const resultText = matchMeta.result || (endedByTwoPasses ? '终局（连续虚着）' : formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves));
+          const isChineseStd = snap.info.rules.trim().toLowerCase() === 'chinese' && snap.info.komi === 7.5;
           const metaSub = [
             rulesLabel(snap.info.rules),
-            snap.info.rules.trim().toLowerCase() === 'chinese' ? `贴 ${snap.info.komi} 目（3¾ 子）` : `贴 ${snap.info.komi} 目`,
+            isChineseStd ? `贴 ${snap.info.komi} 目（3¾ 子）` : `贴 ${snap.info.komi} 目`,
             snap.info.date ? snap.info.date.trim() : '',
           ].filter(Boolean).join(' · ');
           const matchHeader = h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: '7px 10px', fontSize: 12 } },
@@ -860,10 +869,17 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       setEditBlack(players.black === '黑方' ? '' : players.black);
                       setEditWhite(players.white === '白方' ? '' : players.white);
                       setEditResult(resultText === '对局结果未标' || resultText === '进行中' ? '' : resultText);
+                      setEditingRules(false);
                       setEditingMatch((v) => !v);
                     },
                     style: { border: 0, background: 'transparent', color: 'inherit', opacity: 0.7, cursor: 'pointer', fontSize: 11, padding: '0 2px' },
-                  }, '✎')),
+                  }, '✎'),
+                  h('button', {
+                    type: 'button',
+                    title: '快速切换围棋规则与贴目',
+                    onClick: () => { setEditingMatch(false); setEditingRules((v) => !v); },
+                    style: { border: THEME_TOKENS.border, borderRadius: 6, background: editingRules ? 'rgba(56,189,248,0.18)' : 'transparent', color: 'inherit', opacity: 0.85, cursor: 'pointer', fontSize: 10, padding: '1px 5px', marginLeft: 2 },
+                  }, '规则')),
                 h('div', { style: { fontSize: 10, opacity: 0.78 } }, metaSub)),
               h('div', { style: { textAlign: 'right', minWidth: 0 } },
                 h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0 } },
@@ -894,6 +910,23 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       setEditingMatch(false);
                     },
                   }, '确定'))
+              : null,
+            editingRules
+              ? h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', paddingTop: 4, borderTop: THEME_TOKENS.borderSubtle } },
+                  ...SETTINGS_PRESETS.map((preset) => {
+                    const active = snap.info.rules.trim().toLowerCase() === preset.rules && snap.info.komi === preset.komi;
+                    return h('button', {
+                      key: preset.id,
+                      type: 'button',
+                      style: { ...(active ? primaryButton : miniButton), minHeight: 28, padding: '0 9px', fontSize: 11 },
+                      onClick: () => void applySettings({ komi: preset.komi, rules: preset.rules }),
+                    }, preset.label);
+                  }),
+                  h('button', {
+                    type: 'button',
+                    style: { ...miniButton, minHeight: 28, padding: '0 9px', fontSize: 11, marginLeft: 'auto' },
+                    onClick: () => { setEditingRules(false); setPage('mine'); },
+                  }, '自定义贴目…'))
               : null);
 
           return h('div', {
@@ -941,7 +974,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, stoneDot('W'), `${players.white} · ${territoryInfo.whiteScore} 目 · 死黑 ${territoryInfo.deadBlack} / 提 ${snap.captures.W}`)),
                           h('div', { style: { textAlign: 'right' } },
                             h('div', { style: { fontWeight: 700, color: THEME_TOKENS.accentBright } }, `${territoryInfo.lead >= 0 ? '黑' : '白'}领先 ${Math.abs(territoryInfo.lead).toFixed(1)} 目`),
-                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '2002 数子' : '数目'} · 黑贴 ${snap.info.komi} 目${territoryInfo.scoringMode === 'area' && territoryInfo.neutralPoints ? ` · 公气 ${territoryInfo.neutralPoints}（各半）` : ''}`),
+                            h('div', { style: { fontSize: 10, opacity: 0.72 } }, `${territoryInfo.scoringMode === 'area' ? '中国数子' : '日韩数目（空+提+死，不计公气）'} · 黑贴 ${snap.info.komi} 目${territoryInfo.scoringMode === 'area' && territoryInfo.neutralPoints ? ` · 公气 ${territoryInfo.neutralPoints}（各半）` : ''}`),
                             h('div', { style: { fontSize: 9, opacity: 0.58, marginTop: 2 } }, '基于领地阈值启发式，非裁判终局数子')))
                       : h('div', { style: { ...glassCard, padding: '7px 10px', fontSize: 12, color: '#fde68a' } }, '形势判断已开启：当前局面尚未分析，请点击下方「分析当前」生成领地与死子判定。'))
                   : null,
@@ -1084,7 +1117,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty,
               onLlmCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
               onKomiChange: (v) => { setKomiDraft(v); setDirty(true); },
-              onRulesChange: (v) => { setRulesDraft(v); setDirty(true); },
+              onRulesChange: (v) => {
+                setRulesDraft(v);
+                const nextDefault = defaultKomiForRules(v);
+                const curKomi = Number(komiDraft);
+                if (nextDefault !== undefined && (komiDraft.trim() === '' || curKomi === 0 || curKomi === 6.5 || curKomi === 7.5)) {
+                  setKomiDraft(String(nextDefault));
+                }
+                setDirty(true);
+              },
+              onPresetSelect: (preset) => {
+                setKomiDraft(String(preset.komi));
+                setRulesDraft(preset.rules);
+                setDirty(true);
+              },
               onApplyRules: () => void applySettings(),
               onResetRules: () => { if (snap) { setKomiDraft(String(snap.info.komi)); setRulesDraft(snap.info.rules); } setDirty(false); setMessage(''); },
               onEngineAction: engineAction,
