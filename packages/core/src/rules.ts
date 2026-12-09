@@ -323,7 +323,7 @@ export function resolveGameRules(params: {
     warnings.push('未能从棋谱判断规则，已使用中国默认');
   }
 
-  const defaultKomi = handicap >= 2 ? 0.5 : (engineRules === 'japanese' ? 6.5 : 7.5);
+  const defaultKomi = handicap >= 2 ? 0 : (engineRules === 'japanese' ? 6.5 : 7.5);
   const komi = explicitKomi !== undefined ? explicitKomi : defaultKomi;
 
   return {

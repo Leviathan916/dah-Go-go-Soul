@@ -41,7 +41,7 @@ export interface SettingsPreset {
 export const SETTINGS_PRESETS: readonly SettingsPreset[] = [
   { id: 'chinese', label: '中国 2002 · 7.5 目', komi: 7.5, rules: 'chinese' },
   { id: 'japanese', label: '日韩 6.5 目', komi: 6.5, rules: 'japanese' },
-  { id: 'handicap', label: '让子 0.5 目', komi: 0.5, rules: 'chinese' },
+  { id: 'handicap', label: '让子 0 目', komi: 0, rules: 'chinese' },
 ];
 
 export interface SettingsPanelState {

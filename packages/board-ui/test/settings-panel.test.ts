@@ -36,7 +36,7 @@ test('settings: 手动输入与快捷预设只填草稿，不改变生效值', (
   assert.match(settingsViewModel(filled).dirtyText ?? '', /规则 中国规则（2002） → 日本规则/);
 
   const handicap = applyPreset(base, SETTINGS_PRESETS.find((p) => p.id === 'handicap')!);
-  assert.equal(handicap.draftKomi, '0.5');
+  assert.equal(handicap.draftKomi, '0');
 });
 
 test('settings: 非数字 / 越界 / NaN / Infinity 一律拒绝', () => {

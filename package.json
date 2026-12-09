@@ -1,6 +1,6 @@
 {
   "name": "dah-go-go-soul",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "棋魂（dah-Go-go Soul）：基于 KataGo 的围棋 AI 基础设施与研究工作台（DeepSeek Harness 生态）",

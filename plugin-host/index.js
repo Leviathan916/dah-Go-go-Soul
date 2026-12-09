@@ -431,7 +431,7 @@ function resolveGameRules(params) {
     source = "fallback";
     warnings.push("\u672A\u80FD\u4ECE\u68CB\u8C31\u5224\u65AD\u89C4\u5219\uFF0C\u5DF2\u4F7F\u7528\u4E2D\u56FD\u9ED8\u8BA4");
   }
-  const defaultKomi = handicap >= 2 ? 0.5 : engineRules === "japanese" ? 6.5 : 7.5;
+  const defaultKomi = handicap >= 2 ? 0 : engineRules === "japanese" ? 6.5 : 7.5;
   const komi = explicitKomi !== void 0 ? explicitKomi : defaultKomi;
   return {
     engineRules,
@@ -1121,7 +1121,7 @@ var Game = class _Game {
   static create(opts = {}) {
     const size = opts.size ?? { w: 19, h: 19 };
     const handicap = opts.handicap && opts.handicap >= 2 ? opts.handicap : 0;
-    const info = defaultInfo({ size, handicap, rules: opts.rules ?? "chinese", komi: opts.komi ?? (handicap ? 0.5 : /^japanese$/i.test(opts.rules ?? "chinese") ? 6.5 : 7.5) });
+    const info = defaultInfo({ size, handicap, rules: opts.rules ?? "chinese", komi: opts.komi ?? (handicap ? 0 : /^japanese$/i.test(opts.rules ?? "chinese") ? 6.5 : 7.5) });
     const root = new GameNode("n0");
     if (handicap) root.setup = { B: handicapPoints(size, handicap), W: [], E: [] };
     return new _Game({ root, info, warnings: [], nextId: 1 });
@@ -8885,7 +8885,7 @@ var RULES_OPTIONS = [
 var SETTINGS_PRESETS = [
   { id: "chinese", label: "\u4E2D\u56FD 2002 \xB7 7.5 \u76EE", komi: 7.5, rules: "chinese" },
   { id: "japanese", label: "\u65E5\u97E9 6.5 \u76EE", komi: 6.5, rules: "japanese" },
-  { id: "handicap", label: "\u8BA9\u5B50 0.5 \u76EE", komi: 0.5, rules: "chinese" }
+  { id: "handicap", label: "\u8BA9\u5B50 0 \u76EE", komi: 0, rules: "chinese" }
 ];
 function canonicalRule(value) {
   const key = value.trim().toLowerCase().replace(/[\s_]+/g, "-");

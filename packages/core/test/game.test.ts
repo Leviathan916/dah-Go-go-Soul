@@ -35,7 +35,7 @@ test('handicap game: black stones pre-placed, white to move, komi default', () =
   const s = g.getSnapshot();
   assert.equal(s.nextPlayer, 'W');
   assert.equal(s.board.flat().filter((x) => x === 'B').length, 3);
-  assert.equal(g.info.komi, 0.5);
+  assert.equal(g.info.komi, 0);
   const spec = g.exportPosition();
   assert.equal(spec.initialStones.length, 3);
   assert.equal(spec.initialPlayer, 'W');

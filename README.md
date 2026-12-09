@@ -138,7 +138,7 @@ scripts/gosoul-service.sh status
 
 ```bash
 curl -s http://127.0.0.1:34102/health
-# {"ok":true,"state":"ready","version":"0.5.1"}
+# {"ok":true,"state":"ready","version":"0.6.0"}
 ```
 
 ## 一键部署 KataGo（Runtime Installer）
@@ -208,7 +208,7 @@ KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
 ## 开源状态与协议
 
 - **许可证**：MIT，见 [LICENSE](LICENSE)。版权所有 (c) 2026 DeepSeekHorseshoes。
-- **版本**：0.5.1 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
+- **版本**：0.6.0 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
 - **第三方**：KataGo（MPL-2.0）、模型权重、DSH、MakaGO/题库数据分别遵循自身许可；本项目不重新授权，也不在本仓库分发 KataGo/模型/MakaGO 原始题集。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **安全问题**：请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可复现的漏洞。
 - **贡献**：见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

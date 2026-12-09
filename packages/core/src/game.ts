@@ -119,7 +119,7 @@ export class Game {
   static create(opts: { size?: BoardSize; komi?: number; handicap?: number; rules?: string } = {}): Game {
     const size = opts.size ?? { w: 19, h: 19 };
     const handicap = opts.handicap && opts.handicap >= 2 ? opts.handicap : 0;
-    const info = defaultInfo({ size, handicap, rules: opts.rules ?? 'chinese', komi: opts.komi ?? (handicap ? 0.5 : (/^japanese$/i.test(opts.rules ?? 'chinese') ? 6.5 : 7.5)) });
+    const info = defaultInfo({ size, handicap, rules: opts.rules ?? 'chinese', komi: opts.komi ?? (handicap ? 0 : (/^japanese$/i.test(opts.rules ?? 'chinese') ? 6.5 : 7.5)) });
     const root = new GameNode('n0');
     if (handicap) root.setup = { B: handicapPoints(size, handicap), W: [], E: [] };
     return new Game({ root, info, warnings: [], nextId: 1 });
