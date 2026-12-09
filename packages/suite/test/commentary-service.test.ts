@@ -121,3 +121,36 @@ test('RPC: followUp / explainGame / applyPv branches are reachable', async () =>
     assert.equal(calls.length, 1);
   } finally { host.close(); await engine.stop(); }
 });
+
+test('CommentaryService: explainGame only selects real problem moves, by winrateLoss', async () => {
+  const game = Game.fromSgf('(;GM[1]FF[4]SZ[19]KM[7.5]RU[chinese];B[qd];W[dd];B[pq];W[dp];B[qq])');
+  const line = game.lineThrough();
+  const engine = { analyze: async () => makeEval(0, 'R16') } as unknown as AnalysisEngine;
+  const service = new CommentaryService(game, engine, () => null);
+  const report = {
+    gameId: 'g', boardSize: { w: 19, h: 19 }, rules: 'chinese', komi: 7.5,
+    timeline: [
+      { nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'inaccuracy', scoreLoss: 99, winrateLoss: 0.05 },
+      { nodeId: line[2]!.id, turn: 2, color: 'W', tier: 'mistake', scoreLoss: 1, winrateLoss: 0.4 },
+      { nodeId: line[3]!.id, turn: 3, color: 'B', tier: 'blunder', scoreLoss: 2, winrateLoss: 0.2 },
+      { nodeId: line[4]!.id, turn: 4, color: 'W', tier: 'good', scoreLoss: 0, winrateLoss: 0 },
+      { nodeId: line[5]!.id, turn: 5, color: 'B', tier: 'uncertain', scoreLoss: 0, winrateLoss: 0, needsAllowMoves: true },
+    ],
+  };
+  const result = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
+  assert.equal(result.moves.length, 3, 'only inaccuracy/mistake/blunder');
+  assert.equal(result.moves[0]!.task.evidence.moveNumber, 2, 'highest winrateLoss first');
+  assert.equal(result.moves[1]!.task.evidence.moveNumber, 3);
+  assert.equal(result.moves[2]!.task.evidence.moveNumber, 1);
+  assert.equal(result.coverage.total, 5);
+});
+
+test('CommentaryService: explainGame does not fall back to non-problem moves', async () => {
+  const { line, service } = setup();
+  const report = {
+    gameId: 'g', boardSize: { w: 19, h: 19 }, rules: 'chinese', komi: 7.5,
+    timeline: [{ nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'good', scoreLoss: 9, winrateLoss: 0.1 }],
+  };
+  const result = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
+  assert.equal(result.moves.length, 0);
+});

@@ -7,6 +7,7 @@
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, rulesLabel, isBranchRoute, nearestTrunkNode,
+  pickEvaluation, shouldAcceptEvaluation, deriveAnalysisStatus, type EvalIdentity, type StoredEvaluation,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
@@ -97,7 +98,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
       function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null, previewPv?: string[] | null, staleEval?: boolean): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
-        const candidates = behavior.showCandidates && evaluation && !staleEval ? evaluation.candidates.slice(0, 8) : [];
+        const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
         return {
           size: snap.size, board: snap.board, moveOrder: snap.moveOrder, lastMove: snap.lastMove,
           koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: snap.markers,
@@ -105,7 +106,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             const preview = buildPvPreview(previewPv, { size: snap.size, board: snap.board, toPlay: evaluation?.toPlay ?? snap.nextPlayer });
             return { previewPv: preview.drawable.map((step) => ({ point: step.point!, color: step.color, n: step.index })) };
           })() : {}),
-          candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer,
+          candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer, ...(staleEval ? { dimCandidates: true } : {}),
           ...(showTerritory && evaluation?.ownership ? { ownership: evaluation.ownership, ...(territory ? { deadStones: territory.deadStones } : {}) } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
           perspective: 'black', interactive: behavior.allowPlay && snap.trusted, uid,
@@ -188,9 +189,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       function Workbench(props: { onClose: () => void }) {
         const [page, setPage] = React.useState<TopPage>('review');
         const [snap, setSnap] = React.useState<GameSnapshot | null>(null);
-        const [evaluation, setEvaluation] = React.useState<Evaluation | null>(null);
+        const [storedEval, setStoredEval] = React.useState<StoredEvaluation<Evaluation> | null>(null);
+        const [gameEpoch, setGameEpoch] = React.useState(0);
         const [analysisRevision, setAnalysisRevision] = React.useState(0);
-        const [evalRevision, setEvalRevision] = React.useState<number | null>(null);
+        const gameEpochRef = React.useRef(0);
+        gameEpochRef.current = gameEpoch;
         const [engine, setEngine] = React.useState<EngineStatusView | undefined>();
         const [deploy, setDeploy] = React.useState<DeployStatusView | null>(null);
         const [deployBusy, setDeployBusy] = React.useState(false);
@@ -207,7 +210,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [previewPv, setPreviewPv] = React.useState<string[] | null>(null);
         React.useEffect(() => () => setPreviewPv(null), []);
         const [showTerritory, setShowTerritory] = React.useState(false);
-        const resetAnalysisState = (): void => { setEvaluation(null); setEvalRevision(null); setPvIndex(null); };
+        const resetAnalysisState = (): void => { setStoredEval(null); setPvIndex(null); };
         const [matchMeta, setMatchMeta] = React.useState<{ black?: string; white?: string; result?: string; fallbackBlack?: string; fallbackWhite?: string; title?: string }>({});
         const [editingMatch, setEditingMatch] = React.useState(false);
         const [editBlack, setEditBlack] = React.useState('');
@@ -283,12 +286,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             else if (event.type === 'evaluation') {
               const ev = event.payload as EvaluationEvent;
               const game = gameRef.current;
-              if (!game || ev.nodeId !== game.getSnapshot().currentId) return;
-              const liveStamp = game.stamp;
-              if (ev.docEpoch !== undefined && liveStamp && ev.docEpoch !== liveStamp.docEpoch) return;
-              if (ev.analysisRevision !== game.analysisRevision) return;
-              setEvaluation(ev.evaluation);
-              setEvalRevision(ev.analysisRevision);
+              if (!game) return;
+              const epoch = ev.docEpoch ?? game.stamp?.docEpoch ?? gameEpochRef.current;
+              const incoming: EvalIdentity = { gameEpoch: epoch, nodeId: ev.nodeId, analysisRevision: ev.analysisRevision };
+              const current: EvalIdentity = { gameEpoch: gameEpochRef.current, nodeId: game.getSnapshot().currentId, analysisRevision: game.analysisRevision };
+              if (!shouldAcceptEvaluation(incoming, current)) return;
+              setStoredEval({ identity: incoming, evaluation: ev.evaluation });
             } else if (event.type === 'reviewProgress') {
               const p = event.payload as ReviewProgressEvent;
               const phaseName = p.phase === 'supplement' ? '定向补算' : p.phase === 'done' ? '完成' : '扫描评估';
@@ -301,16 +304,21 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               if (disposed) { game.dispose(); return; }
               gameRef.current = game;
               const s = game.getSnapshot();
+              const epoch = game.stamp?.docEpoch ?? 0;
+              setGameEpoch(epoch);
+              gameEpochRef.current = epoch;
               setSnap(s);
               setAnalysisRevision(game.analysisRevision);
-              setEvaluation(s.evaluation ?? null);
+              setStoredEval(s.evaluation ? { identity: { gameEpoch: epoch, nodeId: s.currentId, analysisRevision: game.analysisRevision }, evaluation: s.evaluation } : null);
               setKomiDraft(String(s.info.komi));
               setRulesDraft(s.info.rules);
               offSnapshot = game.subscribe(() => {
                 const next = game.getSnapshot();
+                const epoch = game.stamp?.docEpoch ?? gameEpochRef.current;
+                if (epoch !== gameEpochRef.current) { setGameEpoch(epoch); gameEpochRef.current = epoch; }
                 setSnap(next);
                 setAnalysisRevision(game.analysisRevision);
-                setEvaluation(next.evaluation ?? null);
+                setStoredEval(next.evaluation ? { identity: { gameEpoch: epoch, nodeId: next.currentId, analysisRevision: game.analysisRevision }, evaluation: next.evaluation } : null);
                 setPvIndex(null);
                 if (!dirtyRef.current) {
                   setKomiDraft(String(next.info.komi));
@@ -344,33 +352,21 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           };
         }, []);
 
-        const previousNodeIdRef = React.useRef<string | null>(null);
-        React.useEffect(() => {
-          // 只在节点真正变化时清空旧评估；首次载入必须保留 snapshot.evaluation。
-          // 不能监听 analysisRevision：首次载入/同步 revision 时会把刚拿到的候选清掉。
-          const id = snap?.currentId ?? null;
-          if (previousNodeIdRef.current !== null && id !== previousNodeIdRef.current) {
-            setEvaluation(null);
-            setEvalRevision(null);
-            setPvIndex(null);
-            setPreviewPv(null);
-          }
-          previousNodeIdRef.current = id;
-        }, [snap?.currentId]);
+
 
         React.useEffect(() => {
           if (!snap || !auto || mode === 'kifu' || page !== 'review') return;
           if (!engine || engine.state !== 'ready') return;
-          const key = `${snap.currentId}:${analysisRevision}:${mode}`;
+          const key = `${gameEpoch}:${snap.currentId}:${analysisRevision}:${mode}`;
           if (requestedRef.current === key) return;
           const timer = setTimeout(() => {
             if (!rpcRef.current) return;
-            requestedRef.current = key;
-            void rpcRef.current.call('requestAnalysis', { nodeId: snap.currentId, reason: 'navigate', mode })
-              .catch((e: Error) => setMessage(`分析请求失败：${e.message}`));
+            void rpcRef.current.call<{ queued?: boolean }>('requestAnalysis', { nodeId: snap.currentId, reason: 'navigate', mode })
+              .then((res) => { requestedRef.current = res?.queued ? key : ''; })
+              .catch((e: Error) => { requestedRef.current = ''; setMessage(`分析请求失败：${e.message}`); });
           }, 180);
           return () => clearTimeout(timer);
-        }, [snap?.currentId, analysisRevision, auto, mode, engine?.state, page]);
+        }, [snap?.currentId, analysisRevision, auto, mode, engine?.state, page, gameEpoch]);
 
         const call = async <T,>(type: string, payload?: unknown): Promise<T | undefined> => {
           try {
@@ -435,8 +431,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
         const analyzeNow = (): void => {
           if (!snap) return;
-          void call('requestAnalysis', { nodeId: snap.currentId, reason: 'manual', mode }).then(() => {
-            requestedRef.current = `${snap.currentId}:${analysisRevision}:${mode}`;
+          void call<{ queued?: boolean }>('requestAnalysis', { nodeId: snap.currentId, reason: 'manual', mode }).then((res) => {
+            requestedRef.current = res?.queued ? `${gameEpoch}:${snap.currentId}:${analysisRevision}:${mode}` : '';
           });
         };
 
@@ -640,10 +636,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           } catch { /* 忽略 */ }
         };
 
-        const stale = !!evaluation && (
-          (evalRevision !== null && snap !== null && evalRevision !== analysisRevision) ||
-          (snap !== null && (Math.abs(evaluation.metadata.komi - snap.info.komi) > 1e-9 || evaluation.metadata.rules !== snap.info.rules))
-        );
+        const currentEvalIdentity: EvalIdentity = {
+          gameEpoch,
+          nodeId: snap?.currentId ?? '',
+          analysisRevision,
+        };
+        const pickedEval = pickEvaluation(storedEval, currentEvalIdentity);
+        const evaluation = pickedEval.evaluation;
+        const stale = pickedEval.dim || (!!evaluation && snap !== null && (
+          Math.abs(evaluation.metadata.komi - snap.info.komi) > 1e-9 || evaluation.metadata.rules !== snap.info.rules
+        ));
         const showAi = mode !== 'kifu';
         const candidateList = showAi && evaluation && !stale ? evaluation.candidates.slice(0, 5) : [];
         const currentIndex = snap ? snap.line.findIndex((e) => e.id === snap.currentId) : -1;
@@ -654,6 +656,18 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           : undefined;
         const turn = snap?.nextPlayer === 'W' ? '白' : '黑';
         const engineState = engine?.state ?? 'stopped';
+        const requestInFlight = !!engine && (engine.queue.pending + engine.queue.inFlight > 0);
+        const analysisStatus = snap ? deriveAnalysisStatus({
+          aiHidden: mode === 'kifu',
+          engineState,
+          autoAnalyze: auto,
+          requestInFlight,
+          lastError: error ? { message: error } : null,
+          validity: pickedEval.validity,
+          ...(snap.trusted !== undefined ? { trusted: snap.trusted } : {}),
+          ...(evaluation?.isFinal !== undefined ? { isFinal: evaluation.isFinal } : {}),
+          ...(evaluation?.visits !== undefined ? { visits: evaluation.visits } : {}),
+        }) : null;
         const isDesktop = uiMode === 'desktop' && wideViewport;
         const hasVariations = !!snap && snap.variations.length > 1;
 
@@ -673,7 +687,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             parts.push(h('div', { style: { ...glassCard, marginTop: 10, fontSize: 13, opacity: 0.78 } }, '打谱模式：AI 候选与胜率已隐藏，防止剧透。'));
           } else if (!evaluation) {
             parts.push(h('div', { style: { ...glassCard, marginTop: 10, fontSize: 13, opacity: 0.78 } },
-              engineState === 'ready' ? '暂无当前局面评估，点击「分析当前」开始计算。' : '引擎未连接，请前往「我的」启动 KataGo 引擎。'));
+              analysisStatus?.message ?? (engineState === 'ready' ? '暂无当前局面评估，点击「分析当前」开始计算。' : '引擎未连接，请前往「我的」启动 KataGo 引擎。')));
           } else {
             const rows: any[] = [];
             if (stale) rows.push(h('div', { style: { fontSize: 12, color: '#fde68a', marginBottom: 6 } }, '设置已更改，待重新分析；旧评估仅作参考'));
@@ -982,6 +996,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   : h(CommentaryPanel, {
                       React, h,
                       currentNodeId: snap.currentId,
+                      trunkEndNodeId: snap.line[snap.line.length - 1]?.id,
                       currentTurn: snap.moveNumber,
                       currentRevision: analysisRevision,
                       ...(gameRef.current?.stamp?.docEpoch !== undefined ? { docEpoch: gameRef.current.stamp.docEpoch } : {}),
