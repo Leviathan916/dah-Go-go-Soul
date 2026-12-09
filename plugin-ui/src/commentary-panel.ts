@@ -16,6 +16,7 @@ export interface CommentaryPanelProps {
   onCall: (type: string, payload?: unknown) => Promise<unknown>;
   onJumpToTurn: (turn: number) => void;
   onPreviewPv?: (pv: string[] | null) => void;
+  progress?: string;
 }
 
 interface ExplainResult {
@@ -208,6 +209,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
         h('option', { value: 'advanced' }, '高水平棋理')),
       h('span', { style: { fontSize: 10, opacity: 0.55 } }, '异步 · 不阻塞分析')),
     title ? h('div', { style: { fontSize: 12, color: THEME_TOKENS.accent, fontWeight: 600 } }, title) : null,
+    loading && props.progress ? h('div', { style: { fontSize: 11, opacity: 0.75 } }, props.progress) : null,
     error ? h('div', { style: { fontSize: 12, color: error.startsWith('已') ? '#86efac' : '#fca5a5' } }, error) : null,
     game && game.moves.length > 0 ? h('div', { style: { ...glassCard, padding: 8 } },
       h('div', { style: { fontSize: 11, opacity: 0.7, marginBottom: 5 } }, '关键手讲解'),

@@ -989,6 +989,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       onCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
                       onJumpToTurn: jumpToTurn,
                       onPreviewPv: setPreviewPv,
+                      progress: reportProgress,
                     })));
         };
 
