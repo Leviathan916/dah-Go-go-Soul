@@ -8231,7 +8231,7 @@ function previewPvShapes(s) {
   let out = "";
   s.previewPv.forEach((m, i) => {
     if (s.board[m.point.y]?.[m.point.x]) return;
-    out += `<circle class="gb-pvstone gb-${m.color === "B" ? "b" : "w"}" cx="${px(m.point.x)}" cy="${px(m.point.y)}" r="${R}" fill="url(#${s.uid}-${m.color === "B" ? "b" : "w"})" opacity="0.9"/><text class="gb-num ${m.color === "B" ? "on-b" : "on-w"}" x="${px(m.point.x)}" y="${px(m.point.y)}" style="fill:${m.color === "B" ? "#fff" : "#111"};font-size:13px;font-weight:600;text-anchor:middle">${i + 1}</text>`;
+    out += `<circle class="gb-pvstone gb-${m.color === "B" ? "b" : "w"}" cx="${px(m.point.x)}" cy="${px(m.point.y)}" r="${R}" fill="url(#${s.uid}-${m.color === "B" ? "b" : "w"})" opacity="0.9"/><text class="gb-num ${m.color === "B" ? "on-b" : "on-w"}" x="${px(m.point.x)}" y="${px(m.point.y)}" style="fill:${m.color === "B" ? "#fff" : "#111"};font-size:13px;font-weight:600;text-anchor:middle">${m.n ?? i + 1}</text>`;
   });
   return out;
 }
@@ -9752,6 +9752,18 @@ var GoWorkbench = class {
     return html;
   }
 };
+
+// packages/board-ui/src/task-store.ts
+var IDLE = Object.freeze({
+  key: "",
+  requestId: 0,
+  status: "idle",
+  progress: null,
+  result: null,
+  resultAt: null,
+  error: null,
+  startedAt: null
+});
 
 // packages/suite/src/plugin.ts
 import { appendFileSync as appendFileSync2 } from "node:fs";

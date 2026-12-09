@@ -1,4 +1,5 @@
 import type { CommentaryDepth, CommentaryResult, CommentaryTask, EvidenceValidationResult } from '@gosoul/commentary';
+import { TaskStore } from '@gosoul/board-ui';
 import type { ReviewUiReportPayload } from '@gosoul/evaluator';
 import { THEME_TOKENS, glassCard, miniButton, primaryButton } from './ui-theme';
 
@@ -28,6 +29,9 @@ interface GameResult {
   moves: ExplainResult[];
 }
 
+// 模块级：面板因切 Tab 卸载时，整盘任务继续跑，切回来直接复用结果。
+const gameTaskStore = new TaskStore<GameResult>();
+
 const fmt = (n: number, d = 1): string => Number(n).toFixed(d).replace(/\.0$/, '');
 
 export function CommentaryPanel(props: CommentaryPanelProps) {
@@ -42,6 +46,25 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   const [title, setTitle] = React.useState('');
   const [depth, setDepth] = React.useState<CommentaryDepth>('amateur_dan');
   const seq = React.useRef(0);
+  const gameKey = `${props.docEpoch ?? 0}:${props.currentNodeId}:${props.currentRevision}:${report ? 'report' : 'auto'}`;
+  const [gameTask, setGameTask] = React.useState(() => gameTaskStore.getState(gameKey));
+  React.useEffect(() => {
+    setGameTask(gameTaskStore.getState(gameKey));
+    return gameTaskStore.subscribe(() => setGameTask(gameTaskStore.getState(gameKey)));
+  }, [gameKey]);
+  React.useEffect(() => {
+    if (gameTask.status === 'running') {
+      setLoading(true);
+      setTitle('整盘关键手 · 任务进行中…');
+    } else if (gameTask.status === 'success' && gameTask.result) {
+      setGame(gameTask.result);
+      setTitle(`整盘关键手 · ${gameTask.result.moves.length} 手`);
+      setLoading(false);
+    } else if (gameTask.status === 'error' && gameTask.error) {
+      setError(gameTask.error.message);
+      setLoading(false);
+    }
+  }, [gameTask]);
   React.useEffect(() => () => props.onPreviewPv?.(null), []);
 
   const start = (): number => { const n = ++seq.current; setLoading(true); setError(''); return n; };
@@ -69,29 +92,35 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
 
   const explainGame = async (): Promise<void> => {
     const n = start();
+    setTitle('整盘关键手 · 正在准备复盘报告…');
     try {
-      setTitle('整盘关键手 · 正在准备复盘报告…');
-      const reportPayload = report ?? await onCall('reviewReport', { targetNodeId: props.currentNodeId }) as { report?: ReviewUiReportPayload['report'] };
-      const targetReport = report?.report ?? reportPayload?.report;
-      if (!targetReport) throw new Error('没有生成可用的复盘报告');
-      const res = await onCall('commentaryExplainGame', {
-        report: targetReport,
-        ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
-        maxKeyMoves: 8,
-      }) as GameResult;
+      const state = await gameTaskStore.start(gameKey, async () => {
+        const reportPayload = report ?? await onCall('reviewReport', { targetNodeId: props.currentNodeId }) as { report?: ReviewUiReportPayload['report'] };
+        const targetReport = report?.report ?? reportPayload?.report;
+        if (!targetReport) throw new Error('没有生成可用的复盘报告');
+        return await onCall('commentaryExplainGame', {
+          report: targetReport,
+          ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
+          maxKeyMoves: 8,
+        }) as GameResult;
+      });
       if (!finish(n)) return;
-      setGame(res);
-      setSingle(null);
-      setPvMode('actual');
-      props.onPreviewPv?.(null);
-      setTitle(`整盘关键手 · ${res.moves.length} 手`);
+      if (state.status === 'success' && state.result) {
+        setGame(state.result);
+        setSingle(null);
+        setPvMode('actual');
+        props.onPreviewPv?.(null);
+        setTitle(`整盘关键手 · ${state.result.moves.length} 手`);
+      } else if (state.status === 'error') {
+        setError(state.error?.message ?? '整盘关键手生成失败');
+      }
     } catch (e) {
       if (!finish(n)) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const cancel = (): void => { seq.current++; setLoading(false); setError('已取消当前等待'); };
+  const cancel = (): void => { seq.current++; gameTaskStore.cancel(gameKey); setLoading(false); setError('已取消当前等待'); };
 
   const ask = async (): Promise<void> => {
     if (!single || !question.trim()) return;

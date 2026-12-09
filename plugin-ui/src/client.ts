@@ -6,7 +6,7 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, rulesLabel, isBranchRoute, nearestTrunkNode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, listBranches, parseKomi, renderBoardSvg, rulesLabel, isBranchRoute, nearestTrunkNode,
   type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
@@ -95,16 +95,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         });
       }
 
-      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null, previewPv?: string[] | null): BoardViewState {
+      function boardState(snap: GameSnapshot, mode: Mode, evaluation: Evaluation | undefined, uid: string, quality?: MoveQuality, pvIndex?: number | null, showTerritory?: boolean, territory?: TerritoryAssessment | null, previewPv?: string[] | null, staleEval?: boolean): BoardViewState {
         const behavior = MODE_BEHAVIOR[mode];
-        const candidates = behavior.showCandidates && evaluation ? evaluation.candidates.slice(0, 8) : [];
+        const candidates = behavior.showCandidates && evaluation && !staleEval ? evaluation.candidates.slice(0, 8) : [];
         return {
           size: snap.size, board: snap.board, moveOrder: snap.moveOrder, lastMove: snap.lastMove,
           koPoint: snap.koPoint, nextPlayer: snap.nextPlayer, markers: snap.markers,
-          ...(previewPv?.length ? { previewPv: previewPv.map((gtp, i) => {
-            const p = gtpToPoint(gtp, snap.size);
-            return p ? { point: p, color: (i % 2 === 0 ? (evaluation?.toPlay ?? snap.nextPlayer) : ((evaluation?.toPlay ?? snap.nextPlayer) === 'B' ? 'W' : 'B')) as 'B' | 'W' } : null;
-          }).filter((x): x is NonNullable<typeof x> => x !== null) } : {}),
+          ...(previewPv?.length ? (() => {
+            const preview = buildPvPreview(previewPv, { size: snap.size, board: snap.board, toPlay: evaluation?.toPlay ?? snap.nextPlayer });
+            return { previewPv: preview.drawable.map((step) => ({ point: step.point!, color: step.color, n: step.index })) };
+          })() : {}),
           candidates, candidatesToPlay: evaluation?.toPlay ?? snap.nextPlayer,
           ...(showTerritory && evaluation?.ownership ? { ownership: evaluation.ownership, ...(territory ? { deadStones: territory.deadStones } : {}) } : {}),
           showMoveNumbers: behavior.defaultMoveNumbers, lastN: 8, showCoords: true,
@@ -645,7 +645,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           (snap !== null && (Math.abs(evaluation.metadata.komi - snap.info.komi) > 1e-9 || evaluation.metadata.rules !== snap.info.rules))
         );
         const showAi = mode !== 'kifu';
-        const candidateList = showAi && evaluation ? evaluation.candidates.slice(0, 5) : [];
+        const candidateList = showAi && evaluation && !stale ? evaluation.candidates.slice(0, 5) : [];
         const currentIndex = snap ? snap.line.findIndex((e) => e.id === snap.currentId) : -1;
         const currentEntry = snap && currentIndex >= 0 ? snap.line[currentIndex] : undefined;
         const parentEntry = snap && currentIndex > 0 ? snap.line[currentIndex - 1] : undefined;
@@ -880,7 +880,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   className: 'gosoul-board',
                   onClick: playAt,
                   style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo, previewPv)) },
+                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo, previewPv, stale)) },
                 }),
                 showTerritory
                   ? (territoryInfo

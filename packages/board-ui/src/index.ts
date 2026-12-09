@@ -36,3 +36,21 @@ export * from './move-quality';
 export * from './trunk';
 
 export { assessTerritory, type TerritoryAssessment } from './territory';
+
+export {
+  checkEvaluation, pickEvaluation, shouldAcceptEvaluation,
+  type EvalIdentity, type StoredEvaluation, type EvalValidity, type PickedEvaluation,
+} from './evaluation-guard';
+export {
+  deriveAnalysisStatus,
+  type AnalysisStatus, type AnalysisStatusInput, type AnalysisStatusView, type EngineState,
+} from './analysis-status';
+export {
+  buildPvPreview, parseGtp,
+  type BoardSize as PreviewBoardSize, type Color as PreviewColor, type Point as PreviewPoint,
+  type PvPreview, type PvStep, type PvStepKind, type Simulate as PvSimulate, type Stone as PreviewStone,
+} from './pv-preview';
+export {
+  TaskStore,
+  type TaskStatus, type TaskProgress, type TaskError, type TaskState, type RunContext, type Runner,
+} from './task-store';

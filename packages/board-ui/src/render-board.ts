@@ -28,7 +28,7 @@ export interface BoardViewState {
   /** 常驻变化图（0 = 一选），与 hover 的 PV 共用图层 */
   pvIndex?: number | null;
   /** Commentary 面板的独立 PV 预览（真实黑白棋子，不是 LB 文字） */
-  previewPv?: { point: Point; color: Color }[];
+  previewPv?: { point: Point; color: Color; n: number }[];
   /** 形势判断：死子标记矩阵（deadStones[y][x] = true 表示该棋子判死） */
   deadStones?: boolean[][];
 }
@@ -56,7 +56,7 @@ function previewPvShapes(s: BoardViewState): string {
   s.previewPv.forEach((m, i) => {
     if (s.board[m.point.y]?.[m.point.x]) return;
     out += `<circle class="gb-pvstone gb-${m.color === 'B' ? 'b' : 'w'}" cx="${px(m.point.x)}" cy="${px(m.point.y)}" r="${R}" fill="url(#${s.uid}-${m.color === 'B' ? 'b' : 'w'})" opacity="0.9"/>` +
-      `<text class="gb-num ${m.color === 'B' ? 'on-b' : 'on-w'}" x="${px(m.point.x)}" y="${px(m.point.y)}" style="fill:${m.color === 'B' ? '#fff' : '#111'};font-size:13px;font-weight:600;text-anchor:middle">${i + 1}</text>`;
+      `<text class="gb-num ${m.color === 'B' ? 'on-b' : 'on-w'}" x="${px(m.point.x)}" y="${px(m.point.y)}" style="fill:${m.color === 'B' ? '#fff' : '#111'};font-size:13px;font-weight:600;text-anchor:middle">${m.n ?? i + 1}</text>`;
   });
   return out;
 }
