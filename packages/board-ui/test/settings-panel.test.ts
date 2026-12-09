@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, defaultKomiForRules, formatKomi, isDirty, parseKomi,
+  RULES_OPTIONS, SETTINGS_PRESETS, applyPreset, createSettingsState, defaultKomiForRules, displayRulesLabel, formatKomi, isDirty, nextKomiOnRuleSwitch, parseKomi,
   renderSettingsHtml, resetDraft, setDraftKomi, setDraftRules, settingsViewModel, stepKomi, syncCurrent,
   validateSettings,
 } from '../src/index';
@@ -139,4 +139,11 @@ test('settings: defaultKomiForRules 返回中国 7.5 与日韩 6.5 默认贴目'
   assert.equal(defaultKomiForRules('chinese'), 7.5);
   assert.equal(defaultKomiForRules('japanese'), 6.5);
   assert.equal(defaultKomiForRules('tromp-taylor'), undefined);
+});
+
+test('settings: nextKomiOnRuleSwitch 在手动贴目 5.5 时切规则不被覆盖，未手动时联动默认贴目', () => {
+  assert.equal(nextKomiOnRuleSwitch({ nextRules: 'japanese', currentKomiDraft: '7.5', manualKomi: false }), '6.5');
+  assert.equal(nextKomiOnRuleSwitch({ nextRules: 'chinese', currentKomiDraft: '6.5', manualKomi: false }), '7.5');
+  assert.equal(nextKomiOnRuleSwitch({ nextRules: 'japanese', currentKomiDraft: '5.5', manualKomi: true }), '5.5');
+  assert.equal(displayRulesLabel({ rules: 'japanese', ruleResolution: { source: 'ru', displayRule: 'korean', hasExplicitKomi: true, handicapKind: 'none' } }), '韩国规则');
 });

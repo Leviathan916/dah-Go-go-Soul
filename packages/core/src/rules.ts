@@ -1,4 +1,4 @@
-import type { BoardSize, Color, GoRules, Move, Point, SetupStones, Stone } from './types';
+import type { BoardSize, Color, DisplayRuleId, GoRules, HandicapKind, Move, Point, RuleResolution, RuleResolutionSource, SetupStones, Stone } from './types';
 import { opposite } from './types';
 
 export const EMPTY = 0;
@@ -235,4 +235,107 @@ export function fromKataGoRules(name: string, komi: number): GoRules {
 export function normalizeRules(ru: string): string {
   const parsed = fromKataGoRules(ru, 0);
   return toKataGoRules(parsed);
+}
+
+
+export interface DetectedRuleOutcome {
+  engineRules: 'chinese' | 'japanese' | 'tromp-taylor';
+  komi: number;
+  resolution: RuleResolution;
+}
+
+function matchExplicitRule(rawRu: string): { engineRules: 'chinese' | 'japanese' | 'tromp-taylor'; displayRule: DisplayRuleId } | null {
+  const key = rawRu.trim().toLowerCase().replace(/[\s_（）()]+/g, '');
+  if (!key) return null;
+  if (key === 'cn' || key === 'chinese' || key === 'zh' || key === 'zhongguo' || key === '中国' || key === '中国规则' || key === '中国围棋规则' || key === '中国规则2002' || key === 'chinese2002') {
+    return { engineRules: 'chinese', displayRule: 'chinese' };
+  }
+  if (key === 'jp' || key === 'japanese' || key === 'nihon' || key === '日本' || key === '日本规则' || key === '日韩' || key === '日韩规则') {
+    return { engineRules: 'japanese', displayRule: 'japanese' };
+  }
+  if (key === 'kr' || key === 'korean' || key === 'hanguk' || key === '韩国' || key === '韩国规则') {
+    return { engineRules: 'japanese', displayRule: 'korean' };
+  }
+  if (key === 'tt' || key === 'tromptaylor' || key === 'tromp-taylor') {
+    return { engineRules: 'tromp-taylor', displayRule: 'tromp-taylor' };
+  }
+  return null;
+}
+
+/**
+ * 单一权威规则自动识别入口（由 parseSgf 与宿主导入复用）：
+ * - 优先识别明确 RU（支持中/日/韩/Tromp-Taylor 中英文别名）
+ * - 缺失 RU 时按 HA>=2 → KM[0]让先 → KM[7.5]中国 / 非7.5日韩 → 回退中国7.5
+ * - 明确 KM 始终优先于规则默认贴目
+ */
+export function resolveGameRules(params: {
+  rawRules?: string;
+  komi?: number;
+  hasExplicitKomi: boolean;
+  handicap: number;
+  firstMoveColor?: Color;
+  playerToMove?: Color | null;
+}): DetectedRuleOutcome {
+  const rawRules = params.rawRules?.trim() ?? '';
+  const handicap = Number.isFinite(params.handicap) && params.handicap >= 2 ? Math.floor(params.handicap) : 0;
+  const hasExplicitKomi = params.hasExplicitKomi && params.komi !== undefined && Number.isFinite(params.komi);
+  const explicitKomi = hasExplicitKomi ? (params.komi as number) : undefined;
+  const warnings: string[] = [];
+
+  const matched = rawRules ? matchExplicitRule(rawRules) : null;
+  if (rawRules && !matched) {
+    warnings.push(`未能识别规则「${rawRules}」，已按棋谱参数自动推断`);
+  }
+
+  const nextColor: Color = params.playerToMove ?? params.firstMoveColor ?? (handicap >= 2 ? 'W' : 'B');
+  const isSen = handicap === 0 && explicitKomi === 0 && nextColor === 'B';
+  const handicapKind: HandicapKind = handicap >= 2 ? 'handicap' : (isSen ? 'sen' : 'none');
+
+  let engineRules: 'chinese' | 'japanese' | 'tromp-taylor';
+  let displayRule: DisplayRuleId;
+  let source: RuleResolutionSource;
+
+  if (matched) {
+    engineRules = matched.engineRules;
+    displayRule = matched.displayRule;
+    source = 'ru';
+  } else if (handicap >= 2) {
+    engineRules = 'chinese';
+    displayRule = 'chinese';
+    source = 'handicap';
+  } else if (isSen) {
+    engineRules = 'chinese';
+    displayRule = 'chinese';
+    source = 'sen';
+  } else if (explicitKomi !== undefined) {
+    if (explicitKomi === 7.5) {
+      engineRules = 'chinese';
+      displayRule = 'chinese';
+    } else {
+      engineRules = 'japanese';
+      displayRule = 'japanese';
+    }
+    source = 'km';
+  } else {
+    engineRules = 'chinese';
+    displayRule = 'chinese';
+    source = 'fallback';
+    warnings.push('未能从棋谱判断规则，已使用中国默认');
+  }
+
+  const defaultKomi = handicap >= 2 ? 0.5 : (engineRules === 'japanese' ? 6.5 : 7.5);
+  const komi = explicitKomi !== undefined ? explicitKomi : defaultKomi;
+
+  return {
+    engineRules,
+    komi,
+    resolution: {
+      source,
+      displayRule,
+      ...(rawRules ? { rawRules } : {}),
+      hasExplicitKomi,
+      handicapKind,
+      ...(warnings.length ? { warnings } : {}),
+    },
+  };
 }

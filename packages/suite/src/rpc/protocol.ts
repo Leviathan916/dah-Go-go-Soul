@@ -113,6 +113,7 @@ export interface SyncPayload extends SnapshotPayload {
 export interface SetInfoPayload {
   komi?: number;
   rules?: string;
+  manualKomi?: boolean;
   playerBlack?: string;
   playerWhite?: string;
   result?: string;

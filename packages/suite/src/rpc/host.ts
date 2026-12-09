@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { installTsumegoPack, listInstalledTsumegoPacks, type TsumegoPackManifest } from '@gosoul/deploy';
 import { fetchAndAdaptKifu } from '@gosoul/kifu-adapter';
-import { Game, normalizeRules, type GameInfo } from '@gosoul/core';
+import { Game, normalizeRules, resolveGameRules, type GameInfo } from '@gosoul/core';
 import type { Mode } from '@gosoul/board-ui';
 import { isCancelled, type EngineState, type KataGoEngine } from '@gosoul/engine';
 import type { GoCoachTools } from '@gosoul/coach';
@@ -71,20 +71,25 @@ interface Waiter {
   timer: NodeJS.Timeout;
 }
 
-function applyChineseDefaultToGame(game: Game, sgf?: string): boolean {
+function syncCanonicalEngineRules(game: Game): boolean {
   const info = game.info;
-  // core 当前不把 SGF 的 HA 放进 info.extra；直接从 SGF 根属性识别让子，避免把让子局 KM[0] 改成 7.5。
-  const haFromSgf = sgf ? /\bHA\s*\[\s*([2-9]\d*)\s*\]/i.exec(sgf) : null;
-  const haRaw = info.extra?.HA?.[0] ?? haFromSgf?.[1];
-  const handicap = haRaw !== undefined ? Number(haRaw) : 0;
-  const isHandicap = Number.isFinite(handicap) && handicap >= 2;
-  const prevRules = info.rules.trim().toLowerCase();
-  const needRules = prevRules !== 'chinese';
-  const needKomi = !isHandicap && (info.komi === 0 || (prevRules === 'japanese' && info.komi === 6.5));
-  if (!needRules && !needKomi) return false;
+  let canonical: string;
+  try {
+    canonical = normalizeRules(info.rules);
+  } catch {
+    const resolved = resolveGameRules({
+      rawRules: info.ruleResolution?.rawRules ?? info.rules,
+      komi: info.komi,
+      hasExplicitKomi: info.ruleResolution?.hasExplicitKomi ?? true,
+      handicap: info.handicap,
+    });
+    canonical = resolved.engineRules;
+  }
+  if (canonical === info.rules) return false;
+  // 传回现有 ruleResolution，保留 displayRule（如 korean）与 rawRules（如 Korean）供 UI 展示与 SGF 往返导出
   game.setInfo({
-    ...(needRules ? { rules: 'chinese' } : {}),
-    ...(needKomi ? { komi: 7.5 } : {}),
+    rules: canonical,
+    ...(info.ruleResolution ? { ruleResolution: info.ruleResolution } : {}),
   });
   return true;
 }
@@ -414,8 +419,8 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必填');
     try {
       const next = this.replaceGame(payload.sgf, payload.mode ?? 'lenient', 'start');
-      if (payload.defaultRules === 'chinese') {
-        applyChineseDefaultToGame(this.game, payload.sgf);
+      if (syncCanonicalEngineRules(this.game)) {
+        this.savedRev = this.game.version;
       }
       if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
         let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
@@ -534,6 +539,28 @@ export class GoRpcHost implements RpcPollHostLike {
     }
     if (Object.keys(patch).length === 0) {
       return fail(requestId, 'BAD_REQUEST', '没有要应用的棋局设置');
+    }
+    if (payload.manualKomi !== undefined || this.game.info.ruleResolution) {
+      const prevRes = this.game.info.ruleResolution;
+      const nextRules = patch.rules ?? this.game.info.rules;
+      const lower = nextRules.trim().toLowerCase();
+      const displayRule = patch.rules !== undefined
+        ? (lower === 'japanese' ? 'japanese' : lower === 'tromp-taylor' ? 'tromp-taylor' : 'chinese')
+        : (prevRes?.displayRule ?? (lower === 'japanese' ? 'japanese' : lower === 'tromp-taylor' ? 'tromp-taylor' : 'chinese'));
+      const nextKomi = patch.komi ?? this.game.info.komi;
+      const nextHandicapKind = prevRes?.handicapKind === 'sen' && nextKomi !== 0
+        ? 'none'
+        : (prevRes?.handicapKind ?? (this.game.info.handicap >= 2 ? 'handicap' : 'none'));
+      const nextResolution = {
+        source: patch.rules !== undefined ? 'ru' as const : (prevRes?.source ?? 'ru' as const),
+        displayRule,
+        ...(patch.rules === undefined && prevRes?.rawRules ? { rawRules: prevRes.rawRules } : {}),
+        hasExplicitKomi: prevRes?.hasExplicitKomi ?? true,
+        handicapKind: nextHandicapKind,
+        manualKomi: payload.manualKomi ?? prevRes?.manualKomi,
+        ...(prevRes?.warnings ? { warnings: prevRes.warnings } : {}),
+      };
+      patch.ruleResolution = nextResolution;
     }
     this.live?.cancelAnalysis();
     this.game.setInfo(patch);
@@ -675,13 +702,8 @@ export class GoRpcHost implements RpcPollHostLike {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash('sha256').update(loaded.sgf, 'utf8').digest('hex');
       const next = this.replaceGameLocked(loaded.sgf, 'lenient', payload.restore ?? 'start');
-      const rulesBefore = this.game.info.rules;
-      const canonicalRules = normalizeRules(rulesBefore);
-      if (canonicalRules !== rulesBefore) this.game.setInfo({ rules: canonicalRules });
-      const base = canonicalRules !== rulesBefore ? this.snapshotPayload() : next;
-      const normalized = loaded.entry.source === 'import' && applyChineseDefaultToGame(this.game, loaded.sgf)
-        ? this.snapshotPayload()
-        : base;
+      const changed = syncCanonicalEngineRules(this.game);
+      const normalized = changed ? this.snapshotPayload() : next;
       // 规则/贴目规范化也算本次打开的一部分，不能让下一次 libraryOpen 把它误当成未保存脏局。
       this.savedRev = this.game.version;
       this.emit('snapshot', normalized);
@@ -733,7 +755,8 @@ export class GoRpcHost implements RpcPollHostLike {
       let sgf = adapted.sgf;
       try {
         const tempGame = Game.fromSgf(sgf, { mode: 'lenient' });
-        if (applyChineseDefaultToGame(tempGame, sgf)) sgf = tempGame.toSgf();
+        syncCanonicalEngineRules(tempGame);
+        sgf = tempGame.toSgf();
       } catch { /* 解析失败时保留原始 sgf 交由 library.save 处理 */ }
       const entry = await this.library.save({ name: (payload.name ?? '').trim() || adapted.title, sgf, source: 'import' });
       return ok(requestId, { entry, platform: adapted.platform, title: adapted.title, metadata: adapted.metadata });

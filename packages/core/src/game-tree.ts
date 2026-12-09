@@ -1,5 +1,5 @@
 import { expandPointList, pointToSgf, sgfToPoint } from './coords';
-import { applySetup, emptyPosition, handicapPoints, playFailureMessage, playMove, type PlayFailure, type Position } from './rules';
+import { applySetup, emptyPosition, handicapPoints, playFailureMessage, playMove, resolveGameRules, type PlayFailure, type Position } from './rules';
 import { parseSgfCollection, propsToString, serializeRaw, SgfParseError, type RawNode } from './sgf';
 import type { Color, GameInfo, Marker, MarkerKind, Move, SetupStones } from './types';
 import { defaultInfo } from './types';
@@ -78,7 +78,7 @@ const ROOT_KEYS = new Set(['GM', 'FF', 'CA', 'SZ', 'KM', 'HA', 'RU', 'PB', 'PW',
 const NODE_KEYS = new Set(['B', 'W', 'AB', 'AW', 'AE', 'PL', 'C', 'N', 'TR', 'SQ', 'CR', 'MA', 'LB']);
 const MARK_KINDS: MarkerKind[] = ['TR', 'SQ', 'CR', 'MA'];
 
-function parseInfo(props: Record<string, string[]>, warnings: string[]): GameInfo {
+function parseInfo(props: Record<string, string[]>, warnings: string[], firstChildProps?: Record<string, string[]>): GameInfo {
   const info = defaultInfo();
   const first = (k: string) => props[k]?.[0]?.trim() ?? '';
   const sz = first('SZ');
@@ -90,23 +90,35 @@ function parseInfo(props: Record<string, string[]>, warnings: string[]): GameInf
   }
   const ha = Number(first('HA'));
   info.handicap = Number.isFinite(ha) && ha > 0 ? Math.floor(ha) : 0;
-  const ru = first('RU') || info.rules;
+  const rawRu = first('RU');
   const km = first('KM');
   const kmNum = Number(km);
   // 与 setInfo 的范围保持一致；异常 KM（例如 375）不能污染整盘评估。
-  if (km !== '' && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100) info.komi = kmNum;
-  else {
-    info.komi = info.handicap > 0 ? 0.5 : (/^japanese$/i.test(ru.trim()) ? 6.5 : 7.5);
-    if (km !== '' && Number.isFinite(kmNum)) warnings.push(`ignored out-of-range KM[${km}]`);
-  }
-  info.rules = ru;
+  const hasExplicitKomi = km !== '' && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100;
+  if (km !== '' && Number.isFinite(kmNum) && !hasExplicitKomi) warnings.push(`ignored out-of-range KM[${km}]`);
+  if (km !== '' && !Number.isFinite(Number(km))) warnings.push(`ignored invalid KM[${km}]`);
+
+  const plRaw = first('PL');
+  const pl = plRaw === 'B' || plRaw === 'W' ? plRaw : null;
+  const firstMoveColor = props.B ? 'B' : props.W ? 'W' : firstChildProps?.B ? 'B' : firstChildProps?.W ? 'W' : undefined;
+
+  const detected = resolveGameRules({
+    rawRules: rawRu,
+    komi: hasExplicitKomi ? kmNum : undefined,
+    hasExplicitKomi,
+    handicap: info.handicap,
+    firstMoveColor,
+    playerToMove: pl,
+  });
+  info.komi = detected.komi;
+  info.rules = rawRu || detected.engineRules;
+  info.ruleResolution = detected.resolution;
   info.playerBlack = first('PB'); info.playerWhite = first('PW');
   info.rankBlack = first('BR'); info.rankWhite = first('WR');
   info.result = first('RE'); info.date = first('DT'); info.event = first('EV'); info.name = first('GN');
   for (const [k, v] of Object.entries(props)) {
     if (!ROOT_KEYS.has(k) && !NODE_KEYS.has(k)) info.extra[k] = v;
   }
-  if (km !== '' && !Number.isFinite(Number(km))) warnings.push(`ignored invalid KM[${km}]`);
   return info;
 }
 
@@ -151,7 +163,7 @@ function fillNode(node: GameNode, props: Record<string, string[]>, info: GameInf
 
 function build(rawRoot: RawNode, startId = 0): ParsedGame {
   const warnings: string[] = [];
-  const info = parseInfo(rawRoot.props, warnings);
+  const info = parseInfo(rawRoot.props, warnings, rawRoot.children[0]?.props);
   let counter = startId;
   const mk = () => new GameNode(`n${counter++}`);
   const root = mk();
@@ -167,7 +179,20 @@ function build(rawRoot: RawNode, startId = 0): ParsedGame {
   }
   if (info.handicap >= 2 && !root.setup?.B.length && !root.setup?.W.length) {
     const pts = handicapPoints(info.size, info.handicap);
-    if (pts.length) { root.setup = { B: pts, W: [], E: [] }; warnings.push(`HA[${info.handicap}] without AB: placed standard handicap stones`); }
+    if (pts.length) {
+      root.setup = { B: pts, W: [], E: [] };
+      warnings.push(`HA[${info.handicap}] without AB: placed standard handicap stones`);
+      if (info.ruleResolution) {
+        const cnMsg = `让 ${info.handicap} 子未提供 AB 摆子，已按标准星位补全`;
+        info.ruleResolution = { ...info.ruleResolution, warnings: [...(info.ruleResolution.warnings ?? []), cnMsg] };
+      }
+    }
+  } else if (info.handicap >= 2 && root.setup?.B.length && root.setup.B.length !== info.handicap) {
+    const mismatchMsg = `HA[${info.handicap}] 与 AB(${root.setup.B.length} 子) 数量不一致，已按棋谱实际 AB 摆子加载`;
+    warnings.push(mismatchMsg);
+    if (info.ruleResolution) {
+      info.ruleResolution = { ...info.ruleResolution, warnings: [...(info.ruleResolution.warnings ?? []), mismatchMsg] };
+    }
   }
 
   const stack: [RawNode[], GameNode][] = [[rawRoot.children, attachTo]];
@@ -216,7 +241,10 @@ function toRaw(root: GameNode, info: GameInfo): RawNode {
     KM: [String(info.komi)],
   };
   if (info.handicap > 0) rootProps.HA = [String(info.handicap)];
-  const text: [string, string][] = [['RU', info.rules], ['PB', info.playerBlack], ['BR', info.rankBlack],
+  const exportRules = (info.ruleResolution?.displayRule === 'korean' && info.rules.trim().toLowerCase() === 'japanese')
+    ? (info.ruleResolution.rawRules || 'Korean')
+    : info.rules;
+  const text: [string, string][] = [['RU', exportRules], ['PB', info.playerBlack], ['BR', info.rankBlack],
     ['PW', info.playerWhite], ['WR', info.rankWhite], ['DT', info.date], ['EV', info.event], ['GN', info.name], ['RE', info.result]];
   for (const [k, v] of text) if (v) rootProps[k] = [v];
   Object.assign(rootProps, info.extra, nodeProps(root, info));

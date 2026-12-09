@@ -11,6 +11,7 @@ export interface MinePageProps {
   uiMode: 'mobile' | 'desktop';
   komiDraft: string;
   rulesDraft: string;
+  manualKomi?: boolean;
   dirty: boolean;
   onKomiChange: (v: string) => void;
   onRulesChange: (v: string) => void;
@@ -24,7 +25,7 @@ export interface MinePageProps {
 }
 
 export function MinePage(props: MinePageProps) {
-  const { React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty } = props;
+  const { React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, manualKomi, dirty } = props;
   const engineState = engine?.state ?? 'stopped';
   const [llmProvider, setLlmProvider] = React.useState('none');
   const [llmBase, setLlmBase] = React.useState('');
@@ -102,7 +103,9 @@ export function MinePage(props: MinePageProps) {
 
     // 3. 棋局规则与贴目
     h('div', { style: glassCard },
-      h('strong', { style: { fontSize: 14, display: 'block', marginBottom: 8 } }, '当前棋局规则与贴目'),
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 } },
+        h('strong', { style: { fontSize: 14 } }, '当前棋局规则与贴目'),
+        manualKomi ? h('span', { style: { fontSize: 10, padding: '2px 6px', borderRadius: 999, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' } }, '手动贴目') : null),
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
         ...SETTINGS_PRESETS.map((preset) => {
           const active = rulesDraft === preset.rules && Number(komiDraft) === preset.komi;

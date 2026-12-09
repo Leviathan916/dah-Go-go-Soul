@@ -371,6 +371,81 @@ function normalizeRules(ru) {
   const parsed = fromKataGoRules(ru, 0);
   return toKataGoRules(parsed);
 }
+function matchExplicitRule(rawRu) {
+  const key = rawRu.trim().toLowerCase().replace(/[\s_（）()]+/g, "");
+  if (!key) return null;
+  if (key === "cn" || key === "chinese" || key === "zh" || key === "zhongguo" || key === "\u4E2D\u56FD" || key === "\u4E2D\u56FD\u89C4\u5219" || key === "\u4E2D\u56FD\u56F4\u68CB\u89C4\u5219" || key === "\u4E2D\u56FD\u89C4\u52192002" || key === "chinese2002") {
+    return { engineRules: "chinese", displayRule: "chinese" };
+  }
+  if (key === "jp" || key === "japanese" || key === "nihon" || key === "\u65E5\u672C" || key === "\u65E5\u672C\u89C4\u5219" || key === "\u65E5\u97E9" || key === "\u65E5\u97E9\u89C4\u5219") {
+    return { engineRules: "japanese", displayRule: "japanese" };
+  }
+  if (key === "kr" || key === "korean" || key === "hanguk" || key === "\u97E9\u56FD" || key === "\u97E9\u56FD\u89C4\u5219") {
+    return { engineRules: "japanese", displayRule: "korean" };
+  }
+  if (key === "tt" || key === "tromptaylor" || key === "tromp-taylor") {
+    return { engineRules: "tromp-taylor", displayRule: "tromp-taylor" };
+  }
+  return null;
+}
+function resolveGameRules(params) {
+  const rawRules = params.rawRules?.trim() ?? "";
+  const handicap = Number.isFinite(params.handicap) && params.handicap >= 2 ? Math.floor(params.handicap) : 0;
+  const hasExplicitKomi = params.hasExplicitKomi && params.komi !== void 0 && Number.isFinite(params.komi);
+  const explicitKomi = hasExplicitKomi ? params.komi : void 0;
+  const warnings = [];
+  const matched = rawRules ? matchExplicitRule(rawRules) : null;
+  if (rawRules && !matched) {
+    warnings.push(`\u672A\u80FD\u8BC6\u522B\u89C4\u5219\u300C${rawRules}\u300D\uFF0C\u5DF2\u6309\u68CB\u8C31\u53C2\u6570\u81EA\u52A8\u63A8\u65AD`);
+  }
+  const nextColor = params.playerToMove ?? params.firstMoveColor ?? (handicap >= 2 ? "W" : "B");
+  const isSen = handicap === 0 && explicitKomi === 0 && nextColor === "B";
+  const handicapKind = handicap >= 2 ? "handicap" : isSen ? "sen" : "none";
+  let engineRules;
+  let displayRule;
+  let source;
+  if (matched) {
+    engineRules = matched.engineRules;
+    displayRule = matched.displayRule;
+    source = "ru";
+  } else if (handicap >= 2) {
+    engineRules = "chinese";
+    displayRule = "chinese";
+    source = "handicap";
+  } else if (isSen) {
+    engineRules = "chinese";
+    displayRule = "chinese";
+    source = "sen";
+  } else if (explicitKomi !== void 0) {
+    if (explicitKomi === 7.5) {
+      engineRules = "chinese";
+      displayRule = "chinese";
+    } else {
+      engineRules = "japanese";
+      displayRule = "japanese";
+    }
+    source = "km";
+  } else {
+    engineRules = "chinese";
+    displayRule = "chinese";
+    source = "fallback";
+    warnings.push("\u672A\u80FD\u4ECE\u68CB\u8C31\u5224\u65AD\u89C4\u5219\uFF0C\u5DF2\u4F7F\u7528\u4E2D\u56FD\u9ED8\u8BA4");
+  }
+  const defaultKomi = handicap >= 2 ? 0.5 : engineRules === "japanese" ? 6.5 : 7.5;
+  const komi = explicitKomi !== void 0 ? explicitKomi : defaultKomi;
+  return {
+    engineRules,
+    komi,
+    resolution: {
+      source,
+      displayRule,
+      ...rawRules ? { rawRules } : {},
+      hasExplicitKomi,
+      handicapKind,
+      ...warnings.length ? { warnings } : {}
+    }
+  };
+}
 
 // packages/core/src/sgf.ts
 var SgfParseError = class extends Error {
@@ -542,7 +617,7 @@ var SgfUntrustedPositionError = class extends Error {
 var ROOT_KEYS = /* @__PURE__ */ new Set(["GM", "FF", "CA", "SZ", "KM", "HA", "RU", "PB", "PW", "BR", "WR", "RE", "DT", "EV", "GN", "AP", "ST"]);
 var NODE_KEYS = /* @__PURE__ */ new Set(["B", "W", "AB", "AW", "AE", "PL", "C", "N", "TR", "SQ", "CR", "MA", "LB"]);
 var MARK_KINDS = ["TR", "SQ", "CR", "MA"];
-function parseInfo(props, warnings) {
+function parseInfo(props, warnings, firstChildProps) {
   const info = defaultInfo();
   const first = (k) => props[k]?.[0]?.trim() ?? "";
   const sz = first("SZ");
@@ -554,15 +629,26 @@ function parseInfo(props, warnings) {
   }
   const ha = Number(first("HA"));
   info.handicap = Number.isFinite(ha) && ha > 0 ? Math.floor(ha) : 0;
-  const ru = first("RU") || info.rules;
+  const rawRu = first("RU");
   const km = first("KM");
   const kmNum = Number(km);
-  if (km !== "" && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100) info.komi = kmNum;
-  else {
-    info.komi = info.handicap > 0 ? 0.5 : /^japanese$/i.test(ru.trim()) ? 6.5 : 7.5;
-    if (km !== "" && Number.isFinite(kmNum)) warnings.push(`ignored out-of-range KM[${km}]`);
-  }
-  info.rules = ru;
+  const hasExplicitKomi = km !== "" && Number.isFinite(kmNum) && kmNum >= -100 && kmNum <= 100;
+  if (km !== "" && Number.isFinite(kmNum) && !hasExplicitKomi) warnings.push(`ignored out-of-range KM[${km}]`);
+  if (km !== "" && !Number.isFinite(Number(km))) warnings.push(`ignored invalid KM[${km}]`);
+  const plRaw = first("PL");
+  const pl = plRaw === "B" || plRaw === "W" ? plRaw : null;
+  const firstMoveColor = props.B ? "B" : props.W ? "W" : firstChildProps?.B ? "B" : firstChildProps?.W ? "W" : void 0;
+  const detected = resolveGameRules({
+    rawRules: rawRu,
+    komi: hasExplicitKomi ? kmNum : void 0,
+    hasExplicitKomi,
+    handicap: info.handicap,
+    firstMoveColor,
+    playerToMove: pl
+  });
+  info.komi = detected.komi;
+  info.rules = rawRu || detected.engineRules;
+  info.ruleResolution = detected.resolution;
   info.playerBlack = first("PB");
   info.playerWhite = first("PW");
   info.rankBlack = first("BR");
@@ -574,7 +660,6 @@ function parseInfo(props, warnings) {
   for (const [k, v2] of Object.entries(props)) {
     if (!ROOT_KEYS.has(k) && !NODE_KEYS.has(k)) info.extra[k] = v2;
   }
-  if (km !== "" && !Number.isFinite(Number(km))) warnings.push(`ignored invalid KM[${km}]`);
   return info;
 }
 function fillNode(node, props, info, warnings, isRoot) {
@@ -618,7 +703,7 @@ function fillNode(node, props, info, warnings, isRoot) {
 }
 function build(rawRoot, startId = 0) {
   const warnings = [];
-  const info = parseInfo(rawRoot.props, warnings);
+  const info = parseInfo(rawRoot.props, warnings, rawRoot.children[0]?.props);
   let counter = startId;
   const mk = () => new GameNode(`n${counter++}`);
   const root = mk();
@@ -637,6 +722,16 @@ function build(rawRoot, startId = 0) {
     if (pts.length) {
       root.setup = { B: pts, W: [], E: [] };
       warnings.push(`HA[${info.handicap}] without AB: placed standard handicap stones`);
+      if (info.ruleResolution) {
+        const cnMsg = `\u8BA9 ${info.handicap} \u5B50\u672A\u63D0\u4F9B AB \u6446\u5B50\uFF0C\u5DF2\u6309\u6807\u51C6\u661F\u4F4D\u8865\u5168`;
+        info.ruleResolution = { ...info.ruleResolution, warnings: [...info.ruleResolution.warnings ?? [], cnMsg] };
+      }
+    }
+  } else if (info.handicap >= 2 && root.setup?.B.length && root.setup.B.length !== info.handicap) {
+    const mismatchMsg = `HA[${info.handicap}] \u4E0E AB(${root.setup.B.length} \u5B50) \u6570\u91CF\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6309\u68CB\u8C31\u5B9E\u9645 AB \u6446\u5B50\u52A0\u8F7D`;
+    warnings.push(mismatchMsg);
+    if (info.ruleResolution) {
+      info.ruleResolution = { ...info.ruleResolution, warnings: [...info.ruleResolution.warnings ?? [], mismatchMsg] };
     }
   }
   const stack = [[rawRoot.children, attachTo]];
@@ -686,8 +781,9 @@ function toRaw(root, info) {
     KM: [String(info.komi)]
   };
   if (info.handicap > 0) rootProps.HA = [String(info.handicap)];
+  const exportRules = info.ruleResolution?.displayRule === "korean" && info.rules.trim().toLowerCase() === "japanese" ? info.ruleResolution.rawRules || "Korean" : info.rules;
   const text = [
-    ["RU", info.rules],
+    ["RU", exportRules],
     ["PB", info.playerBlack],
     ["BR", info.rankBlack],
     ["PW", info.playerWhite],
@@ -1346,7 +1442,21 @@ var Game = class _Game {
   /** 修改贴目/规则/棋手信息。贴目或规则变化会清空评估缓存（旧评估已不适用）。 */
   setInfo(patch) {
     const rulesChanged = patch.komi !== void 0 && patch.komi !== this._info.komi || patch.rules !== void 0 && patch.rules !== this._info.rules;
-    this._info = { ...this._info, ...patch };
+    const nextInfo = { ...this._info, ...patch };
+    if (patch.ruleResolution === void 0 && this._info.ruleResolution) {
+      let nextResolution = { ...this._info.ruleResolution };
+      if (patch.rules !== void 0 && patch.rules !== this._info.rules) {
+        const lower = patch.rules.trim().toLowerCase();
+        const displayRule = lower === "japanese" ? "japanese" : lower === "tromp-taylor" ? "tromp-taylor" : "chinese";
+        nextResolution = { ...nextResolution, source: "ru", displayRule };
+        delete nextResolution.rawRules;
+      }
+      if (patch.komi !== void 0 && nextResolution.handicapKind === "sen" && patch.komi !== 0) {
+        nextResolution.handicapKind = "none";
+      }
+      nextInfo.ruleResolution = nextResolution;
+    }
+    this._info = nextInfo;
     if (rulesChanged) {
       this.evalCache.clear();
       this._analysisRevision++;
@@ -5997,19 +6107,24 @@ var DEFAULT_LIVE_VIEW = {
   partialEverySec: 0.5,
   debounceMs: 120
 };
-function applyChineseDefaultToGame(game, sgf) {
+function syncCanonicalEngineRules(game) {
   const info = game.info;
-  const haFromSgf = sgf ? /\bHA\s*\[\s*([2-9]\d*)\s*\]/i.exec(sgf) : null;
-  const haRaw = info.extra?.HA?.[0] ?? haFromSgf?.[1];
-  const handicap = haRaw !== void 0 ? Number(haRaw) : 0;
-  const isHandicap = Number.isFinite(handicap) && handicap >= 2;
-  const prevRules = info.rules.trim().toLowerCase();
-  const needRules = prevRules !== "chinese";
-  const needKomi = !isHandicap && (info.komi === 0 || prevRules === "japanese" && info.komi === 6.5);
-  if (!needRules && !needKomi) return false;
+  let canonical;
+  try {
+    canonical = normalizeRules(info.rules);
+  } catch {
+    const resolved = resolveGameRules({
+      rawRules: info.ruleResolution?.rawRules ?? info.rules,
+      komi: info.komi,
+      hasExplicitKomi: info.ruleResolution?.hasExplicitKomi ?? true,
+      handicap: info.handicap
+    });
+    canonical = resolved.engineRules;
+  }
+  if (canonical === info.rules) return false;
   game.setInfo({
-    ...needRules ? { rules: "chinese" } : {},
-    ...needKomi ? { komi: 7.5 } : {}
+    rules: canonical,
+    ...info.ruleResolution ? { ruleResolution: info.ruleResolution } : {}
   });
   return true;
 }
@@ -6370,8 +6485,8 @@ var GoRpcHost = class {
     if (!payload || typeof payload.sgf !== "string") return fail2(requestId, "BAD_REQUEST", "sgf \u5FC5\u586B");
     try {
       const next = this.replaceGame(payload.sgf, payload.mode ?? "lenient", "start");
-      if (payload.defaultRules === "chinese") {
-        applyChineseDefaultToGame(this.game, payload.sgf);
+      if (syncCanonicalEngineRules(this.game)) {
+        this.savedRev = this.game.version;
       }
       if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
         let node = this.game.getNode(this.game.getSnapshot().path[0] ?? "");
@@ -6481,6 +6596,24 @@ var GoRpcHost = class {
     }
     if (Object.keys(patch).length === 0) {
       return fail2(requestId, "BAD_REQUEST", "\u6CA1\u6709\u8981\u5E94\u7528\u7684\u68CB\u5C40\u8BBE\u7F6E");
+    }
+    if (payload.manualKomi !== void 0 || this.game.info.ruleResolution) {
+      const prevRes = this.game.info.ruleResolution;
+      const nextRules = patch.rules ?? this.game.info.rules;
+      const lower = nextRules.trim().toLowerCase();
+      const displayRule = patch.rules !== void 0 ? lower === "japanese" ? "japanese" : lower === "tromp-taylor" ? "tromp-taylor" : "chinese" : prevRes?.displayRule ?? (lower === "japanese" ? "japanese" : lower === "tromp-taylor" ? "tromp-taylor" : "chinese");
+      const nextKomi = patch.komi ?? this.game.info.komi;
+      const nextHandicapKind = prevRes?.handicapKind === "sen" && nextKomi !== 0 ? "none" : prevRes?.handicapKind ?? (this.game.info.handicap >= 2 ? "handicap" : "none");
+      const nextResolution = {
+        source: patch.rules !== void 0 ? "ru" : prevRes?.source ?? "ru",
+        displayRule,
+        ...patch.rules === void 0 && prevRes?.rawRules ? { rawRules: prevRes.rawRules } : {},
+        hasExplicitKomi: prevRes?.hasExplicitKomi ?? true,
+        handicapKind: nextHandicapKind,
+        manualKomi: payload.manualKomi ?? prevRes?.manualKomi,
+        ...prevRes?.warnings ? { warnings: prevRes.warnings } : {}
+      };
+      patch.ruleResolution = nextResolution;
     }
     this.live?.cancelAnalysis();
     this.game.setInfo(patch);
@@ -6616,11 +6749,8 @@ var GoRpcHost = class {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash2("sha256").update(loaded.sgf, "utf8").digest("hex");
       const next = this.replaceGameLocked(loaded.sgf, "lenient", payload.restore ?? "start");
-      const rulesBefore = this.game.info.rules;
-      const canonicalRules = normalizeRules(rulesBefore);
-      if (canonicalRules !== rulesBefore) this.game.setInfo({ rules: canonicalRules });
-      const base = canonicalRules !== rulesBefore ? this.snapshotPayload() : next;
-      const normalized = loaded.entry.source === "import" && applyChineseDefaultToGame(this.game, loaded.sgf) ? this.snapshotPayload() : base;
+      const changed = syncCanonicalEngineRules(this.game);
+      const normalized = changed ? this.snapshotPayload() : next;
       this.savedRev = this.game.version;
       this.emit("snapshot", normalized);
       const result = { ...normalized, stamp: normalized.stamp, entry: loaded.entry, sgfHash };
@@ -6678,7 +6808,8 @@ var GoRpcHost = class {
       let sgf = adapted.sgf;
       try {
         const tempGame = Game.fromSgf(sgf, { mode: "lenient" });
-        if (applyChineseDefaultToGame(tempGame, sgf)) sgf = tempGame.toSgf();
+        syncCanonicalEngineRules(tempGame);
+        sgf = tempGame.toSgf();
       } catch {
       }
       const entry = await this.library.save({ name: (payload.name ?? "").trim() || adapted.title, sgf, source: "import" });

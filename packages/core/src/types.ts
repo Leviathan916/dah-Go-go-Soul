@@ -35,6 +35,27 @@ export interface GoRules {
 
 export const DEFAULT_GO_RULES: GoRules = { scoring: 'area', ko: 'positional', suicide: false, komi: 7.5 };
 
+export type RuleResolutionSource = 'ru' | 'km' | 'handicap' | 'sen' | 'fallback';
+export type DisplayRuleId = 'chinese' | 'japanese' | 'korean' | 'tromp-taylor';
+export type HandicapKind = 'none' | 'sen' | 'handicap';
+
+export interface RuleResolution {
+  /** 规则判定依据：ru=明确RU, km=无RU按KM推断, handicap=让子局, sen=让先局, fallback=无法判断回退 */
+  source: RuleResolutionSource;
+  /** 展示用规则（区分 japanese 与 korean，底层引擎规则在 GameInfo.rules） */
+  displayRule: DisplayRuleId;
+  /** 原始 SGF 的 RU 字段（若存在） */
+  rawRules?: string;
+  /** 原始 SGF 是否包含有效 KM */
+  hasExplicitKomi: boolean;
+  /** 让子类型：none=分先/摆谱, sen=让先(无HA且KM=0且黑先), handicap=让子(HA>=2) */
+  handicapKind: HandicapKind;
+  /** 用户是否已在工作台手动覆盖贴目 */
+  manualKomi?: boolean;
+  /** 自动识别与让子校验告警 */
+  warnings?: string[];
+}
+
 export interface GameInfo {
   size: BoardSize;
   komi: number;
@@ -51,6 +72,8 @@ export interface GameInfo {
   name: string;
   /** 未识别的根节点属性，原样往返保存 */
   extra: Record<string, string[]>;
+  /** 规则自动识别与让先/让子元信息（可选，向后兼容） */
+  ruleResolution?: RuleResolution;
 }
 
 export function defaultInfo(partial: Partial<GameInfo> = {}): GameInfo {

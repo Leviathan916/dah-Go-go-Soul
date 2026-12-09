@@ -85,6 +85,21 @@ export function rulesLabel(value: string): string {
   return RULES_OPTIONS.find((option) => option.value === canonical)?.label ?? `未知规则（${value}）`;
 }
 
+export function displayRulesLabel(info: Pick<GameInfo, 'rules' | 'ruleResolution'>): string {
+  if (info.ruleResolution?.displayRule === 'korean') return '韩国规则';
+  return rulesLabel(info.rules);
+}
+
+export function nextKomiOnRuleSwitch(opts: {
+  nextRules: string;
+  currentKomiDraft: string;
+  manualKomi: boolean;
+}): string {
+  if (opts.manualKomi) return opts.currentKomiDraft;
+  const def = defaultKomiForRules(opts.nextRules);
+  return def !== undefined ? formatKomi(def) : opts.currentKomiDraft;
+}
+
 export function defaultKomiForRules(rules: string): number | undefined {
   const canonical = canonicalRule(rules);
   if (canonical === 'chinese') return 7.5;

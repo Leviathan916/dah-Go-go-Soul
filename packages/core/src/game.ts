@@ -389,7 +389,21 @@ export class Game {
   setInfo(patch: Partial<Omit<GameInfo, 'size'>>): void {
     const rulesChanged = (patch.komi !== undefined && patch.komi !== this._info.komi) ||
       (patch.rules !== undefined && patch.rules !== this._info.rules);
-    this._info = { ...this._info, ...patch };
+    const nextInfo: GameInfo = { ...this._info, ...patch };
+    if (patch.ruleResolution === undefined && this._info.ruleResolution) {
+      let nextResolution = { ...this._info.ruleResolution };
+      if (patch.rules !== undefined && patch.rules !== this._info.rules) {
+        const lower = patch.rules.trim().toLowerCase();
+        const displayRule = lower === 'japanese' ? 'japanese' : lower === 'tromp-taylor' ? 'tromp-taylor' : 'chinese';
+        nextResolution = { ...nextResolution, source: 'ru', displayRule };
+        delete nextResolution.rawRules;
+      }
+      if (patch.komi !== undefined && nextResolution.handicapKind === 'sen' && patch.komi !== 0) {
+        nextResolution.handicapKind = 'none';
+      }
+      nextInfo.ruleResolution = nextResolution;
+    }
+    this._info = nextInfo;
     if (rulesChanged) {
       this.evalCache.clear();
       this._analysisRevision++;

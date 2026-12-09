@@ -6,7 +6,7 @@
  */
 import { createHttpTransport } from '@gosoul/dsh-adapter';
 import {
-  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, SETTINGS_PRESETS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, defaultKomiForRules, deriveAnalysisStatus, listBranches, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
+  MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, SETTINGS_PRESETS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, defaultKomiForRules, deriveAnalysisStatus, displayRulesLabel, listBranches, nextKomiOnRuleSwitch, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
   type EvalIdentity, type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type StoredEvaluation, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
@@ -205,6 +205,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const [message, setMessage] = React.useState('');
         const [komiDraft, setKomiDraft] = React.useState('7.5');
         const [rulesDraft, setRulesDraft] = React.useState('chinese');
+        const [manualKomiDraft, setManualKomiDraft] = React.useState(false);
         const [dirty, setDirty] = React.useState(false);
         const [pvIndex, setPvIndex] = React.useState<number | null>(null);
         const [previewPv, setPreviewPv] = React.useState<string[] | null>(null);
@@ -333,6 +334,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               syncSnapEval(s, game.analysisRevision, initEpoch);
               setKomiDraft(String(s.info.komi));
               setRulesDraft(s.info.rules);
+              setManualKomiDraft(Boolean(s.info.ruleResolution?.manualKomi));
               offSnapshot = game.subscribe(() => {
                 const next = game.getSnapshot();
                 const nextEpoch = game.stamp?.docEpoch ?? 0;
@@ -344,6 +346,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 if (!dirtyRef.current) {
                   setKomiDraft(String(next.info.komi));
                   setRulesDraft(next.info.rules);
+                  setManualKomiDraft(Boolean(next.info.ruleResolution?.manualKomi));
                 }
               });
               void rpc.call<EngineStatusView>('engineStatus').then(setEngine).catch(() => {});
@@ -631,21 +634,23 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (res) { setMessage(`已删除「${title}」`); void refreshLibrary(); }
         };
 
-        const applySettings = async (override?: { komi?: number; rules?: string }): Promise<void> => {
+        const applySettings = async (override?: { komi?: number; rules?: string; manualKomi?: boolean }): Promise<void> => {
           const nextKomiRaw = override?.komi !== undefined ? String(override.komi) : komiDraft;
           const nextRules = override?.rules ?? rulesDraft;
+          const nextManualKomi = override?.manualKomi !== undefined ? override.manualKomi : manualKomiDraft;
           const parsed = parseKomi(nextKomiRaw);
           if (!parsed.ok) { setMessage(parsed.error); return; }
           if (!RULES_OPTIONS.some((r) => r.value === nextRules)) { setMessage('不支持的规则'); return; }
-          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', { komi: parsed.value, rules: nextRules });
+          const result = await call<{ info?: GameSnapshot['info'] }>('setInfo', { komi: parsed.value, rules: nextRules, manualKomi: nextManualKomi });
           if (result) {
             setKomiDraft(String(parsed.value));
             setRulesDraft(nextRules);
+            setManualKomiDraft(nextManualKomi);
             setDirty(false);
             setEditingRules(false);
             setReportResult(null);
             resetAnalysisState();
-            setMessage(`已切换为 ${rulesLabel(nextRules)} · 贴 ${parsed.value} 目`);
+            setMessage(`已切换为 ${rulesLabel(nextRules)} · ${nextManualKomi ? '自定义贴目' : '贴'} ${parsed.value} 目`);
             void call('requestAnalysis', { nodeId: snap?.currentId, reason: 'settings', mode });
           }
         };
@@ -846,12 +851,22 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           const totalMoves = Math.max(0, snap.line.length - 1);
           const endedByTwoPasses = snap.line.length >= 2 && snap.line.slice(-2).every((entry) => entry.move !== null && entry.move.point === null);
           const resultText = matchMeta.result || (endedByTwoPasses ? '终局（连续虚着）' : formatSgfResult(snap.info.result || snap.info.extra?.RE?.[0], totalMoves));
-          const isChineseStd = snap.info.rules.trim().toLowerCase() === 'chinese' && snap.info.komi === 7.5;
+          const ruleTitle = displayRulesLabel(snap.info);
+          const resolution = snap.info.ruleResolution;
+          const isChineseStd = ruleTitle === '中国规则（2002）' && snap.info.komi === 7.5 && snap.info.handicap < 2 && resolution?.handicapKind !== 'sen' && !resolution?.manualKomi;
+          const handicapOrSen = snap.info.handicap >= 2
+            ? `让 ${snap.info.handicap} 子 · ${snap.nextPlayer === 'W' ? '白先' : '黑先'}`
+            : (resolution?.handicapKind === 'sen' ? '让先' : '');
+          const komiText = resolution?.manualKomi
+            ? `自定义贴目 · ${snap.info.komi} 目`
+            : (isChineseStd ? `贴 ${snap.info.komi} 目（3¾ 子）` : `贴 ${snap.info.komi} 目`);
           const metaSub = [
-            rulesLabel(snap.info.rules),
-            isChineseStd ? `贴 ${snap.info.komi} 目（3¾ 子）` : `贴 ${snap.info.komi} 目`,
+            ruleTitle,
+            handicapOrSen,
+            komiText,
             snap.info.date ? snap.info.date.trim() : '',
           ].filter(Boolean).join(' · ');
+          const ruleWarnings = resolution?.warnings ?? [];
           const matchHeader = h('div', { style: { ...glassCard, display: 'flex', flexDirection: 'column', gap: 6, padding: '7px 10px', fontSize: 12 } },
             h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8 } },
               h('div', { style: { minWidth: 0 } },
@@ -911,22 +926,37 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                     },
                   }, '确定'))
               : null,
+            ruleWarnings.length > 0
+              ? h('div', { style: { fontSize: 10, color: '#fde68a', textAlign: 'center', opacity: 0.9 } }, ruleWarnings.join('；'))
+              : null,
             editingRules
               ? h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', paddingTop: 4, borderTop: THEME_TOKENS.borderSubtle } },
                   ...SETTINGS_PRESETS.map((preset) => {
-                    const active = snap.info.rules.trim().toLowerCase() === preset.rules && snap.info.komi === preset.komi;
+                    const active = snap.info.rules.trim().toLowerCase() === preset.rules && snap.info.komi === preset.komi && !resolution?.manualKomi;
                     return h('button', {
                       key: preset.id,
                       type: 'button',
                       style: { ...(active ? primaryButton : miniButton), minHeight: 28, padding: '0 9px', fontSize: 11 },
-                      onClick: () => void applySettings({ komi: preset.komi, rules: preset.rules }),
+                      onClick: () => void applySettings({ komi: preset.komi, rules: preset.rules, manualKomi: false }),
                     }, preset.label);
                   }),
+                  h('input', {
+                    value: komiDraft,
+                    inputMode: 'decimal',
+                    'aria-label': '自定义贴目',
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setKomiDraft(e.target.value); setManualKomiDraft(true); setDirty(true); },
+                    style: { width: 58, minHeight: 28, borderRadius: 6, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.55)', color: 'inherit', textAlign: 'center', fontSize: 11 },
+                  }),
+                  h('button', {
+                    type: 'button',
+                    style: { ...primaryButton, minHeight: 28, padding: '0 9px', fontSize: 11 },
+                    onClick: () => void applySettings({ manualKomi: true }),
+                  }, '应用贴目'),
                   h('button', {
                     type: 'button',
                     style: { ...miniButton, minHeight: 28, padding: '0 9px', fontSize: 11, marginLeft: 'auto' },
                     onClick: () => { setEditingRules(false); setPage('mine'); },
-                  }, '自定义贴目…'))
+                  }, '全部设置…'))
               : null);
 
           return h('div', {
@@ -1114,25 +1144,30 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
           if (page === 'mine') {
             return h(MinePage, {
-              React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, dirty,
+              React, h, engine, deploy, deployBusy, uiMode, komiDraft, rulesDraft, manualKomi: manualKomiDraft, dirty,
               onLlmCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
-              onKomiChange: (v) => { setKomiDraft(v); setDirty(true); },
+              onKomiChange: (v) => { setKomiDraft(v); setManualKomiDraft(true); setDirty(true); },
               onRulesChange: (v) => {
                 setRulesDraft(v);
-                const nextDefault = defaultKomiForRules(v);
-                const curKomi = Number(komiDraft);
-                if (nextDefault !== undefined && (komiDraft.trim() === '' || curKomi === 0 || curKomi === 6.5 || curKomi === 7.5)) {
-                  setKomiDraft(String(nextDefault));
-                }
+                setKomiDraft(nextKomiOnRuleSwitch({ nextRules: v, currentKomiDraft: komiDraft, manualKomi: manualKomiDraft }));
                 setDirty(true);
               },
               onPresetSelect: (preset) => {
                 setKomiDraft(String(preset.komi));
                 setRulesDraft(preset.rules);
+                setManualKomiDraft(false);
                 setDirty(true);
               },
               onApplyRules: () => void applySettings(),
-              onResetRules: () => { if (snap) { setKomiDraft(String(snap.info.komi)); setRulesDraft(snap.info.rules); } setDirty(false); setMessage(''); },
+              onResetRules: () => {
+                if (snap) {
+                  setKomiDraft(String(snap.info.komi));
+                  setRulesDraft(snap.info.rules);
+                  setManualKomiDraft(Boolean(snap.info.ruleResolution?.manualKomi));
+                }
+                setDirty(false);
+                setMessage('');
+              },
               onEngineAction: engineAction,
               onDeployInstall: () => void installDeploy(),
               onRefreshDeploy: () => void refreshDeploy(),
