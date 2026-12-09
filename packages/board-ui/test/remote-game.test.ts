@@ -10,10 +10,11 @@ const sgf = (n: number): string => '(;GM[1]SZ[19]KM[7.5]RU[Chinese]' +
 class FakeRpc implements RemoteRpc {
   calls: Array<{ type: string; payload: unknown }> = [];
   private readonly listeners = new Set<(event: RemoteRpcEvent) => void>();
-  constructor(private snapshot: GameSnapshot) {}
+  constructor(private snapshot: GameSnapshot, private navigateSnapshot?: GameSnapshot) {}
   async call<T>(type: string, payload?: unknown): Promise<T> {
     this.calls.push({ type, payload });
     if (type === 'sync') return { snapshot: this.snapshot } as T;
+    if (type === 'navigate' && this.navigateSnapshot) return { snapshot: this.navigateSnapshot } as T;
     return {} as T;
   }
   subscribe(listener: (event: RemoteRpcEvent) => void): () => void {
@@ -62,4 +63,20 @@ test('RemoteGame: snapshot cache, events, navigation and play all go through RPC
   const before = notified;
   rpc.emit({ seq: 2, type: 'snapshot', payload: { snapshot: source.getSnapshot() }, analysisRevision: 0 });
   assert.equal(notified, before, 'dispose unsubscribes from snapshot events');
+});
+
+test('RemoteGame: navigateTo applies the authoritative response snapshot', async () => {
+  const source = Game.fromSgf(sgf(5));
+  const target = Game.fromSgf(sgf(4));
+  target.goToMove(4);
+  const rpc = new FakeRpc(source.getSnapshot(), target.getSnapshot());
+  const remote = await RemoteGame.connect(rpc);
+  let notified = 0;
+  remote.subscribe(() => { notified++; });
+  const ok = await remote.navigateTo(target.getSnapshot().currentId);
+  assert.equal(ok, true);
+  assert.equal(remote.getSnapshot().moveNumber, 4);
+  assert.equal(rpc.calls.at(-1)?.type, 'navigate');
+  assert.equal(notified, 1);
+  remote.dispose();
 });

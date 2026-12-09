@@ -396,20 +396,28 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
         };
 
-        const navigate = (kind: 'prev' | 'next' | 'start' | 'end'): void => {
+        const navigate = async (kind: 'prev' | 'next' | 'start' | 'end'): Promise<void> => {
           const game = gameRef.current;
-          if (!game) return;
-          if (kind === 'prev') game.prev();
-          else if (kind === 'next') game.next();
-          else if (kind === 'start') game.goToStart();
-          else game.goToEnd();
+          if (!game || !snap) return;
+          const target = kind === 'prev'
+            ? (snap.path.length >= 2 ? snap.path[snap.path.length - 2] : undefined)
+            : kind === 'start'
+              ? snap.path[0]
+              : kind === 'end'
+                ? snap.line[snap.line.length - 1]?.id
+                : snap.variations[0]?.id;
+          if (!target) return;
+          const ok = await game.navigateTo(target);
+          if (!ok) setMessage('翻谱失败，请重试');
         };
 
-        const jumpToTurn = (turn: number): void => {
+        const jumpToTurn = async (turn: number): Promise<void> => {
           const game = gameRef.current;
           if (!game || !snap) return;
           const entry = snap.line[turn];
-          if (entry) { game.selectNode(entry.id); setMessage(`已跳转到第 ${turn} 手`); }
+          if (!entry) { setMessage(`没有第 ${turn} 手可跳转`); return; }
+          const ok = await game.navigateTo(entry.id);
+          setMessage(ok ? `已跳转到第 ${turn} 手` : `跳转到第 ${turn} 手失败`);
         };
 
         React.useEffect(() => {
@@ -1012,7 +1020,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.85, flexShrink: 0 } }, '全局'),
                   h('input', {
                     type: 'range', min: 0, max: totalMoves, value: snap.moveNumber, disabled: totalMoves === 0,
-                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => jumpToTurn(Number(e.target.value)),
+                    onChange: (e: React.ChangeEvent<HTMLInputElement>) => void jumpToTurn(Number(e.target.value)),
                     style: { flex: 1, minWidth: 70, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
                   }),
                   (() => {

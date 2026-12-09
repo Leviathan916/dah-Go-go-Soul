@@ -96,6 +96,30 @@ export class RemoteGame {
     return true;
   }
 
+  /**
+   * 导航并采用宿主返回的快照。
+   * selectNode 是 fire-and-forget：快照事件若因版本栅栏/乱序被丢弃，界面会停在旧手数。
+   * 这里用 navigate 的权威响应直接落快照，保证棋盘和手数同步。
+   */
+  async navigateTo(nodeId: string): Promise<boolean> {
+    try {
+      const payload = await this.rpc.call<{
+        snapshot?: GameSnapshot;
+        analysisRevision?: number;
+        stamp?: RemoteSnapshotStamp;
+      }>('navigate', { nodeId });
+      if (!payload?.snapshot) return false;
+      this.snapshotState = payload.snapshot;
+      if (typeof payload.analysisRevision === 'number') this.revisionState = payload.analysisRevision;
+      if (payload.stamp) this.stampState = payload.stamp;
+      this.notify();
+      return true;
+    } catch (error) {
+      this.options.onError?.(error);
+      return false;
+    }
+  }
+
   next(variation = 0): boolean {
     const child = this.snapshotState.variations[variation];
     if (!child) return false;
