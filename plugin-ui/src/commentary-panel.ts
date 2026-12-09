@@ -164,10 +164,12 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
 
   const renderEvidence = (item: ExplainResult): any => {
     const ev = item.task.evidence;
-    const cand = item.result?.recommendedMove
-      ? ev.candidates.find((c) => c.gtp === item.result!.recommendedMove)
-      : ev.candidates[0];
-    const pv = pvMode === 'ai' ? (cand?.pv ?? []) : [];
+    const recommended = item.result?.recommendedMove ?? ev.recommendedMoveGtp ?? undefined;
+    const cand = (recommended ? ev.candidates.find((c) => c.gtp === recommended) : undefined) ?? ev.candidates[0];
+    // 证据里的候选 PV 偶尔为空（引擎/补算截断）；先回退到 before 快照，再至少画推荐着法。
+    const beforeCand = (recommended ? ev.before?.candidates.find((c) => c.gtp === recommended) : undefined) ?? ev.before?.candidates[0];
+    const fallbackPv = cand?.pv?.length ? cand.pv : beforeCand?.pv?.length ? beforeCand.pv : recommended ? [recommended] : [];
+    const pv = pvMode === 'ai' ? fallbackPv : [];
     return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 11, opacity: 0.8 } },
         h('span', null, `第 ${ev.moveNumber} 手 · ${ev.player === 'B' ? '黑' : '白'} ${ev.actualMoveGtp}`),
@@ -186,7 +188,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
         h('button', { type: 'button', style: miniButton, onClick: () => onJumpToTurn(ev.moveNumber) }, '跳到这手'),
         h('button', { type: 'button', style: miniButton, onClick: () => { const next = pvMode === 'actual' ? 'ai' : 'actual'; setPvMode(next); props.onPreviewPv?.(next === 'ai' ? (cand?.pv ?? null) : null); } }, pvMode === 'ai' ? '看实战' : '看 AI 变化'),
-        pvMode === 'ai' ? h('span', { style: { fontSize: 11, opacity: 0.8 } }, pv.length ? pv.join(' → ') : '无 PV') : null,
+        pvMode === 'ai' ? h('span', { style: { fontSize: 11, opacity: 0.8 } }, pv.length ? pv.join(' → ') : '当前证据没有 PV') : null,
         h('button', { type: 'button', style: primaryButton, onClick: () => void apply() }, '写入变化树')));
   };
 
