@@ -61,7 +61,8 @@ komi: 7.5
 initialSgf: ''
 ```
 
-- 规则只接受能精确映射到 KataGo 的 `chinese / japanese / tromp-taylor`；其它规则显式报错，不静默回退。
+- 规则支持 `chinese / japanese / tromp-taylor`；导入 SGF 时按 `RU/HA/AB/PL/KM` 自动识别，韩国规则底层映射 `japanese` 并保留展示/导出。
+- 支持让先、让子、自定义贴目；详见 [rules-auto-detect.md](rules-auto-detect.md)。
 - 默认中国规则按《中国围棋竞赛规则（2002 年版）》：贴 3¾ 子（7.5 目）、数子法、双方活棋之间的空点各半、禁止全局同形再现。详见 [chinese-rules-2002.md](chinese-rules-2002.md)。
 - 分析结果统一为**黑方视角**：`winrate` 是黑胜率，`scoreLead > 0` 表示黑领先。
 
