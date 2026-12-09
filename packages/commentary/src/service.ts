@@ -15,6 +15,11 @@ export interface BuildTaskOptions {
   fillMissing?: boolean;
   phase?: CommentaryPhase;
   requireOwnership?: boolean;
+  scoreLoss?: number;
+  winrateLoss?: number;
+  reliable?: boolean;
+  /** 报告已判定的六档 */
+  tier?: import('@gosoul/evaluator').MoveQualityTier;
 }
 
 export interface BuiltCommentaryTask {
@@ -60,7 +65,14 @@ export class CommentaryEngine {
       minVisits: options.minVisits ?? 10,
       evalCache: this.game.evalCache,
     };
-    const issue = classifyMoveIssue({ evidence, ...(options.phase ? { phase: options.phase } : {}) });
+    const issue = classifyMoveIssue({
+      evidence,
+      ...(options.phase ? { phase: options.phase } : {}),
+      ...(options.scoreLoss !== undefined ? { scoreLoss: options.scoreLoss } : {}),
+      ...(options.winrateLoss !== undefined ? { winrateLoss: options.winrateLoss } : {}),
+      ...(options.reliable !== undefined ? { reliable: options.reliable } : {}),
+      ...(options.tier !== undefined ? { tier: options.tier } : {}),
+    });
     const strategic = analyzeStrategicContext(evidence);
     const task = buildCommentaryTask(evidence, issue, strategic);
     return { task, evidence, validation: validateTask(task, expectation) };

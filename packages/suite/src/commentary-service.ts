@@ -26,6 +26,10 @@ export interface CommentaryExplainPayload {
   fillMissing?: boolean;
   minVisits?: number;
   depth?: CommentaryDepth;
+  scoreLoss?: number;
+  winrateLoss?: number;
+  reliable?: boolean;
+  tier?: import('@gosoul/evaluator').MoveQualityTier;
 }
 
 export interface CommentaryExplainResult {
@@ -252,6 +256,10 @@ export class CommentaryService {
       ...(payload.docEpoch !== undefined ? { docEpoch: payload.docEpoch } : {}),
       fillMissing: payload.fillMissing ?? true,
       ...(payload.minVisits !== undefined ? { minVisits: payload.minVisits } : {}),
+      ...(payload.scoreLoss !== undefined ? { scoreLoss: payload.scoreLoss } : {}),
+      ...(payload.winrateLoss !== undefined ? { winrateLoss: payload.winrateLoss } : {}),
+      ...(payload.reliable !== undefined ? { reliable: payload.reliable } : {}),
+      ...(payload.tier !== undefined ? { tier: payload.tier } : {}),
     });
 
     const depth = payload.depth ?? 'amateur_dan';
@@ -306,7 +314,15 @@ export class CommentaryService {
     const moves: CommentaryExplainResult[] = [];
     for (const t of timeline) {
       try {
-        moves.push(await this.explainMove({ nodeId: t.nodeId, ...(payload.docEpoch !== undefined ? { docEpoch: payload.docEpoch } : {}), fillMissing: true }));
+        moves.push(await this.explainMove({
+          nodeId: t.nodeId,
+          ...(payload.docEpoch !== undefined ? { docEpoch: payload.docEpoch } : {}),
+          fillMissing: true,
+          scoreLoss: t.scoreLoss,
+          winrateLoss: t.winrateLoss,
+          reliable: t.tier !== 'uncertain',
+          tier: t.tier,
+        }));
       } catch { /* 单点失败不影响整盘 */ }
     }
     return { moves };

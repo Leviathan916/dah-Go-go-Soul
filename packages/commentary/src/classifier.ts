@@ -14,6 +14,8 @@ export interface MoveIssueInput {
   scoreLoss?: number;
   winrateLoss?: number;
   reliable?: boolean;
+  /** 报告已判定的六档；传入时保留报告结论，避免用本地阈值重新降级 */
+  tier?: MoveQualityTier;
   phase?: CommentaryPhase;
   minVisits?: number;
 }
@@ -89,9 +91,11 @@ export function classifyMoveIssue(input: MoveIssueInput): MoveIssueResult {
     ? { scoreLoss: input.scoreLoss, winrateLoss: input.winrateLoss, reliable: input.reliable ?? true }
     : computeEvidenceLoss(evidence);
 
-  const tier = loss.reliable
-    ? classifyMoveQuality({ scoreLoss: loss.scoreLoss, winrateLoss: loss.winrateLoss, reliable: true })
-    : 'unknown' as const;
+  const tier = !loss.reliable
+    ? 'unknown' as const
+    : input.tier && input.tier !== 'uncertain'
+      ? input.tier
+      : classifyMoveQuality({ scoreLoss: loss.scoreLoss, winrateLoss: loss.winrateLoss, reliable: true });
   const severity = tier === 'unknown' ? 'INFO' : tierSeverity(tier);
   const phase = phaseOf(evidence.moveNumber, input.phase);
   const limitations = [...evidence.limitations];

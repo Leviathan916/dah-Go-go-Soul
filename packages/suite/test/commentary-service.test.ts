@@ -149,6 +149,8 @@ test('CommentaryService: explainGame excludes uncertain/normal/needsAllowMoves, 
   const res = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
   assert.equal(res.moves.length, 2, '只包含 mistake/blunder，绝不包含 normal/uncertain');
   assert.equal(res.moves[0]!.task.evidence.moveNumber, 4, '按 winrateLoss 降序：第 4 手（0.24）排在第 3 手（0.09）之前');
+  assert.equal(res.moves[0]!.task.severity, 'BLUNDER', '即使实战手不在 Top-N 候选中，也保留 report 的 BLUNDER 严重度而非降级成 INFO');
+  assert.equal(res.moves[1]!.task.severity, 'MISTAKE');
   assert.equal(res.moves[1]!.task.evidence.moveNumber, 3);
   assert.ok(analyzeCalls > 0, 'explainGame 对缺失评估的问题手触发了补算');
   assert.ok(res.moves[0]!.task.evidence.candidates.length > 0, '补算后具备真实候选与 PV');

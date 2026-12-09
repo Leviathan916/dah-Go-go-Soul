@@ -231,3 +231,14 @@ test('board svg: dimCandidates applies opacity to candidate layer only when expl
   const dimSvg = renderBoardSvg(state({ candidates: cands, dimCandidates: true }));
   assert.match(dimSvg, /<g class="gb-layer-cand" opacity="0\.45">/);
 });
+
+test('board svg: hides candidate circles while pvIndex or previewPv is active to avoid overlap', () => {
+  const cands = [cand(3, 3, 120, 1.2, 0.54, [{ x: 3, y: 3 }, { x: 4, y: 4 }])];
+  const withPvIndex = renderBoardSvg(state({ candidates: cands, pvIndex: 0 }));
+  assert.doesNotMatch(withPvIndex, /class="gb-cand"/);
+  assert.match(withPvIndex, /class="gb-pvstone/);
+
+  const withPreviewPv = renderBoardSvg(state({ candidates: cands, previewPv: [{ point: { x: 3, y: 3 }, color: 'B', n: 1 }] }));
+  assert.doesNotMatch(withPreviewPv, /class="gb-cand"/);
+  assert.match(withPreviewPv, /class="gb-pvstone/);
+});

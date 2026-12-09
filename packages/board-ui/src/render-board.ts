@@ -175,6 +175,6 @@ export function renderBoardSvg(s: BoardViewState): string {
     `<rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/>` +
     `<path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g>` +
     `<g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g>` +
-    `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ''}>${candidateShapes(s)}</g>` +
+    `<g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ''}>${(!s.previewPv?.length && (s.pvIndex === null || s.pvIndex === undefined)) ? candidateShapes(s) : ''}</g>` +
     `<g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== undefined ? renderPvOverlay(s, s.pvIndex) : ''}</g></svg>`;
 }
