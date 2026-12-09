@@ -41,12 +41,6 @@ export interface CommentaryGamePayload {
   maxKeyMoves?: number;
 }
 
-export interface CommentaryGameResult {
-  moves: CommentaryExplainResult[];
-  /** 报告覆盖度：说明为什么可能没有/很少问题手 */
-  coverage: { total: number; evaluated: number };
-}
-
 export interface CommentaryFollowUpPayload {
   nodeId: string;
   analysisRevision: number;
@@ -298,25 +292,24 @@ export class CommentaryService {
     }
   }
 
-  async explainGame(payload: CommentaryGamePayload = {}): Promise<CommentaryGameResult> {
+  async explainGame(payload: CommentaryGamePayload = {}): Promise<{ moves: CommentaryExplainResult[] }> {
     if (!payload.report) throw new CommentaryServiceError('REPORT_REQUIRED', 'explainGame 需要 EvaluationReport');
     const all = payload.report.timeline.filter((t) => t.color === 'B' || t.color === 'W');
-    // 只讲真正的问题手；needsAllowMoves 是「缺少同根评估」的补算标记，不是棋力问题，不能混入筛选。
     const problematic = all
       .filter((t) => t.tier === 'blunder' || t.tier === 'mistake' || t.tier === 'inaccuracy')
-      .sort((a, b) => (b.winrateLoss - a.winrateLoss) || (b.scoreLoss - a.scoreLoss));
+      .sort((a, b) => {
+        const wrDiff = b.winrateLoss - a.winrateLoss;
+        return Math.abs(wrDiff) > 1e-6 ? wrDiff : b.scoreLoss - a.scoreLoss;
+      });
+    // 严格只选 KataGo 判定的问题手（恶手 / 俗手 / 疑问手），绝不把 uncertain/INFO 混入；无问题手时返回空列表。
     const timeline = problematic.slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
     const moves: CommentaryExplainResult[] = [];
     for (const t of timeline) {
       try {
-        // 整盘问题手必须能给出真实 before/after，否则 UI 不能显示 PV；宁可慢一点，也不要伪造。
         moves.push(await this.explainMove({ nodeId: t.nodeId, ...(payload.docEpoch !== undefined ? { docEpoch: payload.docEpoch } : {}), fillMissing: true }));
       } catch { /* 单点失败不影响整盘 */ }
     }
-    return {
-      moves,
-      coverage: { total: all.length, evaluated: all.filter((t) => t.tier !== 'uncertain').length },
-    };
+    return { moves };
   }
 
   async followUp(payload: CommentaryFollowUpPayload): Promise<{ answer: string; task: CommentaryTask }> {

@@ -122,35 +122,44 @@ test('RPC: followUp / explainGame / applyPv branches are reachable', async () =>
   } finally { host.close(); await engine.stop(); }
 });
 
-test('CommentaryService: explainGame only selects real problem moves, by winrateLoss', async () => {
-  const game = Game.fromSgf('(;GM[1]FF[4]SZ[19]KM[7.5]RU[chinese];B[qd];W[dd];B[pq];W[dp];B[qq])');
+test('CommentaryService: explainGame excludes uncertain/normal/needsAllowMoves, sorts by winrateLoss, and fills missing evidence', async () => {
+  const game = Game.fromSgf('(;GM[1]FF[4]SZ[19]KM[7.5]RU[chinese];B[qd];W[dd];B[pq];W[dp])');
   const line = game.lineThrough();
-  const engine = { analyze: async () => makeEval(0, 'R16') } as unknown as AnalysisEngine;
+  // 只缓存第 0 手与第 1 手，故意不缓存第 2/3/4 手，验证 fillMissing: true 会按需补算问题手
+  game.evalCache.set(line[0]!.id, makeEval(0, 'R16'));
+  let analyzeCalls = 0;
+  const engine = {
+    analyze: async () => {
+      analyzeCalls++;
+      return makeEval(2, 'D4');
+    },
+  } as unknown as AnalysisEngine;
   const service = new CommentaryService(game, engine, () => null);
+
   const report = {
     gameId: 'g', boardSize: { w: 19, h: 19 }, rules: 'chinese', komi: 7.5,
     timeline: [
-      { nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'inaccuracy', scoreLoss: 99, winrateLoss: 0.05 },
-      { nodeId: line[2]!.id, turn: 2, color: 'W', tier: 'mistake', scoreLoss: 1, winrateLoss: 0.4 },
-      { nodeId: line[3]!.id, turn: 3, color: 'B', tier: 'blunder', scoreLoss: 2, winrateLoss: 0.2 },
-      { nodeId: line[4]!.id, turn: 4, color: 'W', tier: 'good', scoreLoss: 0, winrateLoss: 0 },
-      { nodeId: line[5]!.id, turn: 5, color: 'B', tier: 'uncertain', scoreLoss: 0, winrateLoss: 0, needsAllowMoves: true },
+      { nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'normal', scoreLoss: 1.0, winrateLoss: 0.02, needsAllowMoves: false },
+      { nodeId: line[2]!.id, turn: 2, color: 'W', tier: 'uncertain', scoreLoss: 0, winrateLoss: 0, needsAllowMoves: true },
+      { nodeId: line[3]!.id, turn: 3, color: 'B', tier: 'mistake', scoreLoss: 6.5, winrateLoss: 0.09, needsAllowMoves: false },
+      { nodeId: line[4]!.id, turn: 4, color: 'W', tier: 'blunder', scoreLoss: 5.0, winrateLoss: 0.24, needsAllowMoves: false },
     ],
   };
-  const result = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
-  assert.equal(result.moves.length, 3, 'only inaccuracy/mistake/blunder');
-  assert.equal(result.moves[0]!.task.evidence.moveNumber, 2, 'highest winrateLoss first');
-  assert.equal(result.moves[1]!.task.evidence.moveNumber, 3);
-  assert.equal(result.moves[2]!.task.evidence.moveNumber, 1);
-  assert.equal(result.coverage.total, 5);
-});
 
-test('CommentaryService: explainGame does not fall back to non-problem moves', async () => {
-  const { line, service } = setup();
-  const report = {
+  const res = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
+  assert.equal(res.moves.length, 2, '只包含 mistake/blunder，绝不包含 normal/uncertain');
+  assert.equal(res.moves[0]!.task.evidence.moveNumber, 4, '按 winrateLoss 降序：第 4 手（0.24）排在第 3 手（0.09）之前');
+  assert.equal(res.moves[1]!.task.evidence.moveNumber, 3);
+  assert.ok(analyzeCalls > 0, 'explainGame 对缺失评估的问题手触发了补算');
+  assert.ok(res.moves[0]!.task.evidence.candidates.length > 0, '补算后具备真实候选与 PV');
+
+  const noIssueReport = {
     gameId: 'g', boardSize: { w: 19, h: 19 }, rules: 'chinese', komi: 7.5,
-    timeline: [{ nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'good', scoreLoss: 9, winrateLoss: 0.1 }],
+    timeline: [
+      { nodeId: line[1]!.id, turn: 1, color: 'B', tier: 'best', scoreLoss: 0, winrateLoss: 0, needsAllowMoves: false },
+      { nodeId: line[2]!.id, turn: 2, color: 'W', tier: 'uncertain', scoreLoss: 0, winrateLoss: 0, needsAllowMoves: true },
+    ],
   };
-  const result = await service.explainGame({ report: report as never, maxKeyMoves: 8 });
-  assert.equal(result.moves.length, 0);
+  const emptyRes = await service.explainGame({ report: noIssueReport as never, maxKeyMoves: 8 });
+  assert.equal(emptyRes.moves.length, 0, '无有效问题手时不退化为普通手/uncertain');
 });

@@ -224,11 +224,10 @@ test('kifu: feedback is withheld until a guess and tracks the last result', () =
   assert.equal(session.stats.attempts, 0);
 });
 
-test('candidates: stale dimCandidates renders candidates with reduced opacity', () => {
-  const cands = [
-    { move: { x: 3, y: 5 }, gtp: 'D4', order: 0, visits: 100, winrate: 0.55, scoreLead: 1, prior: 0.3, pv: [] },
-  ];
-  const svg = renderBoardSvg(state({ candidates: cands, dimCandidates: true }));
-  assert.match(svg, /gb-layer-cand" opacity="0.35"/);
-  assert.equal(count(svg, /data-cand="/g), 1);
+test('board svg: dimCandidates applies opacity to candidate layer only when explicitly requested', () => {
+  const cands = [cand(3, 3, 120, 1.2, 0.54, [{ x: 3, y: 3 }])];
+  const freshSvg = renderBoardSvg(state({ candidates: cands }));
+  assert.match(freshSvg, /<g class="gb-layer-cand">/);
+  const dimSvg = renderBoardSvg(state({ candidates: cands, dimCandidates: true }));
+  assert.match(dimSvg, /<g class="gb-layer-cand" opacity="0\.45">/);
 });

@@ -8056,7 +8056,10 @@ var CommentaryService = class {
   async explainGame(payload = {}) {
     if (!payload.report) throw new CommentaryServiceError("REPORT_REQUIRED", "explainGame \u9700\u8981 EvaluationReport");
     const all = payload.report.timeline.filter((t) => t.color === "B" || t.color === "W");
-    const problematic = all.filter((t) => t.tier === "blunder" || t.tier === "mistake" || t.tier === "inaccuracy").sort((a, b) => b.winrateLoss - a.winrateLoss || b.scoreLoss - a.scoreLoss);
+    const problematic = all.filter((t) => t.tier === "blunder" || t.tier === "mistake" || t.tier === "inaccuracy").sort((a, b) => {
+      const wrDiff = b.winrateLoss - a.winrateLoss;
+      return Math.abs(wrDiff) > 1e-6 ? wrDiff : b.scoreLoss - a.scoreLoss;
+    });
     const timeline = problematic.slice(0, Math.max(1, Math.min(20, payload.maxKeyMoves ?? 8)));
     const moves = [];
     for (const t of timeline) {
@@ -8065,10 +8068,7 @@ var CommentaryService = class {
       } catch {
       }
     }
-    return {
-      moves,
-      coverage: { total: all.length, evaluated: all.filter((t) => t.tier !== "uncertain").length }
-    };
+    return { moves };
   }
   async followUp(payload) {
     this.checkEpoch(payload.docEpoch);
@@ -8341,7 +8341,7 @@ function renderBoardSvg(s) {
       hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/><circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
     }
   }
-  return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}\xD7${s.size.h} \u56F4\u68CB\u68CB\u76D8" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient><radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs><rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/><path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g><g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g><g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.35"' : ""}>${candidateShapes(s)}</g><g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== void 0 ? renderPvOverlay(s, s.pvIndex) : ""}</g></svg>`;
+  return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}\xD7${s.size.h} \u56F4\u68CB\u68CB\u76D8" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient><radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs><rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/><path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g><g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g><g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ""}>${candidateShapes(s)}</g><g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== void 0 ? renderPvOverlay(s, s.pvIndex) : ""}</g></svg>`;
 }
 
 // packages/board-ui/src/render-chart.ts
