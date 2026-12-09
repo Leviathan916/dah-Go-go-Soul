@@ -242,3 +242,15 @@ test('board svg: hides candidate circles while pvIndex or previewPv is active to
   assert.doesNotMatch(withPreviewPv, /class="gb-cand"/);
   assert.match(withPreviewPv, /class="gb-pvstone/);
 });
+
+test('board svg: hides main-game move numbers and quality ring while PV is active, restores when cancelled', () => {
+  const cands = [cand(3, 3, 120, 1.2, 0.54, [{ x: 3, y: 3 }, { x: 4, y: 5 }])];
+  const normal = renderBoardSvg(state({ candidates: cands, showMoveNumbers: 'last', qualityColor: '#eab308' }));
+  assert.match(normal, />2<\/text>/, '常态显示实战手数 2');
+  assert.match(normal, /class="gb-quality"/, '常态显示质量圈');
+
+  const withPv = renderBoardSvg(state({ candidates: cands, showMoveNumbers: 'last', qualityColor: '#eab308', pvIndex: 0 }));
+  assert.doesNotMatch(withPv.split('<g class="gb-layer-cand"')[0]!, /class="gb-num/, 'PV 预览时棋盘实战石子不显示手数');
+  assert.doesNotMatch(withPv, /class="gb-quality"/, 'PV 预览时隐藏实战质量圈');
+  assert.match(withPv, /class="gb-pvstone/);
+});

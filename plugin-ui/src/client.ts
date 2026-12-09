@@ -911,7 +911,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 style: m === mode ? primaryButton : miniButton,
               }, MODE_LABELS[m])),
               h('span', { style: { flex: 1 } }),
-              h('span', { style: { fontSize: 12, opacity: 0.78 } }, `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`),
+              (() => {
+                const pvLen = previewPv?.length
+                  ? previewPv.length
+                  : (pvIndex !== null && evaluation?.candidates[pvIndex]?.pv.length ? evaluation.candidates[pvIndex]!.pv.length : 0);
+                return h('span', { style: { fontSize: 12, opacity: 0.78 } }, pvLen > 0 ? `变化图 ${pvLen} 手` : `${snap.moveNumber}/${Math.max(0, snap.line.length - 1)} 手 · ${turn}方`);
+              })(),
               isDesktop ? h('span', { style: { fontSize: 10, opacity: 0.52, marginLeft: 4 }, title: '快捷键：左右键翻谱，Home/End 首末手' }, '←/→ 翻谱') : null),
 
             (() => {
@@ -947,7 +952,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                     onChange: (e: React.ChangeEvent<HTMLInputElement>) => jumpToTurn(Number(e.target.value)),
                     style: { flex: 1, minWidth: 70, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
                   }),
-                  h('span', { style: { fontSize: 11, opacity: 0.85, flexShrink: 0, fontVariantNumeric: 'tabular-nums' } }, `第${snap.moveNumber}/${totalMoves}手`),
+                  (() => {
+                    const pvLen = previewPv?.length
+                      ? previewPv.length
+                      : (pvIndex !== null && evaluation?.candidates[pvIndex]?.pv.length ? evaluation.candidates[pvIndex]!.pv.length : 0);
+                    return h('span', { style: { fontSize: 11, opacity: 0.85, flexShrink: 0, fontVariantNumeric: 'tabular-nums' } }, pvLen > 0 ? `变化 ${pvLen} 手` : `第${snap.moveNumber}/${totalMoves}手`);
+                  })(),
                   h('button', {
                     type: 'button', onClick: () => navigate('prev'), disabled: snap.moveNumber <= 0, 'aria-label': '上一手',
                     style: { width: 28, height: 28, borderRadius: 14, border: THEME_TOKENS.border, background: 'rgba(2,6,23,0.45)', color: THEME_TOKENS.accentBright, cursor: 'pointer', flexShrink: 0, fontSize: 15, lineHeight: '26px', padding: 0 },

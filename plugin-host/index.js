@@ -8234,8 +8234,10 @@ var GTP_COLUMNS_UI = "ABCDEFGHJKLMNOPQRSTUVWXYZ";
 
 // packages/board-ui/src/render-board.ts
 var R = CELL * 0.47;
+var isPvActive = (s) => Boolean(s.previewPv?.length) || s.pvIndex !== null && s.pvIndex !== void 0;
 function stoneShapes(s) {
   let out = "";
+  const pvActive = isPvActive(s);
   const maxOrder = Math.max(0, ...s.moveOrder.flat());
   for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
     const st = s.board[y][x];
@@ -8243,7 +8245,7 @@ function stoneShapes(s) {
     const isDead = !!s.deadStones?.[y]?.[x];
     out += `<circle class="gb-stone gb-${st === "B" ? "b" : "w"}${isDead ? " gb-dead" : ""}" cx="${px(x)}" cy="${px(y)}" r="${R}" fill="url(#${s.uid}-${st === "B" ? "b" : "w"})"${isDead ? ' opacity="0.52"' : ""}/>`;
     const n = s.moveOrder[y][x];
-    const show = s.showMoveNumbers === "all" || s.showMoveNumbers === "last" && n > 0 && n > maxOrder - s.lastN;
+    const show = !pvActive && (s.showMoveNumbers === "all" || s.showMoveNumbers === "last" && n > 0 && n > maxOrder - s.lastN);
     if (show && n > 0) out += `<text class="gb-num ${st === "B" ? "on-b" : "on-w"}" x="${px(x)}" y="${px(y)}" style="fill:${st === "B" ? "#fff" : "#111"};font-size:13px;font-weight:600;text-anchor:middle">${n}</text>`;
   }
   return out;
@@ -8259,11 +8261,12 @@ function previewPvShapes(s) {
 }
 function markerShapes(s) {
   let out = "";
+  const pvActive = isPvActive(s);
   const last = s.lastMove?.point;
-  if (last && s.board[last.y]?.[last.x] && s.showMoveNumbers !== "all")
+  if (!pvActive && last && s.board[last.y]?.[last.x] && s.showMoveNumbers !== "all")
     out += `<circle class="gb-last ${s.lastMove.color === "B" ? "on-b" : "on-w"}" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.22}" style="fill:none;stroke:${s.lastMove.color === "B" ? "#fff" : "#111"};stroke-width:2"/>`;
   if (s.koPoint) out += `<rect class="gb-ko" x="${px(s.koPoint.x) - 6}" y="${px(s.koPoint.y) - 6}" width="12" height="12"/>`;
-  if (last && s.qualityColor) out += `<circle class="gb-quality" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.44}" fill="none" stroke="${s.qualityColor}" stroke-width="3" pointer-events="none"/>`;
+  if (!pvActive && last && s.qualityColor) out += `<circle class="gb-quality" cx="${px(last.x)}" cy="${px(last.y)}" r="${CELL * 0.44}" fill="none" stroke="${s.qualityColor}" stroke-width="3" pointer-events="none"/>`;
   for (const m of s.markers) {
     if (m.point.x >= s.size.w || m.point.y >= s.size.h) continue;
     const cx = px(m.point.x), cy = px(m.point.y);
@@ -8360,7 +8363,7 @@ function renderBoardSvg(s) {
       hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/><circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
     }
   }
-  return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}\xD7${s.size.h} \u56F4\u68CB\u68CB\u76D8" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient><radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs><rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/><path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g><g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g><g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ""}>${!s.previewPv?.length && (s.pvIndex === null || s.pvIndex === void 0) ? candidateShapes(s) : ""}</g><g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== void 0 ? renderPvOverlay(s, s.pvIndex) : ""}</g></svg>`;
+  return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}\xD7${s.size.h} \u56F4\u68CB\u68CB\u76D8" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient><radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs><rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/><path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g><g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g><g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ""}>${!isPvActive(s) ? candidateShapes(s) : ""}</g><g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== void 0 ? renderPvOverlay(s, s.pvIndex) : ""}</g></svg>`;
 }
 
 // packages/board-ui/src/render-chart.ts
