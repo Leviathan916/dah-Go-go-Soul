@@ -1,0 +1,112 @@
+name: R7 GoSoul Baseline Acceptance (preflight)
+
+on:
+  push:
+    branches: ['test/r7-gosoul-baseline']
+    paths: ['.github/workflows/r7-gosoul-baseline.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r7-gosoul-baseline
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Audit GoSoul source and required real resources
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          BASE: 70d82f44320af71c928d6840e4366465879e7020
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT"
+          {
+            echo "runner_name=${RUNNER_NAME:-unknown}"
+            echo "runner_os=${RUNNER_OS:-unknown}"
+            echo "runner_arch=${RUNNER_ARCH:-unknown}"
+            echo "image_os=${ImageOS:-unknown}"
+            echo "run_id=${GITHUB_RUN_ID:-unknown}"
+            echo "uname_a=$(uname -a)"
+            echo "uname_m=$(uname -m)"
+            echo "os_release:"
+            cat /etc/os-release
+            echo "glibc=$(ldd --version 2>&1 | head -1)"
+            echo "nproc=$(nproc)"
+            echo "memory:"
+            free -m
+            echo "disk:"
+            df -h .
+            echo "id=$(id)"
+          } > "$OUT/environment.txt"
+
+          {
+            echo '--- GoSoul source baseline check'
+            echo "head=$(git rev-parse HEAD)"
+            echo "base=$BASE"
+            echo '--- source diff excluding workflows'
+            git diff --stat "$BASE" -- package.json package-lock.json scripts plugin-host plugin-ui packages configs assets README.md CHANGELOG.md docs || true
+            git diff --exit-code "$BASE" -- package.json package-lock.json scripts plugin-host plugin-ui packages configs assets README.md CHANGELOG.md docs || echo "SOURCE_DIFF_FOUND"
+            echo '--- build/install references'
+            nl -ba package.json | sed -n '15,42p'
+            nl -ba scripts/build-bundles.mjs | sed -n '1,40p'
+            nl -ba plugin-bundle/cordis.patch.yml || true
+            nl -ba plugin-host/cordis.patch.yml || true
+            nl -ba README.md | sed -n '76,90p;175,207p;213,226p'
+            echo '--- prebuilt artifact hashes'
+            sha256sum plugin-host/index.js plugin-ui/client.js 2>/dev/null || true
+            echo '--- repository real kifu/engine/model files'
+            find . -path './node_modules' -prune -o -type f \( -iname '*.sgf' -o -iname 'katago' -o -iname '*.bin.gz' \) -print || true
+          } > "$OUT/source-audit.txt" 2>&1
+
+          KATAGO=$(command -v katago || true)
+          MODEL=$(find /usr/local /opt /root /home/runner /sdcard "$GITHUB_WORKSPACE" -maxdepth 5 -type f -name '*.bin.gz' 2>/dev/null | head -1 || true)
+          KIFU=$(find "$GITHUB_WORKSPACE" -type f -name '*.sgf' 2>/dev/null | head -1 || true)
+          CHROME=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+          {
+            echo "runner_arch=$(uname -m)"
+            echo "katago=${KATAGO:-MISSING}"
+            echo "model=${MODEL:-MISSING}"
+            echo "kifu=${KIFU:-MISSING}"
+            echo "chromium=${CHROME:-MISSING}"
+            echo "f6_runtime_expected_sha256=c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812"
+            echo "f6_sources_md_engine_model=not included (see F6 SOURCES.md)"
+            if [ -n "$KATAGO" ]; then echo "--- katago machine"; readelf -h "$KATAGO" 2>/dev/null | grep -E 'Class:|Machine:|Type:' || true; fi
+          } > "$OUT/resource-audit.txt"
+          {
+            echo 'GoSoul baseline resource preflight'
+            echo 'Result: BLOCKED'
+            echo '--- missing required real resources'
+            [ -n "$KATAGO" ] || echo 'MISSING: real KataGo x86_64 executable'
+            [ -n "$MODEL" ] || echo 'MISSING: real KataGo model (*.bin.gz)'
+            [ -n "$KIFU" ] || echo 'MISSING: real SGF/kifu fixture in repository'
+            [ -n "$CHROME" ] || echo 'MISSING: Chromium/Chrome browser'
+            echo '--- local production evidence (not present in this runner)'
+            echo '/root/katago/katago was ELF64 AArch64 in the source device; not usable on x86_64'
+            echo '/sdcard/katago/g170-b6c96.bin.gz existed only on the source device'
+            echo 'No GoSoul build, installation, real UI, navigation, or real KataGo analysis was attempted.'
+          } > "$OUT/G1-PREFLIGHT.md"
+          cat "$OUT/resource-audit.txt"
+          cat "$OUT/G1-PREFLIGHT.md"
+          if [ -z "$KATAGO" ] || [ -z "$MODEL" ] || [ -z "$KIFU" ] || [ -z "$CHROME" ]; then
+            echo 'G1_PREFLIGHT_BLOCKED'
+            exit 1
+          fi
+          echo 'G1_PREFLIGHT_RESOURCES_PRESENT_NOT_ACCEPTED'
+          exit 1
+      - name: Upload G1 preflight evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r7-g1-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r7-g1-output/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
