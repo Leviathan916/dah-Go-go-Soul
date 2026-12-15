@@ -66,14 +66,42 @@ jobs:
           test "$(stat -c %s "$ART")" = "534152751"
           test "$(sha256sum "$ART" | cut -d' ' -f1)" = "c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812"
           gzip -t "$ART"
-          tar -tzf "$ART" | head -20 > "$OUT/archive-check.log"
-          echo "gzip -t: OK" >> "$OUT/archive-check.log"
+          tar_rc=0
+          tar -tzf "$ART" > "$OUT/runtime-archive-list.txt" 2> "$OUT/runtime-archive-list.stderr" || tar_rc=$?
+          {
+            echo "tar_list_exit=$tar_rc"
+            echo "gzip -t: OK"
+            head -20 "$OUT/runtime-archive-list.txt"
+          } > "$OUT/archive-check.log"
+          test "$tar_rc" -eq 0
           tar -xzf "$ART" -C "$WORK/extracted"
           R="$WORK/extracted/runtime"
           (cd "$R" && sha256sum -c SHA256SUMS.txt) 2>&1 | tee -a "$OUT/archive-check.log"
           cp "$R/SOURCES.md" "$R/RESTORE.md" "$OUT/"
           echo '--- SOURCES.md'; cat "$OUT/SOURCES.md"
           echo '--- RESTORE.md'; cat "$OUT/RESTORE.md"
+          symlink_fail=0
+          symlink_count=0
+          : > "$OUT/symlink-check.log"
+          while IFS= read -r -d '' link; do
+            target=$(readlink "$link")
+            resolved=$(realpath -m "$link" 2>/dev/null || true)
+            symlink_count=$((symlink_count + 1))
+            if [[ "$target" == /* ]]; then
+              echo "ABSOLUTE $link -> $target" >> "$OUT/symlink-check.log"
+              symlink_fail=1
+            elif [[ "$resolved" != "$R"/* ]]; then
+              echo "ESCAPE $link -> $target" >> "$OUT/symlink-check.log"
+              symlink_fail=1
+            elif [ ! -e "$link" ]; then
+              echo "BROKEN $link -> $target" >> "$OUT/symlink-check.log"
+              symlink_fail=1
+            else
+              echo "$link -> $target" >> "$OUT/symlink-check.log"
+            fi
+          done < <(find "$R" -type l -print0)
+          echo "symlink_count=$symlink_count symlink_fail=$symlink_fail" >> "$OUT/symlink-check.log"
+          test "$symlink_fail" -eq 0
       - name: Prepare native verification scripts from F6 gate/smoke
         env:
           OUT: ${{ runner.temp }}/r7-cra-output
@@ -204,7 +232,6 @@ jobs:
           writeFileSync(join(outRoot, 'native-diagnostics.txt'), summary.join('\n') + '\n');
           writeFileSync(join(outRoot, 'native-diagnostics.triggers.txt'),
             triggers.length ? triggers.map(t => [t.relativePath, t.package, t.version, t.missing || 'UNKNOWN_MISSING_LIBRARY', t.line].join('\t')).join('\n') + '\n' : 'none\n');
-          
           JS
           cat > "$WORK/scripts/native-gate.mjs" <<'JS'
           import { readFileSync } from 'node:fs';
@@ -256,7 +283,6 @@ jobs:
             }
           }
           if (failed) process.exit(1);
-          
           JS
           cat > "$WORK/scripts/runtime-smoke.cjs" <<'JS'
           const { createRequire } = require('node:module');
@@ -286,8 +312,27 @@ jobs:
             console.log('dsh-subprocess-local: normal entry + echo exit=0 OK');
             console.log('RUNTIME_SMOKE_PASS');
           })().catch(e => { console.error(e?.stack || e); process.exit(1); });
-          
           JS
+          cat > "$WORK/scripts/normalize-tree.mjs" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const [expectedPath, actualPath, outPath] = process.argv.slice(2);
+          const normalize = (node) => Object.fromEntries(
+            Object.entries(node?.dependencies ?? {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, dep]) => [name, { version: dep?.version ?? null, dependencies: normalize(dep) }])
+          );
+          const expected = normalize(JSON.parse(readFileSync(expectedPath, 'utf8')));
+          const actual = normalize(JSON.parse(readFileSync(actualPath, 'utf8')));
+          writeFileSync(outPath, JSON.stringify(actual, null, 2) + '\n');
+          if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+            console.error('dependency tree mismatch');
+            process.exit(1);
+          }
+          console.log('dependency tree canonical match');
+          JS
+          test "$(sha256sum "$WORK/scripts/native-diagnostics.mjs" | cut -d' ' -f1)" = "6636f151da186c08a95d94cd5300fcb05eb48a4c2fd03a5822e90bde1ae7195b"
+          test "$(sha256sum "$WORK/scripts/native-gate.mjs" | cut -d' ' -f1)" = "592db802b23242d23fde2bcae9ddd57b05e7c3735895cf49e051abee47dd984d"
+          test "$(sha256sum "$WORK/scripts/runtime-smoke.cjs" | cut -d' ' -f1)" = "48dab72596714f70a2dbef86792dcd55ed5d7e7c7899905b68c7dc45c81d4aaf"
       - name: Independent offline restore and DSH instance acceptance
         env:
           OUT: ${{ runner.temp }}/r7-cra-output
@@ -319,7 +364,7 @@ jobs:
           : > "$npm_config_userconfig"
           : > "$npm_config_globalconfig"
           export npm_config_audit=false npm_config_fund=false npm_config_offline=true
-          echo "HOME=$HOME" 
+          echo "HOME=$HOME"
           echo "DSH_HOME=$DSH_HOME"
           echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
           echo "XDG_CACHE_HOME=$XDG_CACHE_HOME"
@@ -328,33 +373,53 @@ jobs:
           ip_route=$(ip route show default || true)
           test -z "$ip_route"
           echo 'NETWORK_NAMESPACE: no default route'
-          echo "DSH_HOME=$DSH_HOME" > "$OUT/network-isolation.log"
-          echo "ip_route_default=$ip_route" >> "$OUT/network-isolation.log"
-          echo "loopback_only=true" >> "$OUT/network-isolation.log"
+          {
+            echo "DSH_HOME=$DSH_HOME"
+            echo "ip_route_default=$ip_route"
+            echo "loopback_only=true"
+          } > "$OUT/network-isolation.log"
           cd "$R/app"
-          echo '--- node/npm'; node --version; npm --version
-          npm ci --offline --omit=dev --no-audit --no-fund 2>&1 | tee "$OUT/offline-restore.log"
-          export PYTHONWARNINGS=ignore
-          sha256sum "$R/app/package-lock.json" "$R/sources/npm-tree.json" "$R/app/package.json" > "$OUT/lock-tree-hashes.txt"
+          echo '--- versions'
+          node --version | tee "$OUT/node-version.txt"
+          npm --version | tee "$OUT/npm-version.txt"
+          pnpm --version | tee "$OUT/pnpm-version.txt"
+          dsh --version | tee "$OUT/dsh-version.txt"
+          test "$(node --version)" = "v24.22.3"
+          test "$(npm --version)" = "11.19.1"
+          test "$(pnpm --version)" = "12.29.0"
+          test "$(dsh --version)" = "0.2.2-rc.5"
+          echo '--- frozen lockfile'
+          LOCK_SHA=$(sha256sum "$R/app/package-lock.json" | cut -d' ' -f1)
+          self_lock_sha=$LOCK_SHA
+          echo "package_lock_sha256=$LOCK_SHA" > "$OUT/lock-tree-hashes.txt"
+          echo "expected_package_lock_sha256=3017c74a6675d932cafd66a13b4a55a3da9e573d7ca768dec24dc88f3796944a" >> "$OUT/lock-tree-hashes.txt"
+          test "$LOCK_SHA" = "3017c74a6675d932cafd66a13b4a55a3da9e573d7ca768dec24dc88f3796944a"
+          echo '--- npm ci offline'
+          npm ci --offline --omit=dev --no-audit --no-fund 2>&1 | tee "$OUT/npm-offline.log"
+          echo '--- dependency tree'
           npm ls --all --json > "$OUT/npm-tree.actual.json" 2> "$OUT/npm-tree.actual.stderr"
-          echo "npm_ls_exit=$?" >> "$OUT/lock-tree-hashes.txt"
+          node "$SCRIPTS/normalize-tree.mjs" "$R/sources/npm-tree.json" "$OUT/npm-tree.actual.json" "$OUT/npm-tree.canonical.json" 2>&1 | tee "$OUT/npm-tree-compare.log"
           echo '--- native diagnostics/gate'
           node "$SCRIPTS/native-diagnostics.mjs" "$R/app" "$OUT/native-diagnostics" 2>&1 | tee "$OUT/native-diagnostics.run.log"
           node "$SCRIPTS/native-gate.mjs" "$OUT/native-diagnostics/native-diagnostics.json" 2>&1 | tee "$OUT/native-gate.log"
-          echo "native_gate_exit=$?" >> "$OUT/native-gate.log"
           echo '--- runtime smoke'
           node "$SCRIPTS/runtime-smoke.cjs" "$R/app" 2>&1 | tee "$OUT/runtime-smoke.log"
           echo '--- dsh plugin lifecycle'
-          dsh --version | tee "$OUT/dsh-version.txt"
-          dsh plugin --profile cra01 add --offline "$R/probe/dsh-r7-bootstrap-probe-1.0.0.tgz" 2>&1 | tee "$OUT/dsh-plugin-lifecycle.log"
-          dsh plugin --profile cra01 list 2>&1 | tee -a "$OUT/dsh-plugin-lifecycle.log"
-          dsh plugin --profile cra01 remove --offline dsh-r7-bootstrap-probe 2>&1 | tee -a "$OUT/dsh-plugin-lifecycle.log"
-          dsh plugin --profile cra01 list 2>&1 | tee "$OUT/dsh-plugin-list-after.log" | tee -a "$OUT/dsh-plugin-lifecycle.log"
-          if grep -Fq 'dsh-r7-bootstrap-probe' "$OUT/dsh-plugin-list-after.log"; then echo 'probe remained after remove'; exit 1; fi
+          dsh plugin --profile cra01 add --offline "$R/probe/dsh-r7-bootstrap-probe-1.0.0.tgz" > "$OUT/dsh-plugin-add.log" 2>&1
+          cat "$OUT/dsh-plugin-add.log"
+          dsh plugin --profile cra01 list > "$OUT/dsh-plugin-list-after-add.log" 2>&1
+          cat "$OUT/dsh-plugin-list-after-add.log"
+          grep -Fq 'dsh-r7-bootstrap-probe' "$OUT/dsh-plugin-list-after-add.log"
+          dsh plugin --profile cra01 remove --offline dsh-r7-bootstrap-probe > "$OUT/dsh-plugin-remove.log" 2>&1
+          cat "$OUT/dsh-plugin-remove.log"
+          dsh plugin --profile cra01 list > "$OUT/dsh-plugin-list-after-remove.log" 2>&1
+          cat "$OUT/dsh-plugin-list-after-remove.log"
+          if grep -Fq 'dsh-r7-bootstrap-probe' "$OUT/dsh-plugin-list-after-remove.log"; then echo 'probe remained after remove'; exit 1; fi
+          cat "$OUT/dsh-plugin-add.log" "$OUT/dsh-plugin-list-after-add.log" "$OUT/dsh-plugin-remove.log" "$OUT/dsh-plugin-list-after-remove.log" > "$OUT/dsh-plugin-lifecycle.log"
           PORT=39773
-          export PORT
           dsh_pid=''
-          cleanup() {
+          redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$OUT/dsh-instance.log" 2>/dev/null || true; }
+          cleanup_on_exit() {
             rc=$?
             set +e
             if [ -n "$dsh_pid" ] && kill -0 "$dsh_pid" 2>/dev/null; then
@@ -364,23 +429,18 @@ jobs:
               wait "$dsh_pid" 2>/dev/null
             fi
             redact
-            {
-              echo "cleanup_exit=$rc"
-              echo "dsh_pid=$dsh_pid"
-              echo "dsh_process_left=$(
-                ps -eo pid,args | grep -F 'dsh --profile craweb' | grep -v grep || true
-              )"
-              echo "port_left=$(
-                curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true
-              )"
-              echo "work_dir=$WORK"
-            } > "$OUT/cleanup.log"
+            if [ ! -f "$OUT/cleanup.log" ]; then
+              {
+                echo "cleanup_exit=$rc"
+                echo "dsh_pid=$dsh_pid"
+                echo "residual_processes=$(ps -eo pid,args | grep -F 'dsh --profile craweb' | grep -v grep || true)"
+              } > "$OUT/cleanup.log"
+            fi
             rm -rf "$WORK" 2>/dev/null
             exit "$rc"
           }
-          trap cleanup EXIT
+          trap cleanup_on_exit EXIT
           echo '--- start DSH independent instance'
-          redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$OUT/dsh-instance.log" 2>/dev/null || true; }
           dsh --profile craweb --from-default-profile web --no-open --host 127.0.0.1 --port "$PORT" > "$OUT/dsh-instance.log" 2>&1 &
           dsh_pid=$!
           echo "PID=$dsh_pid" >> "$OUT/dsh-instance.log"
@@ -391,30 +451,69 @@ jobs:
           for i in $(seq 1 180); do
             if ! kill -0 "$dsh_pid" 2>/dev/null; then echo 'DSH_EXITED_BEFORE_LISTEN' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
             http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true)
-            if [ "$http" != "000" ]; then break; fi
+            if [ "$http" = "401" ]; then break; fi
             sleep 1
           done
-          echo "HTTP_STATUS=$http" >> "$OUT/dsh-instance.log"
-          if [ "$http" = "000" ]; then echo 'DSH_HTTP_NO_RESPONSE' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
+          echo "HTTP_UNAUTHENTICATED=$http" >> "$OUT/dsh-instance.log"
+          if [ "$http" != "401" ]; then echo 'DSH_HTTP_NOT_401' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
+          DSH_URL=$(grep -oE 'http://127\.0\.0\.1:[0-9]+/\?token=[^[:space:]]+' "$OUT/dsh-instance.log" | head -1 || true)
+          if [ -z "$DSH_URL" ]; then echo 'DSH_TOKEN_URL_MISSING' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
           ps -p "$dsh_pid" -o pid,ppid,args >> "$OUT/dsh-instance.log"
-          (ss -ltnp 2>/dev/null || true) | grep ":$PORT" >> "$OUT/dsh-instance.log" || true
-          curl -sS -o /dev/null -w 'HTTP_ENDPOINT_STATUS=%{http_code}\n' --max-time 2 "http://127.0.0.1:$PORT/" > "$OUT/dsh-instance.headers" 2>&1 || true
-          redact; cat "$OUT/dsh-instance.log"
+          CWD=$(readlink -f /proc/$dsh_pid/cwd 2>/dev/null || true)
+          echo "CWD_ACTUAL=$CWD" >> "$OUT/dsh-instance.log"
+          test "$CWD" = "$R/app"
+          test -d "$DSH_HOME/profiles/craweb"
+          (ss -ltnp 2>/dev/null || true) > "$OUT/dsh-listen.txt"
+          grep -F ":$PORT " "$OUT/dsh-listen.txt" > "$OUT/dsh-port-line.txt"
+          grep -F "pid=$dsh_pid" "$OUT/dsh-port-line.txt" > /dev/null
+          COOKIE="$WORK/dsh-cookie.txt"
+          rm -f "$COOKIE"
+          auth_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -c "$COOKIE" "$DSH_URL" 2>/dev/null || true)
+          echo "HTTP_TOKEN_REDIRECT=$auth_status" >> "$OUT/dsh-instance.log"
+          test "$auth_status" = "303"
+          root_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -b "$COOKIE" "http://127.0.0.1:$PORT/" 2>/dev/null || true)
+          echo "HTTP_AUTHENTICATED_ROOT=$root_status" >> "$OUT/dsh-instance.log"
+          test "$root_status" = "200"
+          redact
+          cat "$OUT/dsh-instance.log"
           kill -TERM "$dsh_pid" 2>/dev/null || true
+          stop_rc=0
+          wait "$dsh_pid" 2>/dev/null || stop_rc=$?
           for i in $(seq 1 20); do kill -0 "$dsh_pid" 2>/dev/null || break; sleep 0.5; done
-          if kill -0 "$dsh_pid" 2>/dev/null; then kill -KILL "$dsh_pid" 2>/dev/null; fi
-          wait "$dsh_pid" 2>/dev/null || true
+          forced=0
+          if kill -0 "$dsh_pid" 2>/dev/null; then
+            forced=1
+            kill -KILL "$dsh_pid" 2>/dev/null || true
+            wait "$dsh_pid" 2>/dev/null || true
+          fi
+          if [ "$forced" -ne 0 ]; then
+            echo "STOP_METHOD=FORCED_KILL" >> "$OUT/dsh-instance.log"
+            echo "forced kill is not normal stop" >&2
+            exit 1
+          fi
           dsh_pid=''
+          RESIDUAL=$(ps -eo pid,args | grep -F 'dsh --profile craweb' | grep -v grep || true)
+          PORT_AFTER=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true)
+          {
+            echo "STOP_METHOD=TERM"
+            echo "STOP_WAIT_RC=$stop_rc"
+            echo "residual_processes=$RESIDUAL"
+            echo "port_after_stop=$PORT_AFTER"
+            echo "forced_kill=0"
+            echo "dsh_pid=$dsh_pid"
+          } > "$OUT/cleanup.log"
+          test -z "$RESIDUAL"
+          test "$PORT_AFTER" = "000"
           cat > "$OUT/acceptance-matrix.tsv" <<'TSV'
           stage	status	evidence
           A.environment	PASS	environment.txt
           B.package-integrity	PASS	sha256-verify.log, archive-check.log
-          C.offline-restore	PASS	offline-restore.log, lock-tree-hashes.txt
+          C.offline-restore	PASS	offline-restore.log, npm-offline.log, lock-tree-hashes.txt
           C.native-gate	PASS	native-gate.log, native-diagnostics/
           C.runtime-smoke	PASS	runtime-smoke.log
-          D.dsh-plugin-lifecycle	PASS	dsh-plugin-lifecycle.log, dsh-plugin-list-after.log
-          D.dsh-instance	PASS	dsh-instance.log, dsh-instance.headers
-          E.final	PASS	all required checks passed
+          D.dsh-plugin-lifecycle	PASS	dsh-plugin-lifecycle.log, dsh-plugin-list-after-add.log, dsh-plugin-list-after-remove.log
+          D.dsh-instance	PASS	dsh-instance.log, dsh-listen.txt, dsh-port-line.txt
+          E.final	PASS	all required gates and cleanup checks passed
           TSV
           
           SH
@@ -439,7 +538,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: r7-cra-02-${{ github.run_id }}-${{ github.run_attempt }}
+          name: r7-cra-03-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/r7-cra-output/
           if-no-files-found: error
           retention-days: 7
