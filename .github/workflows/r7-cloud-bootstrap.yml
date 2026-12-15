@@ -389,11 +389,22 @@ jobs:
           if grep -Fq 'dsh-r7-bootstrap-probe' "$HOME/probe-removed.txt"; then exit 1; fi
           SH
           uid=$(id -u); gid=$(id -g)
+          SMOKE="$W/download/runtime-smoke.cjs"
+          test -f "$SMOKE"
+          test -r "$SMOKE"
+          test -s "$SMOKE"
+          printf 'OFFLINE_SMOKE_PATH=%s\n' "$SMOKE"
+          sudo -n setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs test -r "$SMOKE"
+          sudo -n unshare --net -- /bin/bash -c '
+            set -e
+            test -r "$6"
+            printf "OFFLINE_SMOKE_ARG=%s\n" "$6"
+          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" "$SMOKE"
           sudo -n unshare --net -- /bin/bash -c '
             set -e
             ip link set lo up
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$4" "$5" "$6"
-          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" "$D/runtime-smoke.cjs" 2>&1 | tee "$OUT/logs/offline-restore.log"
+          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" "$SMOKE" 2>&1 | tee "$OUT/logs/offline-restore.log"
           # Publish only the unmodified archive that passed the independent extraction.
           cp "$W/R7-Cloud-Runtime-linux-x64.tar.gz" "$OUT/"
           cp "$P/SOURCES.md" "$P/RESTORE.md" "$OUT/"
