@@ -1,0 +1,446 @@
+name: R7 Runtime Acceptance (F6 runtime only)
+
+on:
+  push:
+    branches: ['test/r7-runtime-acceptance']
+    paths: ['.github/workflows/r7-runtime-acceptance.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: r7-runtime-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Download F6 artifact and verify original runtime package
+        env:
+          OUT: ${{ runner.temp }}/r7-cra-output
+          WORK: ${{ runner.temp }}/r7-cra-work
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT" "$WORK/f6" "$WORK/extracted"
+          {
+            echo "runner_name=${RUNNER_NAME:-unknown}"
+            echo "runner_os=${RUNNER_OS:-unknown}"
+            echo "runner_arch=${RUNNER_ARCH:-unknown}"
+            echo "image_os=${ImageOS:-unknown}"
+            echo "run_id=${GITHUB_RUN_ID:-unknown}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT:-unknown}"
+            echo "sha=${GITHUB_SHA:-unknown}"
+            echo "uname_a=$(uname -a)"
+            echo "uname_m=$(uname -m)"
+            echo "os_release:"
+            cat /etc/os-release
+            echo "glibc=$(ldd --version 2>&1 | head -1)"
+            echo "nproc=$(nproc)"
+            echo "memory:"
+            free -m
+            echo "disk:"
+            df -h .
+            echo "id=$(id)"
+            echo "unshare=$(command -v unshare || true)"
+            echo "setpriv=$(command -v setpriv || true)"
+            echo "sudo=$(command -v sudo || true)"
+            echo "curl=$(command -v curl || true)"
+          } > "$OUT/environment.txt"
+          test "$(uname -m)" = x86_64
+          sudo -n unshare --net -- /bin/bash -c 'ip link set lo up; test -z "$(ip route show default)"'
+          gh run download 49555170562 --repo Leviathan916/dah-Go-go-Soul --name r7-cloud-bootstrap-49555170562-1 --dir "$WORK/f6" 2>&1 | tee "$OUT/download.log"
+          ART="$WORK/f6/R7-Cloud-Runtime-linux-x64.tar.gz"
+          test -f "$ART"
+          {
+            echo "path=$ART"
+            stat -c 'bytes=%s' "$ART"
+            sha256sum "$ART"
+            echo "expected_sha256=c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812"
+            echo "expected_bytes=534152751"
+          } > "$OUT/sha256-verify.log"
+          test "$(stat -c %s "$ART")" = "534152751"
+          test "$(sha256sum "$ART" | cut -d' ' -f1)" = "c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812"
+          gzip -t "$ART"
+          tar -tzf "$ART" | head -20 > "$OUT/archive-check.log"
+          echo "gzip -t: OK" >> "$OUT/archive-check.log"
+          tar -xzf "$ART" -C "$WORK/extracted"
+          R="$WORK/extracted/runtime"
+          (cd "$R" && sha256sum -c SHA256SUMS.txt) 2>&1 | tee -a "$OUT/archive-check.log"
+          cp "$R/SOURCES.md" "$R/RESTORE.md" "$OUT/"
+          echo '--- SOURCES.md'; cat "$OUT/SOURCES.md"
+          echo '--- RESTORE.md'; cat "$OUT/RESTORE.md"
+      - name: Prepare native verification scripts from F6 gate/smoke
+        env:
+          OUT: ${{ runner.temp }}/r7-cra-output
+          WORK: ${{ runner.temp }}/r7-cra-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$WORK/scripts"
+          cat > "$WORK/scripts/native-diagnostics.mjs" <<'JS'
+          import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          import { join, basename, relative } from 'node:path';
+          import { spawnSync } from 'node:child_process';
+          const [root, outRoot] = process.argv.slice(2);
+          mkdirSync(outRoot, { recursive: true });
+          mkdirSync(join(outRoot, 'raw'), { recursive: true });
+          function run(cmd, args) {
+            const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+            return { cmd, args, status: r.status, signal: r.signal, error: r.error ? String(r.error) : null,
+              stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+          }
+          function packageOf(rel) {
+            const parts = rel.split('/');
+            let idx = -1;
+            for (let i = 0; i < parts.length - 1; i++) if (parts[i] === 'node_modules') idx = i;
+            if (idx < 0) return { name: '', version: '', dir: '' };
+            let name = parts[idx + 1] || '';
+            let off = 2;
+            if (name.startsWith('@') && parts[idx + 2]) { name += '/' + parts[idx + 2]; off = 3; }
+            const dir = parts.slice(0, idx + off).join('/');
+            let version = '';
+            try { version = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).version ?? ''; } catch {}
+            return { name, version, dir };
+          }
+          function classify(fileOut, dynOut, lddOut) {
+            if (/Mach-O/.test(fileOut)) return 'darwin/other-os';
+            if (/PE32|MS-DOS/.test(fileOut)) return 'windows/other-os';
+            if (!/ELF/.test(fileOut)) return 'other/unknown-format';
+            if (/AArch64|aarch64|ARM aarch64|ARM, EABI/.test(fileOut)) return 'linux-arm64/other-arch';
+            if (!/x86-64|AMD x86-64/.test(fileOut)) return 'linux-other-arch';
+            const all = dynOut + '\n' + lddOut;
+            if (/musl/i.test(all)) return 'linux-x64-musl';
+            if (/not a dynamic executable|statically linked|no dynamic section/i.test(all)) return 'linux-x64-static-or-pie';
+            return 'linux-x64-glibc';
+          }
+          function notFound(text) {
+            const out = [];
+            for (const line of String(text).split(/\r?\n/)) {
+              if (/\bnot found\b/i.test(line)) {
+                const m = line.match(/^\s*(\S+)\s*=>\s*not found\b/);
+                out.push({ line, missing: m ? m[1] : '' });
+              }
+            }
+            return out;
+          }
+          function needed(text) {
+            return [...String(text).matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map(m => m[1]);
+          }
+          const found = spawnSync('find', [root, '-type', 'f', '-name', '*.node', '-print0'],
+            { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+          const files = (found.stdout || '').split('\0').filter(Boolean).sort();
+          const entries = [];
+          const triggers = [];
+          let index = 0;
+          for (const f of files) {
+            const rel = relative(root, f).split('\\').join('/');
+            const pkg = packageOf(rel);
+            const file = run('file', [f]);
+            const elfH = run('readelf', ['-h', f]);
+            const elfD = run('readelf', ['-d', f]);
+            const ldd = run('ldd', [f]);
+            const fileText = file.stdout + '\n' + file.stderr;
+            const dynText = elfD.stdout + '\n' + elfD.stderr;
+            const lddText = ldd.stdout + '\n' + ldd.stderr;
+            const prefix = String(index++).padStart(4, '0') + '-' + basename(f).replace(/[^A-Za-z0-9._-]/g, '_');
+            const raw = join(outRoot, 'raw');
+            writeFileSync(join(raw, prefix + '.path.txt'), rel + '\n');
+            for (const [name, r] of [['file', file], ['readelf-h', elfH], ['readelf-d', elfD], ['ldd', ldd]]) {
+              writeFileSync(join(raw, prefix + '.' + name + '.stdout'), r.stdout);
+              writeFileSync(join(raw, prefix + '.' + name + '.stderr'), r.stderr);
+              writeFileSync(join(raw, prefix + '.' + name + '.exit'), String(r.status) + '\n');
+            }
+            const hits = notFound(lddText);
+            const entry = {
+              relativePath: rel,
+              package: pkg.name,
+              version: pkg.version,
+              prebuiltPath: /(^|\/)prebuilds\//.test(rel),
+              classification: classify(fileText, dynText, lddText),
+              file, readelfHeader: elfH, readelfDynamic: elfD, ldd,
+              notFound: hits,
+              neededLibraries: needed(dynText),
+              selectionEvidence: '',
+              rawPrefix: 'raw/' + prefix
+            };
+            entries.push(entry);
+            for (const hit of hits) triggers.push({ relativePath: rel, package: pkg.name, version: pkg.version, ...hit });
+          }
+          for (const e of entries) {
+            if (e.classification === 'linux-x64-musl') {
+              const target = entries.find(x => x.package === e.package && x.classification === 'linux-x64-glibc' && x.relativePath !== e.relativePath);
+              let evidence = '';
+              if (target) {
+                if (e.package === '@koromix/koffi-linux-x64') {
+                  try {
+                    const loader = readFileSync(join(root, 'node_modules/@koromix/koffi-linux-x64/index.js'), 'utf8');
+                    if (loader.indexOf('linux_x64/koffi.node') >= 0 && loader.indexOf('musl_x64/koffi.node') > loader.indexOf('linux_x64/koffi.node')) evidence = 'koffi loader tries linux_x64/koffi.node before musl_x64/koffi.node; target glibc variant present';
+                  } catch {}
+                } else if (e.package === '@deepseek-ai/node-addon-system-linux-x64') {
+                  try {
+                    const meta = JSON.parse(readFileSync(join(root, 'node_modules/@deepseek-ai/node-addon-system-linux-x64/prebuilds.json'), 'utf8'));
+                    if (meta.platform === 'linux-x64' && meta.binaries?.some(b => b.libc === 'glibc') && meta.binaries?.some(b => b.libc === 'musl')) evidence = 'prebuilds.json declares distinct glibc/musl libc variants; target glibc variant present';
+                  } catch {}
+                } else evidence = 'same-package glibc variant present';
+              }
+              e.selectionEvidence = evidence;
+            } else if (e.classification !== 'linux-x64-glibc') {
+              e.selectionEvidence = 'file/readelf output does not match target linux-x64 glibc: ' + e.classification;
+            }
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.json'), JSON.stringify({
+            root, node: process.version, generatedAt: new Date().toISOString(), files: entries, triggers
+          }, null, 2));
+          const summary = [];
+          for (const e of entries) {
+            summary.push([e.relativePath, e.package, e.version, e.prebuiltPath ? 'prebuilt' : 'installed', e.classification,
+              'ldd_exit=' + e.ldd.status, 'ldd_error=' + (e.ldd.error || 'none'), 'triggers=' + e.notFound.length].join('\t'));
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.txt'), summary.join('\n') + '\n');
+          writeFileSync(join(outRoot, 'native-diagnostics.triggers.txt'),
+            triggers.length ? triggers.map(t => [t.relativePath, t.package, t.version, t.missing || 'UNKNOWN_MISSING_LIBRARY', t.line].join('\t')).join('\n') + '\n' : 'none\n');
+          
+          JS
+          cat > "$WORK/scripts/native-gate.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const file = process.argv[2];
+          let diag;
+          try { diag = JSON.parse(readFileSync(file, 'utf8')); }
+          catch (e) { console.error('DIAGNOSTIC_MISSING: ' + (e?.message || e)); process.exit(1); }
+          const files = Array.isArray(diag.files) ? diag.files : [];
+          if (files.length === 0) { console.error('DIAGNOSTIC_MISSING: no native files'); process.exit(1); }
+          const target = 'linux-x64-glibc';
+          const nonTarget = new Set(['linux-x64-musl', 'linux-arm64/other-arch', 'linux-other-arch', 'darwin/other-os', 'windows/other-os']);
+          let failed = false;
+          for (const e of files) {
+            const reasons = [];
+            const f = e.file || {};
+            const h = e.readelfHeader || {};
+            const d = e.readelfDynamic || {};
+            const l = e.ldd || {};
+            const fileText = (f.stdout || '') + '\n' + (f.stderr || '');
+            const headerText = (h.stdout || '') + '\n' + (h.stderr || '');
+            const dynText = (d.stdout || '') + '\n' + (d.stderr || '');
+            const lddText = (l.stdout || '') + '\n' + (l.stderr || '');
+            if (typeof f.status !== 'number' || l.status === null || l.status === undefined) reasons.push('diagnostic command missing');
+            if (l.error) reasons.push('ldd diagnostic error: ' + l.error);
+            if (e.classification === target) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (h.status !== 0) reasons.push('readelf -h failed');
+              if (d.status !== 0) reasons.push('readelf -d failed');
+              if (l.status !== 0) reasons.push('ldd non-zero: ' + l.status);
+              if (!/ELF 64-bit/.test(fileText) || !/x86-64/.test(fileText)) reasons.push('file is not ELF x86-64');
+              if (!/Class:\s+ELF64/.test(headerText) || !/Machine:\s+Advanced Micro Devices X86-64/.test(headerText)) reasons.push('ELF class/machine not target x86-64');
+              if (!/Type:\s+DYN/.test(headerText)) reasons.push('ELF type not DYN');
+              if (!/\(NEEDED\)/.test(dynText)) reasons.push('no dynamic NEEDED entries');
+              if (/not a dynamic executable|statically linked/i.test(lddText)) reasons.push('not dynamically linked');
+              if ((e.notFound || []).length > 0 || /\bnot found\b/i.test(lddText)) reasons.push('missing shared library');
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('PASS\t' + e.relativePath + '\t' + e.package + '@' + e.version);
+            } else if (nonTarget.has(e.classification)) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (!e.selectionEvidence) reasons.push('no package selection evidence');
+              if (e.classification === 'linux-x64-musl') {
+                if (!(e.neededLibraries || []).some(x => /^libc\.musl/.test(x)) && !/musl/i.test(lddText)) reasons.push('not proven musl by dynamic dependencies');
+              }
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('NOT_APPLICABLE\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + e.classification);
+            } else {
+              failed = true;
+              console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\tunknown classification: ' + e.classification);
+            }
+          }
+          if (failed) process.exit(1);
+          
+          JS
+          cat > "$WORK/scripts/runtime-smoke.cjs" <<'JS'
+          const { createRequire } = require('node:module');
+          const req = createRequire(process.argv[2] + '/package.json');
+          (async () => {
+            const koffi = req('koffi');
+            const libc = koffi.load('libc.so.6');
+            if (!(libc.func('int getpid(void)')() > 0)) throw new Error('koffi getpid failed');
+            console.log('koffi: normal entry + libc call OK');
+            const pty = req('node-pty');
+            const term = pty.spawn('/bin/sh', ['-c', 'exit 7'], { name: 'xterm-color', cols: 80, rows: 24, cwd: process.cwd(), env: process.env });
+            const exit = await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('node-pty timeout')), 15000); term.onExit(e => { clearTimeout(timer); resolve(e); }); });
+            if (exit.exitCode !== 7) throw new Error('node-pty exit=' + JSON.stringify(exit));
+            console.log('node-pty: normal entry + spawn exit=7 OK');
+            const sharp = req('sharp');
+            const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer();
+            if (png.length < 60) throw new Error('sharp png too small');
+            console.log('sharp: normal entry + PNG encode OK');
+            const { LocalSubprocessRuntime } = req('@deepseek-ai/dsh-subprocess-local');
+            const ctx = { reflect: { provide() {} }, effect(fn) { return fn(); }, logger: { info() {}, warn() {}, error() {}, debug() {} } };
+            const runtime = new LocalSubprocessRuntime(ctx);
+            const handle = runtime.spawn({ argv: ['/bin/echo', 'r7-subprocess-ok'], cwd: process.cwd(), stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } }, graceMs: 1000 });
+            const outcome = await handle.done;
+            const empty = await handle.waitForExit();
+            const text = handle.collected.stdout?.readFrom(0).text || '';
+            if (outcome.exitCode !== 0 || !empty || !text.includes('r7-subprocess-ok')) throw new Error('DSH subprocess smoke failed: ' + JSON.stringify({ outcome, empty, text }));
+            console.log('dsh-subprocess-local: normal entry + echo exit=0 OK');
+            console.log('RUNTIME_SMOKE_PASS');
+          })().catch(e => { console.error(e?.stack || e); process.exit(1); });
+          
+          JS
+      - name: Independent offline restore and DSH instance acceptance
+        env:
+          OUT: ${{ runner.temp }}/r7-cra-output
+          WORK: ${{ runner.temp }}/r7-cra-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          uid=$(id -u); gid=$(id -g)
+          HOMEDIR="$WORK/home"
+          mkdir -p "$HOMEDIR" "$OUT"
+          chmod 700 "$HOMEDIR"
+          cat > "$WORK/offline.sh" <<'SH'
+          set -Eeuo pipefail
+          HOME_DIR=$1
+          R=$2
+          OUT=$3
+          SCRIPTS=$4
+          WORK=$5
+          export HOME="$HOME_DIR"
+          export DSH_HOME="$HOME/.dsh"
+          export XDG_CONFIG_HOME="$HOME/config"
+          export XDG_CACHE_HOME="$HOME/cache"
+          mkdir -p "$HOME" "$DSH_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          export PATH="$R/node/bin:$R/app/node_modules/.bin:/usr/bin:/bin"
+          export npm_config_registry=https://registry.npmjs.org/
+          export npm_config_cache="$R/npm-cache"
+          export npm_config_userconfig="$HOME/user.npmrc"
+          export npm_config_globalconfig="$HOME/global.npmrc"
+          : > "$npm_config_userconfig"
+          : > "$npm_config_globalconfig"
+          export npm_config_audit=false npm_config_fund=false npm_config_offline=true
+          echo "HOME=$HOME" 
+          echo "DSH_HOME=$DSH_HOME"
+          echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
+          echo "XDG_CACHE_HOME=$XDG_CACHE_HOME"
+          echo "PATH=$PATH"
+          echo '--- network'; ip addr show; ip route show
+          ip_route=$(ip route show default || true)
+          test -z "$ip_route"
+          echo 'NETWORK_NAMESPACE: no default route'
+          echo "DSH_HOME=$DSH_HOME" > "$OUT/network-isolation.log"
+          echo "ip_route_default=$ip_route" >> "$OUT/network-isolation.log"
+          echo "loopback_only=true" >> "$OUT/network-isolation.log"
+          cd "$R/app"
+          echo '--- node/npm'; node --version; npm --version
+          npm ci --offline --omit=dev --no-audit --no-fund 2>&1 | tee "$OUT/offline-restore.log"
+          export PYTHONWARNINGS=ignore
+          sha256sum "$R/app/package-lock.json" "$R/sources/npm-tree.json" "$R/app/package.json" > "$OUT/lock-tree-hashes.txt"
+          npm ls --all --json > "$OUT/npm-tree.actual.json" 2> "$OUT/npm-tree.actual.stderr"
+          echo "npm_ls_exit=$?" >> "$OUT/lock-tree-hashes.txt"
+          echo '--- native diagnostics/gate'
+          node "$SCRIPTS/native-diagnostics.mjs" "$R/app" "$OUT/native-diagnostics" 2>&1 | tee "$OUT/native-diagnostics.run.log"
+          node "$SCRIPTS/native-gate.mjs" "$OUT/native-diagnostics/native-diagnostics.json" 2>&1 | tee "$OUT/native-gate.log"
+          echo "native_gate_exit=$?" >> "$OUT/native-gate.log"
+          echo '--- runtime smoke'
+          node "$SCRIPTS/runtime-smoke.cjs" "$R/app" 2>&1 | tee "$OUT/runtime-smoke.log"
+          echo '--- dsh plugin lifecycle'
+          dsh --version | tee "$OUT/dsh-version.txt"
+          dsh plugin --profile cra01 add --offline "$R/probe/dsh-r7-bootstrap-probe-1.0.0.tgz" 2>&1 | tee "$OUT/dsh-plugin-lifecycle.log"
+          dsh plugin --profile cra01 list 2>&1 | tee -a "$OUT/dsh-plugin-lifecycle.log"
+          dsh plugin --profile cra01 remove --offline dsh-r7-bootstrap-probe 2>&1 | tee -a "$OUT/dsh-plugin-lifecycle.log"
+          dsh plugin --profile cra01 list 2>&1 | tee "$OUT/dsh-plugin-list-after.log" | tee -a "$OUT/dsh-plugin-lifecycle.log"
+          if grep -Fq 'dsh-r7-bootstrap-probe' "$OUT/dsh-plugin-list-after.log"; then echo 'probe remained after remove'; exit 1; fi
+          PORT=39773
+          export PORT
+          dsh_pid=''
+          cleanup() {
+            rc=$?
+            set +e
+            if [ -n "$dsh_pid" ] && kill -0 "$dsh_pid" 2>/dev/null; then
+              kill -TERM "$dsh_pid" 2>/dev/null
+              for i in $(seq 1 20); do kill -0 "$dsh_pid" 2>/dev/null || break; sleep 0.5; done
+              kill -KILL "$dsh_pid" 2>/dev/null
+              wait "$dsh_pid" 2>/dev/null
+            fi
+            redact
+            {
+              echo "cleanup_exit=$rc"
+              echo "dsh_pid=$dsh_pid"
+              echo "dsh_process_left=$(
+                ps -eo pid,args | grep -F 'dsh --profile craweb' | grep -v grep || true
+              )"
+              echo "port_left=$(
+                curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true
+              )"
+              echo "work_dir=$WORK"
+            } > "$OUT/cleanup.log"
+            rm -rf "$WORK" 2>/dev/null
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          echo '--- start DSH independent instance'
+          redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$OUT/dsh-instance.log" 2>/dev/null || true; }
+          dsh --profile craweb --from-default-profile web --no-open --host 127.0.0.1 --port "$PORT" > "$OUT/dsh-instance.log" 2>&1 &
+          dsh_pid=$!
+          echo "PID=$dsh_pid" >> "$OUT/dsh-instance.log"
+          echo "PROFILE=craweb" >> "$OUT/dsh-instance.log"
+          echo "PORT=$PORT" >> "$OUT/dsh-instance.log"
+          echo "CWD=$(readlink -f /proc/$dsh_pid/cwd 2>/dev/null || true)" >> "$OUT/dsh-instance.log"
+          http=000
+          for i in $(seq 1 180); do
+            if ! kill -0 "$dsh_pid" 2>/dev/null; then echo 'DSH_EXITED_BEFORE_LISTEN' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
+            http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true)
+            if [ "$http" != "000" ]; then break; fi
+            sleep 1
+          done
+          echo "HTTP_STATUS=$http" >> "$OUT/dsh-instance.log"
+          if [ "$http" = "000" ]; then echo 'DSH_HTTP_NO_RESPONSE' >> "$OUT/dsh-instance.log"; redact; cat "$OUT/dsh-instance.log"; exit 1; fi
+          ps -p "$dsh_pid" -o pid,ppid,args >> "$OUT/dsh-instance.log"
+          (ss -ltnp 2>/dev/null || true) | grep ":$PORT" >> "$OUT/dsh-instance.log" || true
+          curl -sS -o /dev/null -w 'HTTP_ENDPOINT_STATUS=%{http_code}\n' --max-time 2 "http://127.0.0.1:$PORT/" > "$OUT/dsh-instance.headers" 2>&1 || true
+          redact; cat "$OUT/dsh-instance.log"
+          kill -TERM "$dsh_pid" 2>/dev/null || true
+          for i in $(seq 1 20); do kill -0 "$dsh_pid" 2>/dev/null || break; sleep 0.5; done
+          if kill -0 "$dsh_pid" 2>/dev/null; then kill -KILL "$dsh_pid" 2>/dev/null; fi
+          wait "$dsh_pid" 2>/dev/null || true
+          dsh_pid=''
+          cat > "$OUT/acceptance-matrix.tsv" <<'TSV'
+          stage	status	evidence
+          A.environment	PASS	environment.txt
+          B.package-integrity	PASS	sha256-verify.log, archive-check.log
+          C.offline-restore	PASS	offline-restore.log, lock-tree-hashes.txt
+          C.native-gate	PASS	native-gate.log, native-diagnostics/
+          C.runtime-smoke	PASS	runtime-smoke.log
+          D.dsh-plugin-lifecycle	PASS	dsh-plugin-lifecycle.log, dsh-plugin-list-after.log
+          D.dsh-instance	PASS	dsh-instance.log, dsh-instance.headers
+          E.final	PASS	all required checks passed
+          TSV
+          
+          SH
+          test -f "$WORK/offline.sh"
+          test -r "$WORK/offline.sh"
+          test -s "$WORK/offline.sh"
+          test -r "$WORK/scripts/native-diagnostics.mjs"
+          test -r "$WORK/scripts/native-gate.mjs"
+          test -r "$WORK/scripts/runtime-smoke.cjs"
+          test -x "$WORK/extracted/runtime/node/bin/node"
+          test -f "$WORK/extracted/runtime/app/package.json"
+          test -f "$WORK/extracted/runtime/app/package-lock.json"
+          test -f "$WORK/extracted/runtime/probe/dsh-r7-bootstrap-probe-1.0.0.tgz"
+          sudo -n setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs test -r "$WORK/offline.sh"
+          sudo -n unshare --net -- /bin/bash -c '
+            set -Eeuo pipefail
+            ip link set lo up
+            test -z "$(ip route show default)"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH="$4/node/bin:$4/app/node_modules/.bin:/usr/bin:/bin" LANG=C.UTF-8 CI=true bash "$5" "$3" "$4" "$6" "$7" "$8"
+          ' _ "$uid" "$gid" "$HOMEDIR" "$WORK/extracted/runtime" "$WORK/offline.sh" "$OUT" "$WORK/scripts" "$WORK" 2>&1 | tee "$OUT/offline-restore.log"
+      - name: Upload CRA evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r7-cra-02-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r7-cra-output/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
