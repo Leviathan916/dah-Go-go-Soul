@@ -45,7 +45,10 @@ jobs:
           P=$1; D=$2
           export npm_config_registry=https://registry.npmjs.org/
           export npm_config_cache="$P/npm-cache"
-          export npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null
+          export npm_config_userconfig="$HOME/user.npmrc"
+          export npm_config_globalconfig="$HOME/global.npmrc"
+          : > "$npm_config_userconfig"
+          : > "$npm_config_globalconfig"
           export npm_config_audit=false npm_config_fund=false
           base=https://nodejs.org/dist/v24.22.3
           archive=node-v24.22.3-linux-x64.tar.xz
@@ -122,7 +125,10 @@ jobs:
           R=$1
           export PATH="$R/node/bin:/usr/bin:/bin"
           export npm_config_registry=https://registry.npmjs.org/ npm_config_cache="$R/npm-cache"
-          export npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null
+          export npm_config_userconfig="$HOME/user.npmrc"
+          export npm_config_globalconfig="$HOME/global.npmrc"
+          : > "$npm_config_userconfig"
+          : > "$npm_config_globalconfig"
           export npm_config_audit=false npm_config_fund=false npm_config_offline=true
           test "$(id -u)" -ne 0
           test -z "$(ip route show default)"
