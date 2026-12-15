@@ -328,7 +328,7 @@ jobs:
           mkdir -p "$D/probe" "$P/probe"
           printf '%s\n' '{"name":"dsh-r7-bootstrap-probe","version":"1.0.0","type":"module","main":"index.js","dsh":{"bundle":{"patch":"./cordis.patch.yml"}},"files":["index.js","cordis.patch.yml"]}' > "$D/probe/package.json"
           printf '%s\n' 'export default {};' > "$D/probe/index.js"
-          printf '%s\n' '{}' > "$D/probe/cordis.patch.yml"
+          printf '%s\n' '[]' > "$D/probe/cordis.patch.yml"
           (cd "$D/probe" && npm pack --pack-destination "$P/probe" --ignore-scripts)
           SH
           env -i HOME="$W/build-home" DSH_HOME="$W/build-home/.dsh" XDG_CONFIG_HOME="$W/build-home/config" XDG_CACHE_HOME="$W/build-home/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$W/build.sh" "$P" "$W/download" "$OUT"
