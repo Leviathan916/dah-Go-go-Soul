@@ -85,16 +85,19 @@ jobs:
           npm ls --all --json > "$P/sources/npm-tree.json"
           cp "$P/sources/npm-tree.json" "$DIAG/npm-tree.json"
           npm_scripts_rc=0
-          npm install-scripts ls --all --json > "$DIAG/npm-install-scripts.json" 2> "$DIAG/npm-install-scripts.stderr" || npm_scripts_rc=$?
+          npm install-scripts ls --json > "$DIAG/npm-install-scripts.json" 2> "$DIAG/npm-install-scripts.stderr" || npm_scripts_rc=$?
           printf '%s\n' "$npm_scripts_rc" > "$DIAG/npm-install-scripts.exit"
           npm_scripts_text_rc=0
-          npm install-scripts ls --all > "$DIAG/npm-install-scripts.txt" 2> "$DIAG/npm-install-scripts-text.stderr" || npm_scripts_text_rc=$?
+          npm install-scripts ls > "$DIAG/npm-install-scripts.txt" 2> "$DIAG/npm-install-scripts-text.stderr" || npm_scripts_text_rc=$?
           printf '%s\n' "$npm_scripts_text_rc" > "$DIAG/npm-install-scripts-text.exit"
           export PATH="$P/app/node_modules/.bin:$PATH"
           test "$(pnpm --version)" = 12.29.0
           test "$(node -p "require('./node_modules/@deepseek-ai/dsh/package.json').version")" = 0.2.2-rc.5
           dsh --version | tee "$P/sources/dsh-version.txt"
           grep -Fx '0.2.2-rc.5' "$P/sources/dsh-version.txt"
+          mkdir -p "$DIAG/npm-cache-logs"
+          cp -a "$P/npm-cache/_logs/." "$DIAG/npm-cache-logs/" 2>/dev/null || true
+          grep -RInE 'lifecycle|install-scripts|postinstall|preinstall' "$DIAG/npm-cache-logs" > "$DIAG/npm-install-scripts-lifecycle.log" 2>/dev/null || true
           # Only cache content from this clean public-registry installation.
           rm -rf "$P/npm-cache/_logs" "$P/npm-cache/_update-notifier-last-checked"
           find "$P/app/node_modules" -type f -name '*.node' -print0 | while IFS= read -r -d '' f; do
@@ -147,6 +150,9 @@ jobs:
             }
             return out;
           }
+          function needed(text) {
+            return [...String(text).matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map(m => m[1]);
+          }
           const found = spawnSync('find', [root, '-type', 'f', '-name', '*.node', '-print0'],
             { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
           const files = (found.stdout || '').split('\0').filter(Boolean).sort();
@@ -180,10 +186,34 @@ jobs:
               classification: classify(fileText, dynText, lddText),
               file, readelfHeader: elfH, readelfDynamic: elfD, ldd,
               notFound: hits,
+              neededLibraries: needed(dynText),
+              selectionEvidence: '',
               rawPrefix: 'raw/' + prefix
             };
             entries.push(entry);
             for (const hit of hits) triggers.push({ relativePath: rel, package: pkg.name, version: pkg.version, ...hit });
+          }
+          for (const e of entries) {
+            if (e.classification === 'linux-x64-musl') {
+              const target = entries.find(x => x.package === e.package && x.classification === 'linux-x64-glibc' && x.relativePath !== e.relativePath);
+              let evidence = '';
+              if (target) {
+                if (e.package === '@koromix/koffi-linux-x64') {
+                  try {
+                    const loader = readFileSync(join(root, 'node_modules/@koromix/koffi-linux-x64/index.js'), 'utf8');
+                    if (loader.indexOf('linux_x64/koffi.node') >= 0 && loader.indexOf('musl_x64/koffi.node') > loader.indexOf('linux_x64/koffi.node')) evidence = 'koffi loader tries linux_x64/koffi.node before musl_x64/koffi.node; target glibc variant present';
+                  } catch {}
+                } else if (e.package === '@deepseek-ai/node-addon-system-linux-x64') {
+                  try {
+                    const meta = JSON.parse(readFileSync(join(root, 'node_modules/@deepseek-ai/node-addon-system-linux-x64/prebuilds.json'), 'utf8'));
+                    if (meta.platform === 'linux-x64' && meta.binaries?.some(b => b.libc === 'glibc') && meta.binaries?.some(b => b.libc === 'musl')) evidence = 'prebuilds.json declares distinct glibc/musl libc variants; target glibc variant present';
+                  } catch {}
+                } else evidence = 'same-package glibc variant present';
+              }
+              e.selectionEvidence = evidence;
+            } else if (e.classification !== 'linux-x64-glibc') {
+              e.selectionEvidence = 'file/readelf output does not match target linux-x64 glibc: ' + e.classification;
+            }
           }
           writeFileSync(join(outRoot, 'native-diagnostics.json'), JSON.stringify({
             root, node: process.version, generatedAt: new Date().toISOString(), files: entries, triggers
@@ -201,7 +231,99 @@ jobs:
             printf 'native diagnostics script failed\n' > "$DIAG/native-diagnostics.error"
           fi
           cp "$P/sources/native-libraries.txt" "$DIAG/native-libraries.txt"
-          if grep -q 'not found' "$P/sources/native-libraries.txt"; then echo 'Missing native shared library'; exit 1; fi
+          cat > "$D/native-gate.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const file = process.argv[2];
+          let diag;
+          try { diag = JSON.parse(readFileSync(file, 'utf8')); }
+          catch (e) { console.error('DIAGNOSTIC_MISSING: ' + (e?.message || e)); process.exit(1); }
+          const files = Array.isArray(diag.files) ? diag.files : [];
+          if (files.length === 0) { console.error('DIAGNOSTIC_MISSING: no native files'); process.exit(1); }
+          const target = 'linux-x64-glibc';
+          const nonTarget = new Set(['linux-x64-musl', 'linux-arm64/other-arch', 'linux-other-arch', 'darwin/other-os', 'windows/other-os']);
+          let failed = false;
+          for (const e of files) {
+            const reasons = [];
+            const f = e.file || {};
+            const h = e.readelfHeader || {};
+            const d = e.readelfDynamic || {};
+            const l = e.ldd || {};
+            const fileText = (f.stdout || '') + '\n' + (f.stderr || '');
+            const headerText = (h.stdout || '') + '\n' + (h.stderr || '');
+            const dynText = (d.stdout || '') + '\n' + (d.stderr || '');
+            const lddText = (l.stdout || '') + '\n' + (l.stderr || '');
+            if (typeof f.status !== 'number' || l.status === null || l.status === undefined) reasons.push('diagnostic command missing');
+            if (l.error) reasons.push('ldd diagnostic error: ' + l.error);
+            if (e.classification === target) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (h.status !== 0) reasons.push('readelf -h failed');
+              if (d.status !== 0) reasons.push('readelf -d failed');
+              if (l.status !== 0) reasons.push('ldd non-zero: ' + l.status);
+              if (!/ELF 64-bit/.test(fileText) || !/x86-64/.test(fileText)) reasons.push('file is not ELF x86-64');
+              if (!/Class:\s+ELF64/.test(headerText) || !/Machine:\s+Advanced Micro Devices X86-64/.test(headerText)) reasons.push('ELF class/machine not target x86-64');
+              if (!/Type:\s+DYN/.test(headerText)) reasons.push('ELF type not DYN');
+              if (!/\(NEEDED\)/.test(dynText)) reasons.push('no dynamic NEEDED entries');
+              if (/not a dynamic executable|statically linked/i.test(lddText)) reasons.push('not dynamically linked');
+              if ((e.notFound || []).length > 0 || /\bnot found\b/i.test(lddText)) reasons.push('missing shared library');
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('PASS\t' + e.relativePath + '\t' + e.package + '@' + e.version);
+            } else if (nonTarget.has(e.classification)) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (!e.selectionEvidence) reasons.push('no package selection evidence');
+              if (e.classification === 'linux-x64-musl') {
+                if (!(e.neededLibraries || []).some(x => /^libc\.musl/.test(x)) && !/musl/i.test(lddText)) reasons.push('not proven musl by dynamic dependencies');
+              }
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('NOT_APPLICABLE\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + e.classification);
+            } else {
+              failed = true;
+              console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\tunknown classification: ' + e.classification);
+            }
+          }
+          if (failed) process.exit(1);
+          JS
+          if ! node "$D/native-gate.mjs" "$DIAG/native-diagnostics/native-diagnostics.json" > "$DIAG/native-gate.txt" 2> "$DIAG/native-gate.stderr"; then
+            cat "$DIAG/native-gate.txt"
+            cat "$DIAG/native-gate.stderr" >&2
+            echo 'Native platform gate failed'
+            exit 1
+          fi
+          cat "$DIAG/native-gate.txt"
+          cat > "$D/runtime-smoke.cjs" <<'JS'
+          const { createRequire } = require('node:module');
+          const req = createRequire(process.argv[2] + '/package.json');
+          (async () => {
+            const koffi = req('koffi');
+            const libc = koffi.load('libc.so.6');
+            if (!(libc.func('int getpid(void)')() > 0)) throw new Error('koffi getpid failed');
+            console.log('koffi: normal entry + libc call OK');
+            const pty = req('node-pty');
+            const term = pty.spawn('/bin/sh', ['-c', 'exit 7'], { name: 'xterm-color', cols: 80, rows: 24, cwd: process.cwd(), env: process.env });
+            const exit = await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('node-pty timeout')), 15000); term.onExit(e => { clearTimeout(timer); resolve(e); }); });
+            if (exit.exitCode !== 7) throw new Error('node-pty exit=' + JSON.stringify(exit));
+            console.log('node-pty: normal entry + spawn exit=7 OK');
+            const sharp = req('sharp');
+            const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer();
+            if (png.length < 60) throw new Error('sharp png too small');
+            console.log('sharp: normal entry + PNG encode OK');
+            const { LocalSubprocessRuntime } = req('@deepseek-ai/dsh-subprocess-local');
+            const ctx = { reflect: { provide() {} }, effect(fn) { return fn(); }, logger: { info() {}, warn() {}, error() {}, debug() {} } };
+            const runtime = new LocalSubprocessRuntime(ctx);
+            const handle = runtime.spawn({ argv: ['/bin/echo', 'r7-subprocess-ok'], cwd: process.cwd(), stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } }, graceMs: 1000 });
+            const outcome = await handle.done;
+            const empty = await handle.waitForExit();
+            const text = handle.collected.stdout?.readFrom(0).text || '';
+            if (outcome.exitCode !== 0 || !empty || !text.includes('r7-subprocess-ok')) throw new Error('DSH subprocess smoke failed: ' + JSON.stringify({ outcome, empty, text }));
+            console.log('dsh-subprocess-local: normal entry + echo exit=0 OK');
+            console.log('RUNTIME_SMOKE_PASS');
+          })().catch(e => { console.error(e?.stack || e); process.exit(1); });
+          JS
+          if ! node "$D/runtime-smoke.cjs" "$P/app" > "$DIAG/runtime-smoke-online.log" 2>&1; then
+            cat "$DIAG/runtime-smoke-online.log" >&2
+            echo 'Runtime smoke failed'
+            exit 1
+          fi
+          cat "$DIAG/runtime-smoke-online.log"
           # A synthetic, dependency-free bundle; never the GoSoul candidate.
           mkdir -p "$D/probe" "$P/probe"
           printf '%s\n' '{"name":"dsh-r7-bootstrap-probe","version":"1.0.0","type":"module","main":"index.js","dsh":{"bundle":{"patch":"./cordis.patch.yml"}},"files":["index.js","cordis.patch.yml"]}' > "$D/probe/package.json"
@@ -249,6 +371,12 @@ jobs:
           rm -rf node_modules
           npm ci --offline --omit=dev --no-audit --no-fund
           export PATH="$R/app/node_modules/.bin:$PATH"
+          if ! node "$2" "$R/app" > "$HOME/runtime-smoke-offline.log" 2>&1; then
+            cat "$HOME/runtime-smoke-offline.log" >&2
+            echo 'Offline runtime smoke failed'
+            exit 1
+          fi
+          cat "$HOME/runtime-smoke-offline.log"
           test "$(pnpm --version)" = 12.29.0
           test "$(node -p "require('./node_modules/@deepseek-ai/dsh/package.json').version")" = 0.2.2-rc.5
           dsh --version
@@ -264,8 +392,8 @@ jobs:
           sudo -n unshare --net -- /bin/bash -c '
             set -e
             ip link set lo up
-            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$4" "$5"
-          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" 2>&1 | tee "$OUT/logs/offline-restore.log"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$4" "$5" "$6"
+          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" "$D/runtime-smoke.cjs" 2>&1 | tee "$OUT/logs/offline-restore.log"
           # Publish only the unmodified archive that passed the independent extraction.
           cp "$W/R7-Cloud-Runtime-linux-x64.tar.gz" "$OUT/"
           cp "$P/SOURCES.md" "$P/RESTORE.md" "$OUT/"
