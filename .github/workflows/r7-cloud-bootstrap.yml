@@ -1,0 +1,169 @@
+name: R7 Cloud Bootstrap (runtime only)
+
+on:
+  push:
+    branches: ['test/r7-cloud-bootstrap']
+    paths: ['.github/workflows/r7-cloud-bootstrap.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r7-cloud-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    if: github.repository == 'Leviathan916/dah-Go-go-Soul' && github.ref == 'refs/heads/test/r7-cloud-bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OUT: ${{ runner.temp }}/r7-bootstrap-output
+    steps:
+      - name: Prepare public fixed-version runtime and validate offline restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT/logs"
+          printf 'status=NOT_PASSED\n' > "$OUT/REPORT.txt"
+          exec > >(tee "$OUT/logs/bootstrap.log") 2>&1
+          trap 'rc=$?; printf "exit_code=%s\n" "$rc" >> "$OUT/REPORT.txt"; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          test "$(uname -s)" = Linux
+          uname -a
+          cat /etc/os-release
+          ldd --version | head -n 1
+          df -h .
+          free -m
+          sudo -n unshare --net -- /bin/true
+          W=$(mktemp -d /tmp/r7-bootstrap.XXXXXXXX)
+          P="$W/runtime"
+          mkdir -p "$P" "$W/build-home" "$W/restore-home" "$W/download"
+          # No checkout, no inherited DSH settings, no production secrets or tokens.
+          cat > "$W/build.sh" <<'SH'
+          set -Eeuo pipefail
+          P=$1; D=$2
+          export npm_config_registry=https://registry.npmjs.org/
+          export npm_config_cache="$P/npm-cache"
+          export npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null
+          export npm_config_audit=false npm_config_fund=false
+          base=https://nodejs.org/dist/v24.22.3
+          archive=node-v24.22.3-linux-x64.tar.xz
+          cd "$D"
+          curl --fail --show-error --silent --location --proto '=https' --retry 2 --connect-timeout 15 --max-time 180 "$base/$archive" -o "$archive"
+          curl --fail --show-error --silent --location --proto '=https' --retry 2 --connect-timeout 15 --max-time 60 "$base/SHASUMS256.txt" -o SHASUMS256.txt
+          awk -v name="$archive" '$2==name {print}' SHASUMS256.txt > node.sha256
+          test "$(wc -l < node.sha256)" -eq 1
+          sha256sum -c node.sha256
+          cp SHASUMS256.txt node.sha256 "$P/"
+          mkdir -p "$P/node" "$P/app" "$P/sources"
+          tar -xJf "$archive" -C "$P/node" --strip-components=1
+          export PATH="$P/node/bin:/usr/bin:/bin"
+          test "$(node --version)" = v24.22.3
+          npm --version
+          npm view '@deepseek-ai/dsh@0.2.2-rc.5' version dist --json > "$P/sources/dsh.json"
+          npm view 'pnpm@12.29.0' version dist --json > "$P/sources/pnpm.json"
+          cd "$P/app"
+          printf '%s\n' '{"name":"r7-cloud-runtime","version":"1.0.0","private":true,"dependencies":{"@deepseek-ai/dsh":"0.2.2-rc.5","pnpm":"12.29.0"}}' > package.json
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node - <<'JS'
+          const lock=require('./package-lock.json');
+          for(const [name,p] of Object.entries(lock.packages)) {
+            if(!name) continue;
+            if(p.link || !p.integrity || !p.resolved || new URL(p.resolved).origin !== 'https://registry.npmjs.org') throw new Error('Unexpected dependency source or missing integrity: '+name);
+          }
+          for(const [name,version] of Object.entries(require('./package.json').dependencies)) {
+            if(lock.packages['node_modules/'+name]?.version !== version) throw new Error('Version mismatch: '+name);
+          }
+          JS
+          npm ci --omit=dev --no-audit --no-fund
+          npm ls --all --json > "$P/sources/npm-tree.json"
+          export PATH="$P/app/node_modules/.bin:$PATH"
+          test "$(pnpm --version)" = 12.29.0
+          test "$(node -p "require('./node_modules/@deepseek-ai/dsh/package.json').version")" = 0.2.2-rc.5
+          dsh --version | tee "$P/sources/dsh-version.txt"
+          grep -Fx '0.2.2-rc.5' "$P/sources/dsh-version.txt"
+          # Only cache content from this clean public-registry installation.
+          rm -rf "$P/npm-cache/_logs" "$P/npm-cache/_update-notifier-last-checked"
+          find "$P/app/node_modules" -type f -name '*.node' -print0 | while IFS= read -r -d '' f; do
+            file "$f"
+            ldd "$f" || true
+          done > "$P/sources/native-libraries.txt"
+          if grep -q 'not found' "$P/sources/native-libraries.txt"; then echo 'Missing native shared library'; exit 1; fi
+          # A synthetic, dependency-free bundle; never the GoSoul candidate.
+          mkdir -p "$D/probe" "$P/probe"
+          printf '%s\n' '{"name":"dsh-r7-bootstrap-probe","version":"1.0.0","type":"module","main":"index.js","dsh":{"bundle":{"patch":"./cordis.patch.yml"}},"files":["index.js","cordis.patch.yml"]}' > "$D/probe/package.json"
+          printf '%s\n' 'export default {};' > "$D/probe/index.js"
+          printf '%s\n' '{}' > "$D/probe/cordis.patch.yml"
+          (cd "$D/probe" && npm pack --pack-destination "$P/probe" --ignore-scripts)
+          SH
+          env -i HOME="$W/build-home" DSH_HOME="$W/build-home/.dsh" XDG_CONFIG_HOME="$W/build-home/config" XDG_CACHE_HOME="$W/build-home/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$W/build.sh" "$P" "$W/download"
+          cat > "$P/SOURCES.md" <<'EOF'
+          # Runtime inputs
+          - Node 24.22.3 Linux x64: https://nodejs.org/dist/v24.22.3/ (official SHASUMS256.txt comparison, not an independent PGP verification).
+          - pnpm 12.29.0: https://github.com/pnpm/pnpm/releases/tag/v12.29.0
+          - DSH 0.2.2-rc.5: https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5
+          - npm registry package metadata, lockfile, dependency tree and native-library inventory in sources/ and app/.
+          - Transitive dependency versions resolved at build time and frozen by package-lock.json. No GoSoul source or candidate package.
+          EOF
+          cat > "$P/RESTORE.md" <<'EOF'
+          # Restore
+          Extract into a new directory on Linux x86_64; verify the external SHA256SUMS.txt and the internal file digest list. Inspect all symlinks before use. Set HOME, DSH_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME to new private directories. Clear inherited secrets and DSH variables. Prepend runtime/app/node_modules/.bin and runtime/node/bin to PATH. Use the shipped node/npm, not the host versions. For dependency reconstruction, cd runtime/app and run npm ci --offline --omit=dev --cache ../npm-cache --no-audit --no-fund, with network isolation. Verify node, npm, pnpm and dsh versions. The build validates a fresh extraction plus synthetic local bundle add/list/remove; this is not GoSoul acceptance or a guarantee of compatibility with other distributions.
+          EOF
+          # Internal regular-file manifest; outer archive hash also covers symlinks.
+          (cd "$P" && find . -type f ! -name SHA256SUMS.txt -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          tar -czf "$W/R7-Cloud-Runtime-linux-x64.tar.gz" -C "$W" runtime
+          mkdir -p "$W/restored"
+          tar -xzf "$W/R7-Cloud-Runtime-linux-x64.tar.gz" -C "$W/restored"
+          R="$W/restored/runtime"
+          (cd "$R" && sha256sum --quiet -c SHA256SUMS.txt)
+          cat > "$W/offline.sh" <<'SH'
+          set -Eeuo pipefail
+          R=$1
+          export PATH="$R/node/bin:/usr/bin:/bin"
+          export npm_config_registry=https://registry.npmjs.org/ npm_config_cache="$R/npm-cache"
+          export npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null
+          export npm_config_audit=false npm_config_fund=false npm_config_offline=true
+          test "$(id -u)" -ne 0
+          test -z "$(ip route show default)"
+          ip addr show
+          ip route show
+          test "$(node --version)" = v24.22.3
+          npm --version
+          cd "$R/app"
+          rm -rf node_modules
+          npm ci --offline --omit=dev --no-audit --no-fund
+          export PATH="$R/app/node_modules/.bin:$PATH"
+          test "$(pnpm --version)" = 12.29.0
+          test "$(node -p "require('./node_modules/@deepseek-ai/dsh/package.json').version")" = 0.2.2-rc.5
+          dsh --version
+          dsh plugin --help
+          dsh plugin --profile r7bootstrap add --offline "$R/probe/dsh-r7-bootstrap-probe-1.0.0.tgz"
+          dsh plugin --profile r7bootstrap list | tee "$HOME/probe-list.txt"
+          grep -F 'dsh-r7-bootstrap-probe' "$HOME/probe-list.txt"
+          dsh plugin --profile r7bootstrap remove dsh-r7-bootstrap-probe --offline
+          dsh plugin --profile r7bootstrap list | tee "$HOME/probe-removed.txt"
+          if grep -Fq 'dsh-r7-bootstrap-probe' "$HOME/probe-removed.txt"; then exit 1; fi
+          SH
+          uid=$(id -u); gid=$(id -g)
+          sudo -n unshare --net -- /bin/bash -c '
+            set -e
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$4" "$5"
+          ' _ "$uid" "$gid" "$W/restore-home" "$W/offline.sh" "$R" 2>&1 | tee "$OUT/logs/offline-restore.log"
+          # Publish only the unmodified archive that passed the independent extraction.
+          cp "$W/R7-Cloud-Runtime-linux-x64.tar.gz" "$OUT/"
+          cp "$P/SOURCES.md" "$P/RESTORE.md" "$OUT/"
+          cp "$P/app/package-lock.json" "$OUT/"
+          cp -r "$P/sources" "$OUT/"
+          (cd "$OUT" && sha256sum R7-Cloud-Runtime-linux-x64.tar.gz > SHA256SUMS.txt)
+          printf 'status=PASS\nScope=runtime bootstrap only; no GoSoul acceptance\n' > "$OUT/REPORT.txt"
+      - name: Upload logs and any successfully validated runtime
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r7-cloud-bootstrap-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r7-bootstrap-output/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
