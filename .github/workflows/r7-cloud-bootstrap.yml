@@ -42,7 +42,8 @@ jobs:
           # No checkout, no inherited DSH settings, no production secrets or tokens.
           cat > "$W/build.sh" <<'SH'
           set -Eeuo pipefail
-          P=$1; D=$2
+          P=$1; D=$2; DIAG=$3
+          mkdir -p "$DIAG"
           export npm_config_registry=https://registry.npmjs.org/
           export npm_config_cache="$P/npm-cache"
           export npm_config_userconfig="$HOME/user.npmrc"
@@ -69,6 +70,7 @@ jobs:
           cd "$P/app"
           printf '%s\n' '{"name":"r7-cloud-runtime","version":"1.0.0","private":true,"dependencies":{"@deepseek-ai/dsh":"0.2.2-rc.5","pnpm":"12.29.0"}}' > package.json
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cp "$P/app/package-lock.json" "$DIAG/package-lock.json"
           node - <<'JS'
           const lock=require('./package-lock.json');
           for(const [name,p] of Object.entries(lock.packages)) {
@@ -81,6 +83,13 @@ jobs:
           JS
           npm ci --omit=dev --no-audit --no-fund
           npm ls --all --json > "$P/sources/npm-tree.json"
+          cp "$P/sources/npm-tree.json" "$DIAG/npm-tree.json"
+          npm_scripts_rc=0
+          npm install-scripts ls --all --json > "$DIAG/npm-install-scripts.json" 2> "$DIAG/npm-install-scripts.stderr" || npm_scripts_rc=$?
+          printf '%s\n' "$npm_scripts_rc" > "$DIAG/npm-install-scripts.exit"
+          npm_scripts_text_rc=0
+          npm install-scripts ls --all > "$DIAG/npm-install-scripts.txt" 2> "$DIAG/npm-install-scripts-text.stderr" || npm_scripts_text_rc=$?
+          printf '%s\n' "$npm_scripts_text_rc" > "$DIAG/npm-install-scripts-text.exit"
           export PATH="$P/app/node_modules/.bin:$PATH"
           test "$(pnpm --version)" = 12.29.0
           test "$(node -p "require('./node_modules/@deepseek-ai/dsh/package.json').version")" = 0.2.2-rc.5
@@ -92,6 +101,106 @@ jobs:
             file "$f"
             ldd "$f" || true
           done > "$P/sources/native-libraries.txt"
+          cat > "$D/native-diagnostics.mjs" <<'JS'
+          import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          import { join, basename, relative } from 'node:path';
+          import { spawnSync } from 'node:child_process';
+          const [root, outRoot] = process.argv.slice(2);
+          mkdirSync(outRoot, { recursive: true });
+          mkdirSync(join(outRoot, 'raw'), { recursive: true });
+          function run(cmd, args) {
+            const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+            return { cmd, args, status: r.status, signal: r.signal, error: r.error ? String(r.error) : null,
+              stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+          }
+          function packageOf(rel) {
+            const parts = rel.split('/');
+            let idx = -1;
+            for (let i = 0; i < parts.length - 1; i++) if (parts[i] === 'node_modules') idx = i;
+            if (idx < 0) return { name: '', version: '', dir: '' };
+            let name = parts[idx + 1] || '';
+            let off = 2;
+            if (name.startsWith('@') && parts[idx + 2]) { name += '/' + parts[idx + 2]; off = 3; }
+            const dir = parts.slice(0, idx + off).join('/');
+            let version = '';
+            try { version = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).version ?? ''; } catch {}
+            return { name, version, dir };
+          }
+          function classify(fileOut, dynOut, lddOut) {
+            if (/Mach-O/.test(fileOut)) return 'darwin/other-os';
+            if (/PE32|MS-DOS/.test(fileOut)) return 'windows/other-os';
+            if (!/ELF/.test(fileOut)) return 'other/unknown-format';
+            if (/AArch64|aarch64|ARM aarch64|ARM, EABI/.test(fileOut)) return 'linux-arm64/other-arch';
+            if (!/x86-64|AMD x86-64/.test(fileOut)) return 'linux-other-arch';
+            const all = dynOut + '\n' + lddOut;
+            if (/musl/i.test(all)) return 'linux-x64-musl';
+            if (/not a dynamic executable|statically linked|no dynamic section/i.test(all)) return 'linux-x64-static-or-pie';
+            return 'linux-x64-glibc';
+          }
+          function notFound(text) {
+            const out = [];
+            for (const line of String(text).split(/\r?\n/)) {
+              if (/\bnot found\b/i.test(line)) {
+                const m = line.match(/^\s*(\S+)\s*=>\s*not found\b/);
+                out.push({ line, missing: m ? m[1] : '' });
+              }
+            }
+            return out;
+          }
+          const found = spawnSync('find', [root, '-type', 'f', '-name', '*.node', '-print0'],
+            { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+          const files = (found.stdout || '').split('\0').filter(Boolean).sort();
+          const entries = [];
+          const triggers = [];
+          let index = 0;
+          for (const f of files) {
+            const rel = relative(root, f).split('\\').join('/');
+            const pkg = packageOf(rel);
+            const file = run('file', [f]);
+            const elfH = run('readelf', ['-h', f]);
+            const elfD = run('readelf', ['-d', f]);
+            const ldd = run('ldd', [f]);
+            const fileText = file.stdout + '\n' + file.stderr;
+            const dynText = elfD.stdout + '\n' + elfD.stderr;
+            const lddText = ldd.stdout + '\n' + ldd.stderr;
+            const prefix = String(index++).padStart(4, '0') + '-' + basename(f).replace(/[^A-Za-z0-9._-]/g, '_');
+            const raw = join(outRoot, 'raw');
+            writeFileSync(join(raw, prefix + '.path.txt'), rel + '\n');
+            for (const [name, r] of [['file', file], ['readelf-h', elfH], ['readelf-d', elfD], ['ldd', ldd]]) {
+              writeFileSync(join(raw, prefix + '.' + name + '.stdout'), r.stdout);
+              writeFileSync(join(raw, prefix + '.' + name + '.stderr'), r.stderr);
+              writeFileSync(join(raw, prefix + '.' + name + '.exit'), String(r.status) + '\n');
+            }
+            const hits = notFound(lddText);
+            const entry = {
+              relativePath: rel,
+              package: pkg.name,
+              version: pkg.version,
+              prebuiltPath: /(^|\/)prebuilds\//.test(rel),
+              classification: classify(fileText, dynText, lddText),
+              file, readelfHeader: elfH, readelfDynamic: elfD, ldd,
+              notFound: hits,
+              rawPrefix: 'raw/' + prefix
+            };
+            entries.push(entry);
+            for (const hit of hits) triggers.push({ relativePath: rel, package: pkg.name, version: pkg.version, ...hit });
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.json'), JSON.stringify({
+            root, node: process.version, generatedAt: new Date().toISOString(), files: entries, triggers
+          }, null, 2));
+          const summary = [];
+          for (const e of entries) {
+            summary.push([e.relativePath, e.package, e.version, e.prebuiltPath ? 'prebuilt' : 'installed', e.classification,
+              'ldd_exit=' + e.ldd.status, 'ldd_error=' + (e.ldd.error || 'none'), 'triggers=' + e.notFound.length].join('\t'));
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.txt'), summary.join('\n') + '\n');
+          writeFileSync(join(outRoot, 'native-diagnostics.triggers.txt'),
+            triggers.length ? triggers.map(t => [t.relativePath, t.package, t.version, t.missing || 'UNKNOWN_MISSING_LIBRARY', t.line].join('\t')).join('\n') + '\n' : 'none\n');
+          JS
+          if ! node "$D/native-diagnostics.mjs" "$P/app" "$DIAG/native-diagnostics"; then
+            printf 'native diagnostics script failed\n' > "$DIAG/native-diagnostics.error"
+          fi
+          cp "$P/sources/native-libraries.txt" "$DIAG/native-libraries.txt"
           if grep -q 'not found' "$P/sources/native-libraries.txt"; then echo 'Missing native shared library'; exit 1; fi
           # A synthetic, dependency-free bundle; never the GoSoul candidate.
           mkdir -p "$D/probe" "$P/probe"
@@ -100,7 +209,7 @@ jobs:
           printf '%s\n' '{}' > "$D/probe/cordis.patch.yml"
           (cd "$D/probe" && npm pack --pack-destination "$P/probe" --ignore-scripts)
           SH
-          env -i HOME="$W/build-home" DSH_HOME="$W/build-home/.dsh" XDG_CONFIG_HOME="$W/build-home/config" XDG_CACHE_HOME="$W/build-home/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$W/build.sh" "$P" "$W/download"
+          env -i HOME="$W/build-home" DSH_HOME="$W/build-home/.dsh" XDG_CONFIG_HOME="$W/build-home/config" XDG_CACHE_HOME="$W/build-home/cache" PATH=/usr/bin:/bin LANG=C.UTF-8 CI=true bash "$W/build.sh" "$P" "$W/download" "$OUT"
           cat > "$P/SOURCES.md" <<'EOF'
           # Runtime inputs
           - Node 24.22.3 Linux x64: https://nodejs.org/dist/v24.22.3/ (official SHASUMS256.txt comparison, not an independent PGP verification).
