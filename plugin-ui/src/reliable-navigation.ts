@@ -83,7 +83,7 @@ export class ReliableNavigation {
     if (response.status === 409) {
       this.negotiated = true; // Never downgrade after a capacity refusal.
       if (this.closed || typeof globalThis.confirm !== 'function' ||
-          !globalThis.confirm('导航页面已满。是否放弃本宿主内空闲至少15分钟、可安全释放页面的未确认导航回执？旧导航不重发，棋局不回滚；恢复后请重新选择。')) {
+          !globalThis.confirm('导航页面已满。是否放弃当前 DSH 身份下空闲至少15分钟、可安全释放页面的未确认导航回执（DSH 共享浏览器 owner 的其他页面也可能受影响）？旧导航不重发，棋局不回滚；恢复后请重新选择。')) {
         this.report('导航页面容量已满，未放弃任何回执'); return false;
       }
       if (this.closed) return false;

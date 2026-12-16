@@ -10,7 +10,8 @@ import { mkEngine } from '../../engine/test/helpers';
 import type { CordisLikeContext } from '@gosoul/dsh-adapter';
 
 type Route = { path: string; handler(req: IncomingMessage, res: ServerResponse): void | Promise<void> };
-type Gate = { requestRejection(request: {headers: IncomingMessage['headers']}): unknown };
+type Gate = { requestRejection(request: {headers: IncomingMessage['headers']}): unknown; admit?(request: {headers: IncomingMessage['headers']}): unknown };
+const acceptedPeer = {peer:{id:'auth-test-peer',principal:{kind:'owner'},signal:new AbortController().signal}};
 const probes = [
   [GO_RPC_PATH, 'POST'], [GO_SOUL_RPC_PATH, 'POST'],
   [GO_RPC_PATH+'?boot=old-boot&since=0', 'GET'], [GO_SOUL_RPC_PATH+'?boot=old-boot&since=0', 'GET'],
@@ -56,7 +57,7 @@ for(const [name,connection] of [
 
 test('route auth: documented DSH gate rejects absent and forged credentials; valid session works',async()=>{
   let available=true;let calls=0;
-  const gate:Gate={requestRejection({headers}){assert.equal(this,gate);calls++;if(!available)throw Error('service lost');if(headers.origin==='http://evil.example')return 403;return headers.cookie==='test-session=accepted'?undefined:401;}};
+  const gate:Gate={admit:()=>acceptedPeer,requestRejection({headers}){assert.equal(this,gate);calls++;if(!available)throw Error('service lost');if(headers.origin==='http://evil.example')return 403;return headers.cookie==='test-session=accepted'?undefined:401;}};
   const f=await fixture(gate);try{
     await f.denied(401);await f.denied(401,{cookie:'test-session=forged'});assert.equal(calls,14);
     const auth={cookie:'test-session=accepted'};
@@ -72,7 +73,7 @@ test('route auth: documented DSH gate rejects absent and forged credentials; val
 });
 
 test('route auth: denied write never changes game and denied grants never consume slots',async()=>{
-  const f=await fixture({requestRejection:({headers}:Parameters<Gate['requestRejection']>[0])=>headers.cookie==='test-session=accepted'?undefined:401});
+  const f=await fixture({admit:()=>acceptedPeer,requestRejection:({headers}:Parameters<Gate['requestRejection']>[0])=>headers.cookie==='test-session=accepted'?undefined:401});
   try{
     const before=f.game.getSnapshot();
     const r=await f.send(GO_SOUL_RPC_PATH,'POST',{}, {requestId:'denied-write',type:'play',payload:{point:{x:3,y:3}}});assert.equal(r.status,401);assert.equal(f.game.getSnapshot().version,before.version);
@@ -93,4 +94,14 @@ test('route auth: suite mounts only through combined Web and connection injectio
   };
   try{await apply(ctx,{autoAnalyze:false});assert.deepEqual(depsSeen,[['webServer','connection']]);assert.equal(mountCount,0);assert.ok(ctx.goRpc,'headless service remains available');}
   finally{for(const dispose of disposers)await dispose();}
+});
+
+
+test('route auth: identity method absent leaves ordinary authenticated RPC available but denies navigation grant',async()=>{
+  const f=await fixture({requestRejection:()=>undefined});try{
+    assert.equal((await f.send(GO_SOUL_RPC_PATH,'POST')).status,200);
+    assert.equal((await f.send(GO_NAVIGATION_PATH,'POST')).status,503);
+    assert.equal((await f.send(GO_NAVIGATION_PATH,'DELETE')).status,503);
+    assert.equal(f.game.navigationUsage.receipts,0);
+  }finally{await f.dispose();}
 });

@@ -24,6 +24,7 @@ interface WebServerLike {
 
 interface ConnectionLike {
   requestRejection(request: { headers: Record<string, string | string[] | undefined> }): unknown;
+  admit?(request: { headers: Record<string, string | string[] | undefined> }): unknown;
 }
 
 export const GO_RPC_PATH = '/api/go-katago/rpc';
@@ -77,7 +78,12 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
   const handler = createNodeHttpHandler(host, { path: GO_RPC_PATH, pollTimeoutMs: 20_000 });
   let pages = existingNavigationPages(host);
   const soulHandler = createNodeHttpHandler(host, { path: GO_SOUL_RPC_PATH, pollTimeoutMs: 20_000,
-    navigationSubject: req => navigationOriginOk(req) ? pages?.subject(req) : undefined });
+    navigationSubject: req => {
+      if (!navigationOriginOk(req)) return undefined;
+      // Re-admit after the asynchronous body read, not just at route entry.
+      const admission = navigationAdmission(req);
+      return 'peer' in admission ? pages?.subject(req, admission.peer) : undefined;
+    } });
 
   const rejectOrStatus = (req: IncomingMessage): number => {
     // DSH 0.2.2-rc.5: undefined is the only successful admission result.
@@ -92,6 +98,27 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
       return 503;
     }
   };
+
+  // DSH rc.5 admits a server-issued Peer, not a caller-chosen account or
+  // cookie string. Browser connections share one owner Peer; API Peers do not.
+  // Never fall back to a host-wide identity when the identity API is unavailable.
+  function navigationAdmission(req: IncomingMessage): { peer: string } | { status: number } {
+    try {
+      if (!connection || typeof connection.admit !== 'function') return { status: 503 };
+      const admission = connection.admit({ headers: req.headers });
+      if (!admission || typeof admission !== 'object') return { status: 503 };
+      if ('rejection' in admission) {
+        if ('peer' in admission) return { status: 503 };
+        return { status: admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503 };
+      }
+      if (!('peer' in admission)) return { status: 503 };
+      const peer = admission.peer as { id?: unknown; principal?: { kind?: unknown }; signal?: { aborted?: boolean } } | undefined;
+      if (!peer || typeof peer.id !== 'string' || !peer.id || peer.id.length > 256 || typeof peer.principal?.kind !== 'string' || typeof peer.signal?.aborted !== 'boolean') return { status: 503 };
+      if (peer.principal.kind !== 'owner') return { status: 403 };
+      if (peer.signal.aborted) return { status: 401 };
+      return { peer: peer.id };
+    } catch { return { status: 503 }; }
+  }
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {
     const text = JSON.stringify(body);
@@ -123,9 +150,10 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
       const status = rejectOrStatus(req);
       if (status !== 0) { send(res, status, { ok: false, error: '无权访问' }); return; }
       if (!navigationOriginOk(req)) { send(res, 403, { ok: false, error: '导航需要本机同源页面' }); return; }
+      const admission = navigationAdmission(req);
+      if ('status' in admission) { send(res, admission.status, { ok: false, error: '无法确认导航身份或权限' }); return; }
       if (req.method === 'POST' && req.headers[NAVIGATION_RECOVER_HEADER] !== undefined) {
-        // Same authenticated, same-origin boundary as grant. No caller-supplied
-        // owner or command ID; only an explicit shared-host recovery action.
+        // Same authenticated Peer as grant; no caller-supplied owner or command ID.
         if (req.headers[NAVIGATION_OPEN_HEADER] !== undefined || req.headers[NAVIGATION_HEADER] !== undefined) {
           send(res, 400, { ok: false, error: '无效恢复请求' }); return;
         }
@@ -133,18 +161,18 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
           send(res, 409, { ok: false, error: '宿主已变化，请重新同步' }); return;
         }
         try {
-          const result = pages?.recover();
-          if (!result?.released) send(res, 409, { ok: false, error: '暂无可安全释放的超期页面' });
+          const result = pages?.recover(admission.peer);
+          if (!result?.released) send(res, 409, { ok: false, error: '当前身份暂无可安全释放的超期页面' });
           else send(res, 200, { ok: true, ...result });
         } catch { send(res, 503, { ok: false, error: '页面恢复暂不可用' }); }
       } else if (req.method === 'POST' && req.headers[NAVIGATION_OPEN_HEADER] === '1') {
         try {
           pages ??= navigationPages(host);
-          const grant = pages.open();
+          const grant = pages.open(admission.peer);
           send(res, grant ? 200 : 409, grant ?? { ok: false, error: '导航页面容量已满，未确认记录不会自动清除' });
         } catch { send(res, 503, { ok: false, error: '可靠导航暂不可用' }); }
       } else if (req.method === 'DELETE') {
-        const empty = pages?.close(req);
+        const empty = pages?.close(req, admission.peer);
         send(res, empty === undefined ? 404 : 200, { ok: empty !== undefined, empty });
       } else send(res, 400, { ok: false, error: '无效导航页面请求' });
     },

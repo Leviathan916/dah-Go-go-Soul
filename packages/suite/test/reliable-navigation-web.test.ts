@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Game } from '@gosoul/core';
 import { createGoCoachTools } from '@gosoul/coach';
@@ -27,13 +27,18 @@ async function fixture(now?: () => number) {
   if (now) { const original = Date.now; try { Date.now = now; navigationPages(host); } finally { Date.now = original; } }
   const routes = new Map<string,Route>();
   let denied = false;
+  const peerB = new AbortController();
+  const peerA = new AbortController();
+  let routeEntered: (()=>void)|undefined;
+  let admission: ((req: {headers: IncomingMessage['headers']})=>unknown) | undefined = ({headers}) => ({peer:{id:headers.cookie === 'peer=B' ? 'B' : 'A',principal:{kind:'owner'},signal:headers.cookie === 'peer=B' ? peerB.signal : peerA.signal}});
   const ctx = { webServer: { register(r: Route) { routes.set(r.path,r); return ()=>routes.delete(r.path); } },
-    connection: { requestRejection: () => denied ? 401 : undefined } };
+    connection: { requestRejection: () => denied ? 401 : undefined, admit: (req: {headers: IncomingMessage['headers']}) => denied ? {rejection:401} : admission?.(req) } };
   let unmount = mountGoRpcBridge(ctx, host)!;
   const server = createServer((req,res)=>{
     const route = routes.get(new URL(req.url!, 'http://localhost').pathname);
     if (!route) { res.statusCode=404;res.end();return; }
-    void Promise.resolve(route.handler(req,res)).catch(e=>{res.statusCode=500;res.end(String(e));});
+    const handled=route.handler(req,res);routeEntered?.();routeEntered=undefined;
+    void Promise.resolve(handled).catch(e=>{res.statusCode=500;res.end(String(e));});
   });
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -69,7 +74,7 @@ async function fixture(now?: () => number) {
     return {remote,nav,reports,calls};
   }
   return {game,host,origin,send,open,grant,close,rpc,command,client,
-    deny:(value:boolean)=>{denied=value;},remount:()=>{unmount();unmount=mountGoRpcBridge(ctx,host)!;},
+    disposePeerB:()=>peerB.abort(),entered:()=>new Promise<void>(r=>{routeEntered=r;}),setAdmission:(value:typeof admission)=>{admission=value;}, deny:(value:boolean)=>{denied=value;},remount:()=>{unmount();unmount=mountGoRpcBridge(ctx,host)!;},
     async dispose(){for(const c of clients)c();unmount();host.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));await engine.stop();}};
 }
 
@@ -181,13 +186,13 @@ test('reliable web: page expiry only seals, never assumes unconfirmed commit pro
   let now=0;
   try{
     const pages=new NavigationPages(host,()=>now);
-    const grants=Array.from({length:8},()=>pages.open()!);
+    const grants=Array.from({length:8},()=>pages.open('A')!);
     const a=grants[0],request={headers:{[TOKEN]:a.token}} as unknown as IncomingMessage;
     const s=(await host.handle({requestId:'stamp',type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;treeRev:number;rev:number}};
     const q={requestId:a.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.stamp.bootId,docEpoch:s.stamp.docEpoch,expectedRev:s.stamp.rev,expectedTreeRev:s.stamp.treeRev,knownTreeRev:s.stamp.treeRev,fromNode:game.current.id,evalFence:1}};
-    const owner=pages.subject(request)!;assert.ok((await host.navigationCommand(owner,q)).ok);
-    now=a.idleMs+1;const fresh=pages.open();assert.ok(fresh);assert.notEqual(fresh.prefix,a.prefix);
-    assert.equal(game.navigationUsage.receipts,1);assert.equal(pages.subject(request),owner);
+    const owner=pages.subject(request,'A')!;assert.ok((await host.navigationCommand(owner,q)).ok);
+    now=a.idleMs+1;const fresh=pages.open('A');assert.ok(fresh);assert.notEqual(fresh.prefix,a.prefix);
+    assert.equal(game.navigationUsage.receipts,1);assert.equal(pages.subject(request,'A'),owner);
     assert.equal((await host.navigationCommand(owner,{...q,requestId:a.prefix+2})).error?.code,'SPACE_CLOSED');
   }finally{host.close();await engine.stop();}
 });
@@ -331,11 +336,11 @@ test('recovery: recently touched page and undelivered notice remain pinned',asyn
 test('recovery: admitted flight blocks recovery without sealing or cancelling it',async()=>{
   const game=Game.fromSgf(SGF),engine=mkEngine(),host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine}),autoAnalyze:false});let now=0;
   try{
-    const pages=new NavigationPages(host,()=>now);const grants=Array.from({length:8},()=>pages.open()!);
-    const g=grants[0],owner=pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage)!;
+    const pages=new NavigationPages(host,()=>now);const grants=Array.from({length:8},()=>pages.open('A')!);
+    const g=grants[0],owner=pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage,'A')!;
     const {stamp:s}=(await host.handle({requestId:'flight-stamp',type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;treeRev:number;rev:number}};
     const flight=host.navigationCommand(owner,{requestId:g.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.bootId,docEpoch:s.docEpoch,expectedRev:s.rev,expectedTreeRev:s.treeRev,knownTreeRev:s.treeRev,fromNode:game.current.id,evalFence:1}});
-    now=g.idleMs;assert.deepEqual(pages.recover(),{released:0,abandoned:0});
+    now=g.idleMs;assert.deepEqual(pages.recover('A'),{released:0,abandoned:0});
     assert.ok((await flight).ok);assert.equal(game.navigationUsage.receipts,1);
   }finally{host.close();await engine.stop();}
 });
@@ -397,4 +402,90 @@ test('recovery: successful response does not authorize writes until snapshot rea
     allowRead=true;assert.equal(await p.remote.navigateTo(target),false);assert.equal(reads,3);assert.equal(count(p.calls,'navigate'),0);
     assert.equal(await p.remote.navigateTo(target),true);assert.equal(count(p.calls,'navigate'),1);assert.equal(f.game.navigationUsage.receipts,0);
   }finally{if(old)Object.defineProperty(globalThis,'confirm',old);else Reflect.deleteProperty(globalThis,'confirm');await f.dispose();}
+});
+
+
+test('peer boundary: another authenticated Peer cannot recover or use a stolen page capability',async()=>{
+  let now=0;const f=await fixture(()=>now);try{
+    const {grants,commands}=await fillPinned(f);const boot=grants[0].bootId;
+    const before=f.game.getSnapshot();now=grants[0].idleMs;
+    const b={cookie:'peer=B'};
+    assert.equal((await f.rpc(await f.command(grants[0],2,f.game.getSnapshot().line[2].id),grants[0],GO_SOUL_RPC_PATH,b)).status,403);
+    const stolen=await f.rpc({requestId:'foreign-lookup',type:'navigationReceipt',payload:{...(commands[0].payload as Record<string,unknown>),commandId:commands[0].requestId}},grants[0],GO_SOUL_RPC_PATH,b);
+    assert.equal(stolen.status,403);
+    assert.equal((await f.rpc({requestId:commands[0].requestId,type:'navigationAck',payload:{}},grants[0],GO_SOUL_RPC_PATH,b)).status,403);
+    assert.equal((await f.send(f.origin+GO_NAVIGATION_PATH,{method:'DELETE',headers:{[TOKEN]:grants[0].token,...b}})).status,404);
+    assert.equal((await recover(f,boot,{...b,'x-peer-id':'A'})).status,409);
+    assert.deepEqual(f.game.navigationUsage,{receipts:8,pending:0});
+    assert.deepEqual(f.game.getSnapshot(),before);
+    assert.equal((await recover(f,boot)).status,200);
+    assert.deepEqual(f.game.navigationUsage,{receipts:0,pending:0});
+  }finally{await f.dispose();}
+});
+
+test('peer boundary: recovery only abandons caller-owned expired pages in a mixed registry',async()=>{
+  let now=0;const f=await fixture(()=>now);try{
+    const b={cookie:'peer=B'};const all:Grant[]=[];
+    for(let i=0;i<8;i++){
+      const h=i%2?b:{};const r=await f.open(h);assert.equal(r.status,200);const g=await r.json() as Grant;all.push(g);
+      assert.ok((await f.rpc(await f.command(g,1,f.game.getSnapshot().line[(i+1)%4].id),g,GO_SOUL_RPC_PATH,h)).reply.ok);
+    }
+    now=all[0].idleMs;const before=f.game.getSnapshot();const r=await recover(f,all[0].bootId);
+    assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,released:4,abandoned:4});
+    assert.equal(f.game.navigationUsage.receipts,4);assert.deepEqual(f.game.getSnapshot(),before);
+    assert.equal((await f.send(f.origin+GO_NAVIGATION_PATH,{method:'DELETE',headers:{[TOKEN]:all[1].token,...b}})).status,200);
+  }finally{await f.dispose();}
+});
+
+test('peer boundary: missing, malformed, rejected or non-owner admission cannot grant or abandon',async()=>{
+  let now=0;const f=await fixture(()=>now);try{
+    const {grants}=await fillPinned(f);now=grants[0].idleMs;
+    for(const [value,status] of [[undefined,503],[null,503],[{},503],[{peer:{id:''}},503],[{peer:{id:'A',principal:{kind:'viewer'},signal:{aborted:false}}},403],[{rejection:401},401],[{peer:{id:'A',principal:{kind:'owner'},signal:{aborted:true}}},401],[{peer:{id:'A',principal:{kind:'owner'}},rejection:401},503]] as const){
+      f.setAdmission(()=>value);assert.equal((await f.open()).status,status);assert.equal((await recover(f,grants[0].bootId)).status,status);
+      assert.equal(f.game.navigationUsage.receipts,8);
+    }
+    f.setAdmission(()=>{throw Error('admission unavailable');});assert.equal((await recover(f,grants[0].bootId)).status,503);
+    f.setAdmission(undefined);assert.equal((await recover(f,grants[0].bootId)).status,503);
+  }finally{await f.dispose();}
+});
+
+
+test('peer hardening: missing or malformed lifetime signal fails closed',async()=>{
+ const f=await fixture();try{
+  for(const signal of [undefined,{}, {aborted:'false'}]){
+   f.setAdmission(()=>({peer:{id:'A',principal:{kind:'owner'},signal}}));
+   assert.equal((await f.open()).status,503);
+  }
+ }finally{await f.dispose();}
+});
+
+test('peer hardening: simultaneous recovery releases receipts once',async()=>{
+ let now=0;const f=await fixture(()=>now);try{
+  const {grants}=await fillPinned(f);now=grants[0].idleMs;const before=f.game.getSnapshot();
+  const responses=await Promise.all([recover(f,grants[0].bootId),recover(f,grants[0].bootId)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual(await responses.find(r=>r.status===200)!.json(),{ok:true,released:8,abandoned:8});
+  assert.deepEqual(f.game.navigationUsage,{receipts:0,pending:0});assert.deepEqual(f.game.getSnapshot(),before);
+ }finally{await f.dispose();}
+});
+
+test('peer hardening: disposed foreign Peer cannot be taken over, even after 24 hours',async()=>{
+ let now=0;const f=await fixture(()=>now);try{
+  const b={cookie:'peer=B'};const gs:Grant[]=[];
+  for(let i=0;i<8;i++){const r=await f.open(b);assert.equal(r.status,200);const g=await r.json() as Grant;gs.push(g);assert.ok((await f.rpc(await f.command(g,1,f.game.getSnapshot().line[(i+1)%4].id),g,GO_SOUL_RPC_PATH,b)).reply.ok);}
+  const before=f.game.getSnapshot();f.disposePeerB();now=gs[0].idleMs*96;
+  assert.equal((await recover(f,gs[0].bootId,b)).status,401);assert.equal((await recover(f,gs[0].bootId)).status,409);assert.equal((await f.open()).status,409);
+  assert.deepEqual(f.game.navigationUsage,{receipts:8,pending:0});assert.deepEqual(f.game.getSnapshot(),before);
+ }finally{await f.dispose();}
+});
+
+test('peer hardening: re-admission rejects a Peer revoked during body read',async()=>{
+ const f=await fixture();try{
+  const b={cookie:'peer=B'};const r=await f.open(b);assert.equal(r.status,200);const g=await r.json() as Grant;
+  const q=await f.command(g,1,f.game.getSnapshot().line[1].id);const before=f.game.getSnapshot(),body=JSON.stringify(q);const entered=f.entered();
+  const req=httpRequest(f.origin+GO_SOUL_RPC_PATH,{method:'POST',headers:{...b,origin:f.origin,[TOKEN]:g.token,'content-type':'application/json','content-length':Buffer.byteLength(body)}});
+  const response=new Promise<number|undefined>((resolve,reject)=>{req.on('error',reject);req.on('response',res=>{res.resume();res.on('end',()=>resolve(res.statusCode));res.on('error',reject);});});
+  req.write(body.slice(0,1));await entered;f.disposePeerB();req.end(body.slice(1));
+  assert.equal(await response,403);assert.deepEqual(f.game.getSnapshot(),before);assert.equal(f.game.navigationUsage.receipts,0);
+ }finally{await f.dispose();}
 });

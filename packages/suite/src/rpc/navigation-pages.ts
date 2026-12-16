@@ -2,15 +2,15 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { GoRpcHost } from './host';
 
-// Per-host, bounded page principals. A capability is not a DSH account ID.
-// It is issued only by the bridge after the existing trust and origin checks.
+// Per-host bounded page slots, each bound to a DSH-admitted Peer ID.
+// Peer ID is a connection scope, not an account ID.
 const PAGE_COUNT = 8;
 const IDLE_MS = 15 * 60_000;
 export const NAVIGATION_HEADER = 'x-gosoul-navigation';
 export const NAVIGATION_OPEN_HEADER = 'x-gosoul-navigation-open';
 export const NAVIGATION_RECOVER_HEADER = 'x-gosoul-navigation-recover';
 
-type Page = { owner: string; prefix: string; token: string; touched: number; sealed: boolean };
+type Page = { peer: string; owner: string; prefix: string; token: string; touched: number; sealed: boolean };
 const registries = new WeakMap<GoRpcHost, NavigationPages>();
 export function existingNavigationPages(host: GoRpcHost): NavigationPages | undefined { return registries.get(host); }
 export function navigationPages(host: GoRpcHost): NavigationPages {
@@ -34,7 +34,7 @@ export class NavigationPages {
     return empty;
   }
 
-  open() {
+  open(peer: string) {
     for (const p of this.pages.values()) {
       if (p.sealed || this.now() - p.touched >= IDLE_MS) this.seal(p);
     }
@@ -43,17 +43,17 @@ export class NavigationPages {
     if (!owner) return undefined;
     const grant = this.windows.openEval(owner);
     const token = randomBytes(32).toString('hex');
-    this.pages.set(token, { owner, prefix: grant.prefix, token, touched: this.now(), sealed: false });
+    this.pages.set(token, { peer, owner, prefix: grant.prefix, token, touched: this.now(), sealed: false });
     return { ...grant, token, bootId: this.host.streamBoot, idleMs: IDLE_MS };
   }
 
-  // Explicit shared-host recovery, only when capacity is exhausted. A clock
+  // Explicit same-Peer recovery, only when capacity is exhausted. A clock
   // never confirms a command. Recent or notification-pinned pages survive.
-  recover(): { released: number; abandoned: number } {
+  recover(peer: string): { released: number; abandoned: number } {
     const result = { released: 0, abandoned: 0 };
     if (!this.windows.canRecover() || this.pages.size < PAGE_COUNT) return result;
     const now = this.now();
-    const expired = [...this.pages.values()].filter(p => now - p.touched >= IDLE_MS);
+    const expired = [...this.pages.values()].filter(p => p.peer === peer && now - p.touched >= IDLE_MS);
     for (const p of expired) if (this.seal(p)) result.released++;
     // If ordinary expiry freed capacity, do not discard any receipt.
     if (result.released) return result;
@@ -67,8 +67,8 @@ export class NavigationPages {
     return result;
   }
 
-  subject(req: IncomingMessage): string | undefined {
-    const p = this.get(req);
+  subject(req: IncomingMessage, peer: string): string | undefined {
+    const p = this.get(req, peer);
     if (!p) return undefined;
     p.touched = this.now();
     // Sealed windows can still answer receipt queries and ACKs; the host
@@ -76,15 +76,16 @@ export class NavigationPages {
     return p.owner;
   }
 
-  close(req: IncomingMessage): boolean | undefined {
-    const p = this.get(req);
+  close(req: IncomingMessage, peer: string): boolean | undefined {
+    const p = this.get(req, peer);
     return p ? this.seal(p) : undefined;
   }
 
   sealAll(): void { for (const p of this.pages.values()) this.seal(p); }
 
-  private get(req: IncomingMessage): Page | undefined {
+  private get(req: IncomingMessage, peer: string): Page | undefined {
     const token = req.headers[NAVIGATION_HEADER];
-    return typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) ? this.pages.get(token) : undefined;
+    const page = typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) ? this.pages.get(token) : undefined;
+    return page?.peer === peer ? page : undefined;
   }
 }
