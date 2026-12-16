@@ -42,15 +42,21 @@ export class NavigationWindows {
     return this.empty(s);
   }
 
+  // Read-only preflight used by host capacity hints. Abandon still requires
+  // the generation to be sealed and repeats the checks at mutation time.
+  canAbandon(owner: string, name: string): boolean {
+    const s = this.slots.find(x => name && x.name === name && x.owner === owner);
+    return !!s && [...s.entries.values()].every(e => e.rejected ||
+      (!this.game.navigationPending(e.key) && this.game.navigationReceipt(e.key)?.binding === e.binding));
+  }
+
   // Explicit abandonment is not confirmation. Preflight the whole sealed
   // generation, including notices, before retiring any receipt. No callbacks
   // or awaits between validation and revocation.
   abandon(owner: string, name: string): number | undefined {
     const s = this.slots.find(x => name && x.name === name && x.owner === owner && x.sealed);
-    if (!s) return undefined;
+    if (!s || !this.canAbandon(owner, name)) return undefined;
     const records = [...s.entries.values()].filter(e => !e.rejected);
-    if (records.some(e => this.game.navigationPending(e.key) ||
-        this.game.navigationReceipt(e.key)?.binding !== e.binding)) return undefined;
     for (const e of records) {
       if (!this.game.retireNavigation(e.key, e.binding)) throw Error('Invalid abandonment');
     }

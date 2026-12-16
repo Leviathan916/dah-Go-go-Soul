@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { GameLibrary } from '../src/library';
 import type { AddressInfo } from 'node:net';
 import { Game } from '@gosoul/core';
 import { createGoCoachTools } from '@gosoul/coach';
@@ -185,14 +189,14 @@ test('reliable web: page expiry only seals, never assumes unconfirmed commit pro
   const game=Game.fromSgf(SGF),engine=mkEngine(),host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine})});
   let now=0;
   try{
-    const pages=new NavigationPages(host,()=>now);
-    const grants=Array.from({length:8},()=>pages.open('A')!);
+    const pages=new NavigationPages(host,()=>now);const peer={id:'A',signal:new AbortController().signal};
+    const grants=Array.from({length:8},()=>pages.open(peer)!);
     const a=grants[0],request={headers:{[TOKEN]:a.token}} as unknown as IncomingMessage;
     const s=(await host.handle({requestId:'stamp',type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;treeRev:number;rev:number}};
     const q={requestId:a.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.stamp.bootId,docEpoch:s.stamp.docEpoch,expectedRev:s.stamp.rev,expectedTreeRev:s.stamp.treeRev,knownTreeRev:s.stamp.treeRev,fromNode:game.current.id,evalFence:1}};
-    const owner=pages.subject(request,'A')!;assert.ok((await host.navigationCommand(owner,q)).ok);
-    now=a.idleMs+1;const fresh=pages.open('A');assert.ok(fresh);assert.notEqual(fresh.prefix,a.prefix);
-    assert.equal(game.navigationUsage.receipts,1);assert.equal(pages.subject(request,'A'),owner);
+    const owner=pages.subject(request,peer)!;assert.ok((await host.navigationCommand(owner,q)).ok);
+    now=a.idleMs+1;const fresh=pages.open(peer);assert.ok(fresh);assert.notEqual(fresh.prefix,a.prefix);
+    assert.equal(game.navigationUsage.receipts,1);assert.equal(pages.subject(request,peer),owner);
     assert.equal((await host.navigationCommand(owner,{...q,requestId:a.prefix+2})).error?.code,'SPACE_CLOSED');
   }finally{host.close();await engine.stop();}
 });
@@ -336,11 +340,11 @@ test('recovery: recently touched page and undelivered notice remain pinned',asyn
 test('recovery: admitted flight blocks recovery without sealing or cancelling it',async()=>{
   const game=Game.fromSgf(SGF),engine=mkEngine(),host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine}),autoAnalyze:false});let now=0;
   try{
-    const pages=new NavigationPages(host,()=>now);const grants=Array.from({length:8},()=>pages.open('A')!);
-    const g=grants[0],owner=pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage,'A')!;
+    const pages=new NavigationPages(host,()=>now);const peer={id:'A',signal:new AbortController().signal};const grants=Array.from({length:8},()=>pages.open(peer)!);
+    const g=grants[0],owner=pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage,peer)!;
     const {stamp:s}=(await host.handle({requestId:'flight-stamp',type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;treeRev:number;rev:number}};
     const flight=host.navigationCommand(owner,{requestId:g.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.bootId,docEpoch:s.docEpoch,expectedRev:s.rev,expectedTreeRev:s.treeRev,knownTreeRev:s.treeRev,fromNode:game.current.id,evalFence:1}});
-    now=g.idleMs;assert.deepEqual(pages.recover('A'),{released:0,abandoned:0});
+    now=g.idleMs;assert.deepEqual(pages.recover(peer),{released:0,abandoned:0});
     assert.ok((await flight).ok);assert.equal(game.navigationUsage.receipts,1);
   }finally{host.close();await engine.stop();}
 });
@@ -440,7 +444,7 @@ test('peer boundary: recovery only abandons caller-owned expired pages in a mixe
 test('peer boundary: missing, malformed, rejected or non-owner admission cannot grant or abandon',async()=>{
   let now=0;const f=await fixture(()=>now);try{
     const {grants}=await fillPinned(f);now=grants[0].idleMs;
-    for(const [value,status] of [[undefined,503],[null,503],[{},503],[{peer:{id:''}},503],[{peer:{id:'A',principal:{kind:'viewer'},signal:{aborted:false}}},403],[{rejection:401},401],[{peer:{id:'A',principal:{kind:'owner'},signal:{aborted:true}}},401],[{peer:{id:'A',principal:{kind:'owner'}},rejection:401},503]] as const){
+    for(const [value,status] of [[undefined,503],[null,503],[{},503],[{peer:{id:''}},503],[{peer:{id:'A',principal:{kind:'viewer'},signal:{aborted:false}}},403],[{rejection:401},401],[{peer:{id:'A',principal:{kind:'owner'},signal:AbortSignal.abort()}},401],[{peer:{id:'A',principal:{kind:'owner'}},rejection:401},503]] as const){
       f.setAdmission(()=>value);assert.equal((await f.open()).status,status);assert.equal((await recover(f,grants[0].bootId)).status,status);
       assert.equal(f.game.navigationUsage.receipts,8);
     }
@@ -488,4 +492,136 @@ test('peer hardening: re-admission rejects a Peer revoked during body read',asyn
   req.write(body.slice(0,1));await entered;f.disposePeerB();req.end(body.slice(1));
   assert.equal(await response,403);assert.deepEqual(f.game.getSnapshot(),before);assert.equal(f.game.navigationUsage.receipts,0);
  }finally{await f.dispose();}
+});
+
+const REAP = 'x-gosoul-navigation-reap';
+const reap = (f:Awaited<ReturnType<typeof fixture>>,boot:string,headers:Record<string,string>={}) =>
+ f.send(f.origin+GO_NAVIGATION_PATH,{method:'POST',headers:{[REAP]:boot,...headers}});
+async function foreignPinned(f:Awaited<ReturnType<typeof fixture>>,n=8){
+ const grants:Grant[]=[],commands:GoRpcRequest[]=[],receipts:NavigationReceipt[]=[];
+ for(let i=0;i<n;i++){
+  const b={cookie:'peer=B'};const res=await f.open(b);assert.equal(res.status,200);const g=await res.json() as Grant;
+  const q=await f.command(g,1,f.game.getSnapshot().line[(i+1)%4].id);const r=await f.rpc(q,g,GO_SOUL_RPC_PATH,b);
+  assert.ok(r.reply.ok);assert.ok(r.reply.navigationReceipt);grants.push(g);commands.push(q);receipts.push(r.reply.navigationReceipt!);
+ }
+ return {grants,commands,receipts};
+}
+test('dual recovery: only trusted terminated, expired foreign pages are reaped; no takeover or replay',async()=>{
+ let now=0;const f=await fixture(()=>now);try{
+  const {grants,commands}=await foreignPinned(f,4);
+  const active:Grant[]=[];for(let i=0;i<4;i++){const g=await f.grant();active.push(g);assert.ok((await f.rpc(await f.command(g,1,f.game.getSnapshot().line[(i+1)%4].id),g)).reply.ok);}
+  const boot=grants[0].bootId,before=f.game.getSnapshot();f.disposePeerB();now=grants[0].idleMs-1;
+  assert.equal((await reap(f,boot)).status,409);assert.equal((await f.open()).status,409);now++;
+  const pressure=await f.open();assert.equal(pressure.status,409);assert.equal((await pressure.json()).reapTerminated,true);
+  assert.equal(f.game.navigationUsage.receipts,8); // hint is not mutation
+  f.deny(true);assert.equal((await reap(f,boot)).status,401);f.deny(false);
+  assert.equal((await reap(f,'wrong-boot')).status,409);
+  assert.equal((await reap(f,boot,{[OPEN]:'1'})).status,400);
+  const r=await reap(f,boot);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,released:4,abandoned:4});
+  assert.equal(f.game.navigationUsage.receipts,4);assert.deepEqual(f.game.getSnapshot(),before);
+  assert.equal((await reap(f,boot)).status,409);assert.equal((await f.rpc(commands[0],grants[0])).status,403);
+  const fresh=await f.grant();assert.equal((await f.rpc(commands[0],fresh)).reply.error?.code,'SPACE_CLOSED');
+  const q=await f.command(fresh,1,f.game.getSnapshot().line[1].id),rr=await f.rpc(q,fresh);assert.ok(rr.reply.ok);
+  assert.ok((await f.rpc({requestId:q.requestId,type:'navigationAck',payload:rr.reply.navigationReceipt},fresh)).reply.ok);
+  assert.equal(f.game.navigationUsage.receipts,4);
+ }finally{await f.dispose();}
+});
+test('dual recovery: live foreign Peer cannot be automatically reaped even after 24h',async()=>{
+ let now=0;const f=await fixture(()=>now);try{
+  const {grants}=await foreignPinned(f);now=grants[0].idleMs*96;
+  const p=await f.open();assert.equal(p.status,409);assert.notEqual((await p.json()).reapTerminated,true);
+  assert.equal((await reap(f,grants[0].bootId)).status,409);assert.equal((await recover(f,grants[0].bootId)).status,409);
+  assert.equal(f.game.navigationUsage.receipts,8);
+ }finally{await f.dispose();}
+});
+test('dual recovery: terminated Peer notices stay pinned until actual delivery',async()=>{
+ let now=0;const f=await fixture(()=>now);const remove=f.game.subscribe(()=>{throw Error('pending notice');});try{
+  const {grants}=await foreignPinned(f);f.disposePeerB();now=grants[0].idleMs;
+  assert.equal((await reap(f,grants[0].bootId)).status,409);assert.deepEqual(f.game.navigationUsage,{receipts:8,pending:8});
+  remove();f.game.retryNavigationNotifications();assert.equal(f.game.navigationUsage.pending,0);
+  const r=await reap(f,grants[0].bootId);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,released:8,abandoned:8});
+ }finally{remove();await f.dispose();}
+});
+test('dual recovery: lost automatic recovery response requires authority read, no replay and no consent for dead Peer',async()=>{
+ let now=0;const f=await fixture(()=>now);const old=Object.getOwnPropertyDescriptor(globalThis,'confirm');let asked=0,reads=0,losses=0;
+ Object.defineProperty(globalThis,'confirm',{configurable:true,value:()=>{asked++;return false;}});
+ try{
+  const {grants}=await foreignPinned(f);f.disposePeerB();now=grants[0].idleMs;
+  const p=await f.client(async(q,send)=>{
+   const r=await send();if(!q&&r.status===200&&r.headers.get('content-type')?.includes('application/json')){
+    const copy=await r.clone().json() as {released?:number};if(copy.released){losses++;throw Error('lost reap response');}
+   }
+   if(q?.type==='snapshot'&&q.requestId.startsWith('nav-recovery-'))reads++;
+   return r;
+  });
+  const target=p.remote.getSnapshot().line[2].id;
+  assert.equal(await p.remote.navigateTo(target),false);assert.equal(losses,1);assert.equal(asked,0);assert.equal(f.game.navigationUsage.receipts,0);
+  assert.equal(await p.remote.navigateTo(target),false);assert.equal(reads,1);assert.equal(count(p.calls,'navigate'),0);
+  assert.equal(await p.remote.navigateTo(target),true);assert.equal(count(p.calls,'navigate'),1);assert.equal(count(p.calls,'navigationAck'),1);
+ }finally{if(old)Object.defineProperty(globalThis,'confirm',old);else Reflect.deleteProperty(globalThis,'confirm');await f.dispose();}
+});
+
+test('dual recovery: pinned terminated pages do not mask explicit recovery of live caller pages',async()=>{
+ let now=0;const f=await fixture(()=>now);let remove:(()=>void)|undefined=f.game.subscribe(()=>{throw Error('pending B notice');});try{
+  const {grants}=await foreignPinned(f,4);remove();remove=undefined;
+  // The failing listener leaves B notices pinned; new A commits can deliver.
+  for(let i=0;i<4;i++){const g=await f.grant();assert.ok((await f.rpc(await f.command(g,1,f.game.getSnapshot().line[(i+1)%4].id),g)).reply.ok);}
+  f.disposePeerB();now=grants[0].idleMs;
+  assert.equal(f.game.navigationUsage.pending,4);
+  const p=await f.open();assert.equal(p.status,409);assert.notEqual((await p.json()).reapTerminated,true);
+  assert.equal((await reap(f,grants[0].bootId)).status,409);
+  const r=await recover(f,grants[0].bootId);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,released:4,abandoned:4});
+  assert.deepEqual(f.game.navigationUsage,{receipts:4,pending:4});
+ }finally{remove?.();await f.dispose();}
+});
+test('dual recovery: in-flight write prevents host reclamation; no premature seal or abandonment',async()=>{
+ const game=Game.fromSgf(SGF),engine=mkEngine(),host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine}),autoAnalyze:false});let now=0;
+ try{
+  const pages=new NavigationPages(host,()=>now);const b=new AbortController(),peer={id:'B',signal:b.signal};
+  const gs=Array.from({length:8},()=>pages.open(peer)!);
+  const command=async(g:Grant)=>{const {stamp:s}=(await host.handle({requestId:`flight-${++run}`,type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;rev:number;treeRev:number}};
+    return {requestId:g.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.bootId,docEpoch:s.docEpoch,expectedRev:s.rev,expectedTreeRev:s.treeRev,knownTreeRev:s.treeRev,fromNode:game.current.id,evalFence:1}};};
+  const owner=(g:Grant)=>pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage,peer)!;
+  for(const g of gs.slice(0,7)){const q=await command(g);assert.ok((await host.navigationCommand(owner(g),q)).ok);}
+  const q=await command(gs[7]),flight=host.navigationCommand(owner(gs[7]),q);b.abort();now=gs[0].idleMs;
+  assert.equal(pages.canReapTerminated(),false);assert.deepEqual(pages.reapTerminated(),{released:0,abandoned:0});
+  assert.ok((await flight).ok);assert.equal(game.navigationUsage.receipts,8);
+  assert.deepEqual(pages.reapTerminated(),{released:8,abandoned:8});assert.equal(game.navigationUsage.receipts,0);
+ }finally{host.close();await engine.stop();}
+});
+test('dual recovery: fake signal or reused Peer ID cannot inherit another lifetime',async()=>{
+ let now=0;const f=await fixture(()=>now);try{
+  const {grants,commands}=await foreignPinned(f);const boot=grants[0].bootId;now=grants[0].idleMs;
+  f.setAdmission(()=>({peer:{id:'B',principal:{kind:'owner'},signal:{aborted:false}}}));assert.equal((await f.open()).status,503);
+  const replacement=new AbortController();f.setAdmission(()=>({peer:{id:'B',principal:{kind:'owner'},signal:replacement.signal}}));
+  assert.equal((await f.rpc(commands[0],grants[0])).status,403);assert.equal((await recover(f,boot)).status,409);
+  assert.equal((await reap(f,boot)).status,409);assert.equal(f.game.navigationUsage.receipts,8);
+  f.disposePeerB();const results=await Promise.all([reap(f,boot),reap(f,boot)]);assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.equal(f.game.navigationUsage.receipts,0);
+ }finally{await f.dispose();}
+});
+
+// Real libraryOpen awaits a file load while the host holds its replacement fence.
+test('dual recovery: document replacement blocks reclamation until the replacement settles',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'gosoul-reap-replace-'));
+ const library=new GameLibrary({dir});const game=Game.fromSgf(SGF),engine=mkEngine();
+ const host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine}),autoAnalyze:false,library});
+ let now=0,release!:()=>void;const gate=new Promise<void>(r=>{release=r;});let opening:Promise<GoRpcResponse>|undefined;
+ try{
+  const entry=await library.save({name:'synthetic replacement',sgf:'(;GM[1]SZ[19]KM[7.5]RU[Chinese];B[aa])'});
+  const load=library.load.bind(library);library.load=async(id)=>{await gate;return load(id);};
+  const pages=new NavigationPages(host,()=>now);const b=new AbortController(),peer={id:'B',signal:b.signal};
+  const gs=Array.from({length:8},()=>pages.open(peer)!);
+  for(const g of gs){
+   const {stamp:s}=(await host.handle({requestId:`replace-stamp-${++run}`,type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;rev:number;treeRev:number}};
+   const owner=pages.subject({headers:{[TOKEN]:g.token}} as unknown as IncomingMessage,peer)!;
+   const q={requestId:g.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.bootId,docEpoch:s.docEpoch,expectedRev:s.rev,expectedTreeRev:s.treeRev,knownTreeRev:s.treeRev,fromNode:game.current.id,evalFence:1}};
+   assert.ok((await host.navigationCommand(owner,q)).ok);
+  }
+  b.abort();now=gs[0].idleMs;opening=host.handle({requestId:'replace-during-reap',type:'libraryOpen',payload:{id:entry.id}});
+  const state=await host.handle({requestId:'replace-in-flight',type:'snapshot'});assert.equal((state.payload as {replacing?:boolean}).replacing,true);
+  assert.equal(pages.canReapTerminated(),false);assert.deepEqual(pages.reapTerminated(),{released:0,abandoned:0});assert.equal(game.navigationUsage.receipts,8);
+  release();assert.ok((await opening).ok);const afterReplace=game.getSnapshot();
+  assert.deepEqual(pages.reapTerminated(),{released:8,abandoned:8});assert.equal(game.navigationUsage.receipts,0);assert.deepEqual(game.getSnapshot(),afterReplace);
+ }finally{release();await opening?.catch(()=>undefined);host.close();await engine.stop();await rm(dir,{recursive:true,force:true});}
 });

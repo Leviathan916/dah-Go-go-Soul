@@ -16,7 +16,8 @@ test('formal plugin-ui: React slider through actual bridge commits signed naviga
   const engine=mkEngine();const host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine}),autoAnalyze:false});
   type Route={path:string;handler:(req:IncomingMessage,res:ServerResponse)=>void|Promise<void>};
   const routes=new Map<string,Route>();
-  const unmount=mountGoRpcBridge({webServer:{register(r:Route){routes.set(r.path,r);return()=>routes.delete(r.path);}},connection:{requestRejection:()=>undefined,admit:()=>({peer:{id:'react-test-peer',principal:{kind:'owner'},signal:new AbortController().signal}})}},host)!;
+  const peerSignal=new AbortController().signal;
+  const unmount=mountGoRpcBridge({webServer:{register(r:Route){routes.set(r.path,r);return()=>routes.delete(r.path);}},connection:{requestRejection:()=>undefined,admit:()=>({peer:{id:'react-test-peer',principal:{kind:'owner'},signal:peerSignal}})}},host)!;
   const server=createServer((req,res)=>{const route=routes.get(new URL(req.url!,'http://localhost').pathname);if(!route){res.statusCode=404;res.end();return;}void route.handler(req,res);});
   await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
   const origin=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
