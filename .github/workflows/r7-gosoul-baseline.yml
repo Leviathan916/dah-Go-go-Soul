@@ -946,6 +946,38 @@ jobs:
           async function clickText(text, selector = 'button,[role="button"],a') {
             return cdp.evaluate(`(() => { const els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => (e.textContent||'').trim() === ${JSON.stringify(text)} || (e.getAttribute('aria-label')||'').trim() === ${JSON.stringify(text)}); if(!els.length) return 'not-found'; els[0].click(); return 'clicked'; })()`);
           }
+          async function waitForEvent(type, predicate, sinceSeq, timeoutMs = 20000) {
+            const start = Date.now();
+            let since = Number(sinceSeq) || 0;
+            while (Date.now() - start < timeoutMs) {
+              const ctl = new AbortController();
+              const timer = setTimeout(() => ctl.abort(), Math.min(5000, Math.max(1000, timeoutMs - (Date.now() - start))));
+              try {
+                const r = await fetch(BASE + '/api/gosoul/rpc?since=' + since, { headers: cookie ? { cookie } : {}, signal: ctl.signal });
+                const j = await r.json();
+                for (const ev of (j.events || [])) {
+                  if (Number(ev.seq) > since) since = Number(ev.seq);
+                  if (ev.type === type && (!predicate || predicate(ev.payload))) return ev;
+                }
+              } catch (e) { if (e?.name !== 'AbortError') { /* retry */ } }
+              finally { clearTimeout(timer); }
+              await sleep(100);
+            }
+            return null;
+          }
+          async function clickAnalysisCancel() {
+            return cdp.evaluate(`(() => {
+              const containers = [...document.querySelectorAll('div')].filter(d => (d.textContent||'').includes('分析当前') && (d.textContent||'').includes('自动分析') && [...d.querySelectorAll('button')].some(b => (b.textContent||'').trim() === '取消'));
+              containers.sort((a,b) => (a.textContent||'').length - (b.textContent||'').length);
+              const c = containers[0];
+              if (!c) return 'analysis-cancel-container-not-found';
+              const b = [...c.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '取消');
+              if (!b) return 'analysis-cancel-button-not-found';
+              if (b.disabled) return 'analysis-cancel-button-disabled';
+              b.click();
+              return 'clicked';
+            })()`);
+          }
           async function ensureReviewPage() {
             let clicked = 'not-clicked';
             try { clicked = await clickText('复盘'); } catch {}
@@ -958,17 +990,21 @@ jobs:
             const refreshed = await clickText('刷新');
             const listed = await waitForPage(`document.body.innerText.includes(${JSON.stringify(name)})`, 15000);
             const opened = await cdp.evaluate(`(() => {
-              const buttons=[...document.querySelectorAll('button')].filter(b => (b.textContent||'').trim()==='打开');
-              const candidates=[];
-              for (const b of buttons) {
-                let p=b; for(let i=0;i<8 && p;i++, p=p.parentElement) {
-                  if ((p.textContent||'').includes(${JSON.stringify(name)})) { candidates.push(b); break; }
+              const titleLeaves = [...document.querySelectorAll('div')].filter(d => d.children.length === 0 && (d.textContent || '').trim() === ${JSON.stringify(name)});
+              for (const title of titleLeaves) {
+                let card = title;
+                for (let i = 0; i < 5 && card; i++, card = card.parentElement) {
+                  const buttons = [...card.querySelectorAll('button')].filter(b => (b.textContent || '').trim() === '打开');
+                  if (buttons.length) {
+                    if (buttons.length !== 1) continue;
+                    if ((card.textContent || '').split(${JSON.stringify(name)}).length - 1 !== 1) continue;
+                    if (buttons[0].disabled) return 'open-disabled';
+                    buttons[0].click();
+                    return 'clicked-open';
+                  }
                 }
               }
-              if (!candidates.length) return 'card-not-found';
-              candidates.sort((a,b) => (a.closest('div')?.textContent||'').length - (b.closest('div')?.textContent||'').length);
-              candidates[0].click();
-              return 'clicked-open';
+              return 'card-not-found';
             })()`);
             const ok = await waitForPage(`(() => { const e=document.querySelector('input[type="range"]'); if(!e) return false; return Number(e.max)===${expectedMax} && Number(e.value)===0 && document.body.innerText.includes('第0/${expectedMax}手'); })()`, 20000);
             return { clicked, refreshed, listed, opened, ok };
@@ -1096,7 +1132,7 @@ jobs:
               await rpc('requestAnalysis', { nodeId: target, reason: 'manual' }, 10000);
               const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
               const tIn = performance.now();
-              const click = await clickText('取消');
+              const click = await clickAnalysisCancel();
               const idle = await waitQueue(e => Number(e.queue?.inFlight || 0) === 0 && Number(e.queue?.pending || 0) === 0, 20000);
               await sleep(300);
               const after = await rpc('sync', {});
@@ -1140,23 +1176,28 @@ jobs:
               check('cancel.cancelAll_dispatch_missing', false, 'cancelAll probe error: ' + String(e.message || e), { productDefect: false });
             }
 
-            // P1.4 cancelReviewReport: prove the report reached the engine before cancelling.
+            // P1.4 cancelReviewReport: require a matching reviewProgress event, not unrelated engine queue activity.
             try {
               const reviewId = 'r4-review-cancel';
+              const beforeReview = await rpc('sync', {});
               const p = rpcRaw('reviewReport', { maxVisits: 1000 }, reviewId, 120000);
-              const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
-              const c = await rpc('cancelReviewReport', { targetRequestId: reviewId }, 10000);
-              const r = await Promise.race([p, sleep(30000).then(() => ({ ok: false, error: { code: 'CANCEL_WAIT_TIMEOUT' } }))]);
-              const post = await rpc('analyze', { maxVisits: 20 }, 30000).catch(e => ({ error: String(e.message || e) }));
-              results.cancel = { ...(results.cancel || {}), review: { inFlight: !!inFlight, cancel: c, report: { ok: r.ok, error: r.error || null }, engineAfter: !!post?.evaluation } };
-              if (!inFlight) {
-                check('cancel.review_report', false, 'NOT_TRIGGERED: report never reached engine queue', { classification: 'NOT_TRIGGERED' });
-              } else if (r.error?.code === 'CANCEL_WAIT_TIMEOUT') {
-                check('cancel.review_report', false, 'TEST_DEFECT: CANCEL_WAIT_TIMEOUT', { classification: 'TEST_DEFECT' });
-              } else if (c?.cancelled === true && r.ok === false && r.error?.code === 'CANCELLED') {
-                check('cancel.review_report', !!post?.evaluation, 'cancelled=true; report=CANCELLED; engineAfter=' + !!post?.evaluation);
+              const ev = await waitForEvent('reviewProgress', payload => payload && payload.requestId === reviewId, beforeReview?.seq || 0, 20000);
+              if (!ev) {
+                const r0 = await Promise.race([p, sleep(20000).then(() => ({ ok: false, error: { code: 'CANCEL_WAIT_TIMEOUT' } }))]);
+                results.cancel = { ...(results.cancel || {}), review: { started: false, report: { ok: r0.ok, error: r0.error || null } } };
+                check('cancel.review_report', false, r0.error?.code === 'CANCEL_WAIT_TIMEOUT' ? 'TEST_DEFECT: CANCEL_WAIT_TIMEOUT' : 'NOT_TRIGGERED: no matching reviewProgress event', { classification: 'TEST_DEFECT' });
               } else {
-                check('cancel.review_report', false, JSON.stringify({ cancel: c, report: { ok: r.ok, error: r.error || null } }), { classification: 'TEST_DEFECT' });
+                const c = await rpc('cancelReviewReport', { targetRequestId: reviewId }, 10000);
+                const r = await Promise.race([p, sleep(30000).then(() => ({ ok: false, error: { code: 'CANCEL_WAIT_TIMEOUT' } }))]);
+                const post = await rpc('analyze', { maxVisits: 20 }, 30000).catch(e => ({ error: String(e.message || e) }));
+                results.cancel = { ...(results.cancel || {}), review: { started: true, progress: { seq: ev.seq, requestId: ev.payload?.requestId, phase: ev.payload?.phase }, cancel: c, report: { ok: r.ok, error: r.error || null }, engineAfter: !!post?.evaluation } };
+                if (r.error?.code === 'CANCEL_WAIT_TIMEOUT') {
+                  check('cancel.review_report', false, 'TEST_DEFECT: CANCEL_WAIT_TIMEOUT', { classification: 'TEST_DEFECT' });
+                } else if (c?.cancelled === true && r.ok === false && r.error?.code === 'CANCELLED') {
+                  check('cancel.review_report', !!post?.evaluation, 'progress-matched; cancelled=true; report=CANCELLED; engineAfter=' + !!post?.evaluation);
+                } else {
+                  check('cancel.review_report', false, JSON.stringify({ cancel: c, report: { ok: r.ok, error: r.error || null } }), { classification: 'TEST_DEFECT' });
+                }
               }
             } catch (e) {
               results.cancel = { ...(results.cancel || {}), review: { error: String(e.message || e) } };
@@ -1276,7 +1317,7 @@ jobs:
                   requestAnimationFrame(check);
                 };
                 requestAnimationFrame(check);
-              })`, 15000).catch(e => ({ error: String(e.message || e) }));
+              })`).catch(e => ({ error: String(e.message || e) }));
               let syncOk = false, syncNow = null;
               try { syncNow = await rpc('sync', {}); syncOk = !!target && syncNow.snapshot?.currentId === target && Number(syncNow.snapshot?.moveNumber) === v; } catch {}
               const valid = !r.error && r.targetShown && r.boardChanged && r.value === String(v) && syncOk && typeof r.msDom === 'number';
@@ -1313,7 +1354,7 @@ jobs:
                   else setTimeout(tick, 30);
                 };
                 setTimeout(tick, 30);
-              })`, 16000).catch(e => ({ error: String(e.message || e) }));
+              })`).catch(e => ({ error: String(e.message || e) }));
               let newEval = null, after = null;
               const waitStart = Date.now();
               while (target && Date.now() - waitStart < 15000) {
