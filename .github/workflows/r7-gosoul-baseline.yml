@@ -946,18 +946,49 @@ jobs:
           async function clickText(text, selector = 'button,[role="button"],a') {
             return cdp.evaluate(`(() => { const els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => (e.textContent||'').trim() === ${JSON.stringify(text)} || (e.getAttribute('aria-label')||'').trim() === ${JSON.stringify(text)}); if(!els.length) return 'not-found'; els[0].click(); return 'clicked'; })()`);
           }
-          async function uiLibraryOpen(name) {
+          async function ensureReviewPage() {
+            let clicked = 'not-clicked';
+            try { clicked = await clickText('复盘'); } catch {}
+            const ok = await waitForPage(`(() => { const r=document.querySelector('input[type="range"]'); const lbl=[...document.querySelectorAll('label')].some(l => (l.textContent||'').includes('自动分析')); return !!r && lbl; })()`, 12000);
+            return { clicked, ok };
+          }
+          async function uiLibraryOpen(name, expectedMax = 170) {
             const clicked = await clickText('棋谱库');
+            await sleep(300);
+            const refreshed = await clickText('刷新');
             const listed = await waitForPage(`document.body.innerText.includes(${JSON.stringify(name)})`, 15000);
-            const opened = await cdp.evaluate(`(() => { const all=[...document.querySelectorAll('div')]; const card=all.find(d => d.textContent.includes(${JSON.stringify(name)}) && [...d.querySelectorAll('button')].some(b => (b.textContent||'').trim()==='打开')); if(!card) return 'card-not-found'; const b=[...card.querySelectorAll('button')].find(b => (b.textContent||'').trim()==='打开'); b.click(); return 'clicked-open'; })()`);
-            const ok = await waitForPage(`(() => { const e=document.querySelector('input[type="range"]'); return !!e && Number(e.max)===171; })()`, 20000);
-            return { clicked, listed, opened, ok };
+            const opened = await cdp.evaluate(`(() => {
+              const buttons=[...document.querySelectorAll('button')].filter(b => (b.textContent||'').trim()==='打开');
+              const candidates=[];
+              for (const b of buttons) {
+                let p=b; for(let i=0;i<8 && p;i++, p=p.parentElement) {
+                  if ((p.textContent||'').includes(${JSON.stringify(name)})) { candidates.push(b); break; }
+                }
+              }
+              if (!candidates.length) return 'card-not-found';
+              candidates.sort((a,b) => (a.closest('div')?.textContent||'').length - (b.closest('div')?.textContent||'').length);
+              candidates[0].click();
+              return 'clicked-open';
+            })()`);
+            const ok = await waitForPage(`(() => { const e=document.querySelector('input[type="range"]'); if(!e) return false; return Number(e.max)===${expectedMax} && Number(e.value)===0 && document.body.innerText.includes('第0/${expectedMax}手'); })()`, 20000);
+            return { clicked, refreshed, listed, opened, ok };
           }
           async function treeMemory(label) { return sampleTree(label); }
 
           async function main() {
           try {
             results.chromium = { screenshots: [] };
+            const phases = { P1: { status: 'NOT_RUN', startedAt: null, finishedAt: null }, P2: { status: 'NOT_RUN', startedAt: null, finishedAt: null }, P3: { status: 'NOT_RUN', startedAt: null, finishedAt: null }, P4: { status: 'NOT_RUN', startedAt: null, finishedAt: null } };
+            const phaseStatus = (prefixes) => {
+              const cs = results.checks.filter(c => prefixes.some(p => String(c.name).startsWith(p)));
+              if (!cs.length) return 'NOT_RUN';
+              if (cs.some(c => c.productDefect)) return 'PRODUCT_DEFECT';
+              if (cs.some(c => c.classification === 'TEST_DEFECT')) return 'TEST_DEFECT';
+              if (cs.some(c => c.classification === 'NOT_TRIGGERED')) return 'NOT_TRIGGERED';
+              if (cs.some(c => !c.ok)) return 'FAIL';
+              return 'SUCCESS';
+            };
+            results.phases = phases;
             await auth();
             const engine = await waitEngine();
             results.engine = { state: engine.state, pid: engine.pid, model: engine.model, version: engine.version, backend: engine.backend || null, autoAnalyze: engine.autoAnalyze };
@@ -968,6 +999,7 @@ jobs:
             const a0 = await loadSgfFile(FIXTURE_A);
             const idsA = lineIds(a0.synced);
             check('fixtureA.loaded', idsA.length === 156, `line=${idsA.length}; snapshot=${JSON.stringify(snapshotSummary(a0.synced))}`);
+            check('node.count_to_moves_A', idsA.length === 156 && Math.max(0, idsA.length - 1) === 155, `line=${idsA.length}; moves=${Math.max(0, idsA.length - 1)}`);
             const rootEval = await rpc('analyze', { maxVisits: 50 }, 120000);
             const rootLine = rootEval?.evaluation;
             check('analysis.real_root_visits', !!rootLine && Number(rootLine.visits) > 0, `visits=${rootLine?.visits}; toPlay=${rootLine?.toPlay}`);
@@ -984,36 +1016,58 @@ jobs:
             await uiSnapshot('after-open');
 
             // P2 T2/T3: real browser UI library open of second SGF (not RPC-only).
+            phases.P2.startedAt = new Date().toISOString();
             try {
               const saved = await rpc('librarySave', { name: 'r4-fixture-b', sgf: fs.readFileSync(FIXTURE_B, 'utf8'), source: 'study' });
-              results.uiLibrary = { savedId: saved?.id || saved?.entry?.id || null };
+              const savedA = await rpc('librarySave', { name: 'r4-fixture-a', sgf: fs.readFileSync(FIXTURE_A, 'utf8'), source: 'study' });
+              const listed = await rpc('libraryList', {});
+              const entry = (listed?.entries || []).find(e => e && e.name === 'r4-fixture-b');
+              const entryA = (listed?.entries || []).find(e => e && e.name === 'r4-fixture-a');
+              results.uiLibrary = { savedId: saved?.id || saved?.entry?.id || null, savedAId: savedA?.id || savedA?.entry?.id || null, listed: !!entry, listedA: !!entryA, listedName: entry?.name || null };
+              check('ui.library_save_listed', !!entry && !!entryA && !!(saved?.id || saved?.entry?.id) && !!(savedA?.id || savedA?.entry?.id), JSON.stringify({ savedId: results.uiLibrary.savedId, listed: !!entry, listedA: !!entryA }), entry && entryA ? {} : { classification: 'NOT_TRIGGERED' });
               const lib = await uiLibraryOpen('r4-fixture-b');
               results.uiLibrary.open = lib;
               const afterLib = await rpc('sync', {});
               results.uiLibrary.sync = snapshotSummary(afterLib);
               const st = await uiSnapshot('library-open-b');
-              const ok = !!lib.ok && lineIds(afterLib).length === 171 && Number(st.slider?.max) === 171;
-              check('ui.library_open_b', ok, JSON.stringify({ lib, sync: snapshotSummary(afterLib), slider: st.slider }), ok ? {} : { classification: 'NOT_TRIGGERED' });
-              if (!ok) results.uiLibrary.notTriggered = true;
+              const lineIdsB = lineIds(afterLib);
+              const movesB = Math.max(0, lineIdsB.length - 1);
+              const ok = !!lib.ok && lineIdsB.length === 171 && movesB === 170 && Number(st.slider?.max) === 170 && Number(st.slider?.value) === 0;
+              check('ui.library_open_b', ok, JSON.stringify({ lib, lineLength: lineIdsB.length, moves: movesB, sync: snapshotSummary(afterLib), slider: st.slider }), ok ? {} : { classification: 'NOT_TRIGGERED' });
+              results.uiLibrary.notTriggered = !ok;
             } catch (e) {
               results.uiLibrary = { error: String(e.message || e) };
               check('ui.library_open_b', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
             }
+            // Open A through the real UI library for all subsequent UI tests (external loadSgf does not refresh this UI reliably).
+            let libA = null;
+            try {
+              libA = await uiLibraryOpen('r4-fixture-a', 155);
+              const afterA = await rpc('sync', {});
+              results.uiLibrary.openA = { ...libA, lineLength: lineIds(afterA).length, moves: Math.max(0, lineIds(afterA).length - 1), currentId: afterA.snapshot?.currentId };
+              check('ui.library_open_a', !!libA.ok && lineIds(afterA).length === 156 && Math.max(0, lineIds(afterA).length - 1) === 155, JSON.stringify(results.uiLibrary.openA), libA.ok ? {} : { classification: 'NOT_TRIGGERED' });
+            } catch (e) { results.uiLibrary.openA = { error: String(e.message || e) }; check('ui.library_open_a', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' }); }
+            results.uiLibrary.reviewBeforeTests = await ensureReviewPage();
             // Preserve the original auto-analysis UI/host product defect (no product fix).
             try {
               const autoClick = await autoToggle();
               await sleep(500);
               const stOff = await rpc('engineStatus', {});
               results.autoAnalyze = { click: autoClick, afterClick: stOff.autoAnalyze };
-              check('auto.off_host_state', stOff.autoAnalyze === false, `autoAnalyze=${stOff.autoAnalyze}; click=${autoClick}; UI checkbox only changes local state`, { productDefect: true });
+              const autoValid = String(autoClick).startsWith('clicked:');
+              if (autoValid) {
+                check('auto.off_host_state', stOff.autoAnalyze === false, `autoAnalyze=${stOff.autoAnalyze}; click=${autoClick}; UI checkbox only changes local state`, { productDefect: true });
+              } else {
+                check('auto.off_host_state', false, 'NOT_TRIGGERED: ' + autoClick, { classification: 'NOT_TRIGGERED' });
+              }
               const autoClick2 = await autoToggle();
               await sleep(300);
               const stOn = await rpc('engineStatus', {});
               results.autoAnalyze.afterSecondClick = stOn.autoAnalyze;
-              check('auto.on_host_state', stOn.autoAnalyze === true, `autoAnalyze=${stOn.autoAnalyze}; click=${autoClick2}`);
+              if (String(autoClick2).startsWith('clicked:')) check('auto.on_host_state', stOn.autoAnalyze === true, `autoAnalyze=${stOn.autoAnalyze}; click=${autoClick2}`);
+              else check('auto.on_host_state', false, 'NOT_TRIGGERED: ' + autoClick2, { classification: 'NOT_TRIGGERED' });
             } catch (e) { results.autoAnalyze = { error: String(e.message || e) }; }
 
-            await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
             await sleep(300);
             const aFresh = await rpc('sync', {});
             const idsA2 = lineIds(aFresh);
@@ -1024,6 +1078,7 @@ jobs:
             await cdp.screenshot('ui-a-root');
 
             // P1 setup: live controller options for deterministic in-flight cancellation.
+            phases.P1.startedAt = new Date().toISOString();
             await rpc('setAutoAnalyze', { enabled: false });
             await rpc('setLiveOptions', { maxVisits: 20000, debounceMs: 0, partialEverySec: 0, includeOwnership: false, topN: 2 });
             const target = idsA2[20];
@@ -1047,7 +1102,8 @@ jobs:
               const after = await rpc('sync', {});
               const afterHas = (after.evaluations || []).some(e => e.nodeId === target);
               results.cancel = { ...(results.cancel || {}), ui: { nodeId: target, beforeHas, inFlight: !!inFlight, click, idle: !!idle, afterHas, inFlightAt: inFlight ? tIn : null, queue: after?.engineQueue || null } };
-              check('cancel.ui_cancelAnalysis', !!inFlight && !!idle && !afterHas, JSON.stringify(results.cancel.ui));
+              const uiClickOk = String(click) === 'clicked';
+              check('cancel.ui_cancelAnalysis', uiClickOk && !!inFlight && !!idle && !afterHas, JSON.stringify(results.cancel.ui), uiClickOk && !!inFlight ? {} : { classification: 'NOT_TRIGGERED' });
               check('cancel.ui_triggered', !!inFlight, 'target entered in-flight=' + !!inFlight, inFlight ? {} : { classification: 'NOT_TRIGGERED' });
             } catch (e) {
               results.cancel = { ...(results.cancel || {}), ui: { error: String(e.message || e) } };
@@ -1084,19 +1140,27 @@ jobs:
               check('cancel.cancelAll_dispatch_missing', false, 'cancelAll probe error: ' + String(e.message || e), { productDefect: false });
             }
 
-            // P1.4 cancelReviewReport on a long review report.
+            // P1.4 cancelReviewReport: prove the report reached the engine before cancelling.
             try {
               const reviewId = 'r4-review-cancel';
               const p = rpcRaw('reviewReport', { maxVisits: 1000 }, reviewId, 120000);
-              await sleep(300);
+              const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
               const c = await rpc('cancelReviewReport', { targetRequestId: reviewId }, 10000);
               const r = await Promise.race([p, sleep(30000).then(() => ({ ok: false, error: { code: 'CANCEL_WAIT_TIMEOUT' } }))]);
-              results.cancel = { ...(results.cancel || {}), review: { cancel: c, report: { ok: r.ok, error: r.error || null } } };
-              const ok = c?.cancelled === true && (r.ok === false || r.error?.code === 'CANCELLED');
-              check('cancel.review_report', ok, JSON.stringify(results.cancel.review), ok ? {} : { classification: 'NOT_TRIGGERED' });
+              const post = await rpc('analyze', { maxVisits: 20 }, 30000).catch(e => ({ error: String(e.message || e) }));
+              results.cancel = { ...(results.cancel || {}), review: { inFlight: !!inFlight, cancel: c, report: { ok: r.ok, error: r.error || null }, engineAfter: !!post?.evaluation } };
+              if (!inFlight) {
+                check('cancel.review_report', false, 'NOT_TRIGGERED: report never reached engine queue', { classification: 'NOT_TRIGGERED' });
+              } else if (r.error?.code === 'CANCEL_WAIT_TIMEOUT') {
+                check('cancel.review_report', false, 'TEST_DEFECT: CANCEL_WAIT_TIMEOUT', { classification: 'TEST_DEFECT' });
+              } else if (c?.cancelled === true && r.ok === false && r.error?.code === 'CANCELLED') {
+                check('cancel.review_report', !!post?.evaluation, 'cancelled=true; report=CANCELLED; engineAfter=' + !!post?.evaluation);
+              } else {
+                check('cancel.review_report', false, JSON.stringify({ cancel: c, report: { ok: r.ok, error: r.error || null } }), { classification: 'TEST_DEFECT' });
+              }
             } catch (e) {
               results.cancel = { ...(results.cancel || {}), review: { error: String(e.message || e) } };
-              check('cancel.review_report', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+              check('cancel.review_report', false, 'TEST_DEFECT: ' + String(e.message || e), { classification: 'TEST_DEFECT' });
             }
 
             // P1.5 in-flight analysis cancelled by whole-game replacement.
@@ -1117,10 +1181,15 @@ jobs:
               check('cancel.cross_game_inflight', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
             }
 
+            phases.P1.finishedAt = new Date().toISOString();
+            phases.P1.status = phaseStatus(['cancel.', 'auto.']);
             // Reset live options and auto mode for performance baseline.
             await rpc('setLiveOptions', { maxVisits: 300, debounceMs: 120, partialEverySec: 0.5, includeOwnership: true, topN: 8 });
             await rpc('setAutoAnalyze', { enabled: false });
+            const perfAuto = await rpc('engineStatus', {});
+            check('performance.auto_off_for_rpc', perfAuto.autoAnalyze === false, `autoAnalyze=${perfAuto.autoAnalyze}`);
 
+            phases.P3.startedAt = new Date().toISOString();
             // P3 RPC / analysis latency (10 valid samples; explicit cache status).
             const latency = { sync: [], navigate: [], loadSgf: [], analyzeFresh: [], analyzeRepeat: [] };
             await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
@@ -1130,17 +1199,30 @@ jobs:
             for (let i = 0; i < 10; i++) { const t = performance.now(); await rpc('sync', {}); latency.sync.push(performance.now() - t); }
             for (let i = 0; i < 10; i++) { const t = performance.now(); await rpc('navigate', { nodeId: perfIds[i % 30] }, 30000); latency.navigate.push(performance.now() - t); }
             for (let i = 0; i < 3; i++) { const t = performance.now(); await loadSgfFile(FIXTURE_A); latency.loadSgf.push(performance.now() - t); }
-            const freshNodes = perfIds.slice(5, 15);
+            const afterLoads = await rpc('sync', {});
+            const currentIds = lineIds(afterLoads);
+            const oldId = perfIds[0];
+            const oldResp = await rpcRaw('analyze', { nodeId: oldId, maxVisits: 10 }, 'r4-stale-node-check', 30000);
+            const oldRejected = oldResp.ok === false && oldResp.error?.code === 'NOT_FOUND' && !currentIds.includes(oldId);
+            check('node.old_id_rejected', oldRejected, JSON.stringify({ oldId, stillInCurrent: currentIds.includes(oldId), error: oldResp.error || null }), oldId !== currentIds[0] ? {} : { classification: 'TEST_DEFECT' });
+            // P3 node lifecycle: every loadSgf above invalidated old node IDs; use only freshly synced IDs.
+            const freshNodes = currentIds.slice(5, Math.min(15, currentIds.length));
             for (const node of freshNodes) {
-              const t = performance.now(); const r = await rpc('analyze', { nodeId: node, maxVisits: 50 }, 120000); latency.analyzeFresh.push({ ms: performance.now() - t, nodeId: node, visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
+              try {
+                const t = performance.now(); const r = await rpc('analyze', { nodeId: node, maxVisits: 50 }, 120000); latency.analyzeFresh.push({ ms: performance.now() - t, nodeId: node, visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
+              } catch (e) { latency.analyzeFresh.push({ ms: null, nodeId: node, visits: 0, cache: 'UNKNOWN', error: String(e.message || e) }); }
             }
             for (let i = 0; i < 10; i++) {
-              const t = performance.now(); const r = await rpc('analyze', { nodeId: perfIds[0], maxVisits: 50 }, 120000); latency.analyzeRepeat.push({ ms: performance.now() - t, nodeId: perfIds[0], visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
+              try {
+                const t = performance.now(); const r = await rpc('analyze', { nodeId: currentIds[0], maxVisits: 50 }, 120000); latency.analyzeRepeat.push({ ms: performance.now() - t, nodeId: currentIds[0], visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
+              } catch (e) { latency.analyzeRepeat.push({ ms: null, nodeId: currentIds[0], visits: 0, cache: 'UNKNOWN', error: String(e.message || e) }); }
             }
             const concurrencyStart = performance.now();
             const concPromises = [0, 1, 2, 3].map(() => rpc('analyze', { maxVisits: 50 }, 120000).then(r => ({ ok: true, visits: r?.evaluation?.visits })).catch(e => ({ ok: false, error: String(e.message || e) })));
             await sleep(50);
+            const peakQueue = await rpc('engineStatus', {});
             await sampleTree('peak-during-concurrency');
+            results.performance = { ...(results.performance || {}), peakQueue };
             const concurrent = await Promise.all(concPromises);
             const concurrencyMs = performance.now() - concurrencyStart;
             await sampleTree('pressure-end');
@@ -1159,26 +1241,50 @@ jobs:
             check('concurrency.all4_ok', concurrent.every(x => x.ok && Number(x.visits) > 0), JSON.stringify(concurrent));
 
             // P3 UI input-to-DOM latency, 10 samples on the real browser slider.
+            // DOM update and paint are measured separately; target node identity is verified from sync.
             const uiBoard = [];
-            await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
+            // Reopen A via the real UI library so the browser state and host state are the same docEpoch.
+            const uiBoardOpen = await uiLibraryOpen('r4-fixture-a', 155).catch(e => ({ error: String(e.message || e) }));
+            await sleep(500);
+            const boardBefore = await rpc('sync', {});
+            const boardIds = lineIds(boardBefore);
             await sleep(500);
             for (const v of [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]) {
+              const target = boardIds[v];
               const r = await cdp.evaluate(`new Promise((resolve) => {
                 const e = document.querySelector('input[type="range"]'); if (!e) return resolve({ error: 'no-range' });
+                const boardEl = document.querySelector('svg'); const beforeBoard = boardEl ? boardEl.outerHTML : '';
                 const start = performance.now();
                 const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
                 setter.call(e, ${JSON.stringify(String(v))});
                 e.dispatchEvent(new Event('input', { bubbles: true }));
                 e.dispatchEvent(new Event('change', { bubbles: true }));
-                const timer = setTimeout(() => resolve({ ms: performance.now() - start, value: e.value, changed: false, text: document.body.innerText.slice(0,200) }), 5000);
-                let frames = 0;
-                const tick = () => { frames++; if (e.value === ${JSON.stringify(String(v))} && frames >= 2) { clearTimeout(timer); resolve({ ms: performance.now() - start, value: e.value, changed: true, frames }); } else requestAnimationFrame(tick); };
-                requestAnimationFrame(tick);
+                const timer = setTimeout(() => resolve({ msDom: performance.now() - start, value: e.value, targetShown: false, boardChanged: false, paintMs: null }), 8000);
+                const check = () => {
+                  const now = document.querySelector('svg');
+                  const afterBoard = now ? now.outerHTML : '';
+                  const targetShown = e.value === ${JSON.stringify(String(v))} && document.body.innerText.includes('第' + ${Number(v)} + '/155手');
+                  const boardChanged = beforeBoard !== afterBoard;
+                  if (targetShown && boardChanged) {
+                    const domMs = performance.now() - start;
+                    requestAnimationFrame(() => requestAnimationFrame(() => {
+                      clearTimeout(timer);
+                      resolve({ msDom: domMs, paintMs: performance.now() - start, value: e.value, targetShown, boardChanged, paintAvailable: true });
+                    }));
+                    return;
+                  }
+                  requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
               })`, 15000).catch(e => ({ error: String(e.message || e) }));
-              uiBoard.push(r);
+              let syncOk = false, syncNow = null;
+              try { syncNow = await rpc('sync', {}); syncOk = !!target && syncNow.snapshot?.currentId === target && Number(syncNow.snapshot?.moveNumber) === v; } catch {}
+              const valid = !r.error && r.targetShown && r.boardChanged && r.value === String(v) && syncOk && typeof r.msDom === 'number';
+              uiBoard.push({ ...r, targetId: target || null, syncCurrentId: syncNow?.snapshot?.currentId || null, syncMoveNumber: syncNow?.snapshot?.moveNumber ?? null, targetNodeOk: syncOk, valid });
             }
-            results.performance.uiBoard = { samples: uiBoard, stats: stats(uiBoard.filter(x => x && !x.error).map(x => x.ms)), valid: uiBoard.filter(x => x && !x.error).length };
-            check('performance.ui_board_samples', uiBoard.filter(x => x && !x.error).length >= 10, JSON.stringify({ valid: uiBoard.filter(x => x && !x.error).length }), uiBoard.filter(x => x && !x.error).length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
+            const uiBoardValid = uiBoard.filter(x => x.valid);
+            results.performance.uiBoard = { samples: uiBoard, stats: stats(uiBoardValid.map(x => x.msDom)), paintStats: stats(uiBoardValid.filter(x => typeof x.paintMs === 'number').map(x => x.paintMs)), valid: uiBoardValid.length, paintAvailable: uiBoardValid.some(x => x.paintAvailable === true), note: 'DOM target + board SVG change required; paint is two rAF, not a hardware paint timestamp' };
+            check('performance.ui_board_samples', uiBoardValid.length >= 10, JSON.stringify({ valid: uiBoardValid.length }), uiBoardValid.length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
 
             // P3 UI click-to-analysis-result latency (10 samples, real browser panel).
             await rpc('setAutoAnalyze', { enabled: true });
@@ -1187,32 +1293,64 @@ jobs:
             for (const v of [6, 16, 26, 36, 46, 56, 66, 76, 86, 96]) {
               await setSlider(v);
               await sleep(150);
+              let before = null;
+              try { before = await rpc('sync', {}); } catch {}
+              const target = before?.snapshot?.currentId || null;
+              const docEpoch = before?.stamp?.docEpoch ?? null;
+              const revision = before?.analysisRevision ?? null;
+              const oldEval = (before?.evaluations || []).find(e => e.nodeId === target);
+              const oldVisits = oldEval?.evaluation?.visits ?? null;
               const r = await cdp.evaluate(`new Promise((resolve) => {
                 const btn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '分析当前');
                 if (!btn) return resolve({ error: 'no-analyze-button' });
                 const base = document.body.innerText;
                 const start = performance.now();
                 btn.click();
-                const timer = setTimeout(() => resolve({ ms: performance.now() - start, changed: false }, 5000));
+                const timer = setTimeout(() => resolve({ ms: performance.now() - start, changed: false, timedOut: true }), 12000);
                 const tick = () => {
                   const now = document.body.innerText;
-                  if (now !== base && /visits/.test(now)) { clearTimeout(timer); resolve({ ms: performance.now() - start, changed: true, hasVisits: true }); }
+                  if (now !== base && /visits/.test(now)) { clearTimeout(timer); resolve({ ms: performance.now() - start, changed: true, timedOut: false }); }
                   else setTimeout(tick, 30);
                 };
                 setTimeout(tick, 30);
-              })`, 12000).catch(e => ({ error: String(e.message || e) }));
-              uiAnalysis.push(r);
+              })`, 16000).catch(e => ({ error: String(e.message || e) }));
+              let newEval = null, after = null;
+              const waitStart = Date.now();
+              while (target && Date.now() - waitStart < 15000) {
+                try {
+                  after = await rpc('sync', {});
+                  const hit = (after.evaluations || []).find(e => e.nodeId === target);
+                  if (hit && hit.analysisRevision === revision && hit.evaluation?.visits > 0 && (oldVisits === null || hit.evaluation.visits > oldVisits)) { newEval = hit; break; }
+                } catch {}
+                await sleep(100);
+              }
+              let uiHasNewVisits = false;
+              if (newEval) {
+                try {
+                  const text = await cdp.evaluate(`document.body.innerText`);
+                  uiHasNewVisits = String(text || '').includes(`${newEval.evaluation.visits} visits`);
+                } catch {}
+              }
+              const valid = !r.error && r.changed === true && !r.timedOut && !!target && !!newEval && after?.snapshot?.currentId === target && after?.stamp?.docEpoch === docEpoch && after?.analysisRevision === revision && uiHasNewVisits && typeof r.ms === 'number';
+              uiAnalysis.push({ ...r, targetId: target, oldVisits, newVisits: newEval?.evaluation?.visits ?? null, docEpoch, analysisRevision: revision, syncCurrentId: after?.snapshot?.currentId || null, uiHasNewVisits, valid });
             }
             await rpc('setAutoAnalyze', { enabled: false });
-            results.performance.uiAnalysis = { samples: uiAnalysis, stats: stats(uiAnalysis.filter(x => x && !x.error && x.changed).map(x => x.ms)), valid: uiAnalysis.filter(x => x && !x.error && x.changed).length };
-            check('performance.ui_analysis_samples', uiAnalysis.filter(x => x && !x.error && x.changed).length >= 10, JSON.stringify({ valid: uiAnalysis.filter(x => x && !x.error && x.changed).length }), uiAnalysis.filter(x => x && !x.error && x.changed).length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
+            const uiAnalysisValid = uiAnalysis.filter(x => x.valid);
+            results.performance.uiAnalysis = { samples: uiAnalysis, stats: stats(uiAnalysisValid.map(x => x.ms)), valid: uiAnalysisValid.length, note: 'valid requires changed UI text, matching target docEpoch/revision/evaluation and new visits string in UI' };
+            check('performance.ui_analysis_samples', uiAnalysisValid.length >= 10, JSON.stringify({ valid: uiAnalysisValid.length }), uiAnalysisValid.length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
 
-            // P4 AI commentary: root NO_ACTUAL_MOVE, non-root fallback, real LLM condition.
+            phases.P3.finishedAt = new Date().toISOString();
+            phases.P3.status = phaseStatus(['performance.', 'concurrency.', 'node.old_id']);
+            phases.P4.startedAt = new Date().toISOString();
+            // P4 AI commentary: get a fresh node set for the current game (never reuse pre-load IDs).
+            const p4sync = await rpc('sync', {});
+            const p4ids = lineIds(p4sync);
+            results.aiNodes = { lineLength: p4ids.length, moves: Math.max(0, p4ids.length - 1), docEpoch: p4sync.stamp?.docEpoch, currentId: p4sync.snapshot?.currentId };
             try {
-              const rootErr = await rpc('commentaryExplainMove', { nodeId: perfIds[0], fillMissing: false, depth: 'quick' }, 30000).catch(e => ({ error: String(e.message || e) }));
+              const rootErr = await rpc('commentaryExplainMove', { nodeId: p4ids[0], fillMissing: false, depth: 'quick' }, 30000).catch(e => ({ error: String(e.message || e) }));
               results.ai = { root: rootErr?.error || null };
               check('ai.root_no_actual_move', /没有可讲解的实际着法|NO_ACTUAL_MOVE/.test(String(rootErr?.error || rootErr)), JSON.stringify(results.ai.root || {}));
-              const fb = await rpc('commentaryExplainMove', { nodeId: perfIds[1], fillMissing: false, depth: 'quick' }, 60000);
+              const fb = await rpc('commentaryExplainMove', { nodeId: p4ids[1], fillMissing: false, depth: 'quick' }, 60000);
               results.ai.fallback = { hasTask: !!fb?.task, hasResult: !!fb?.result, validation: fb?.validation || null, resultKeys: fb?.result ? Object.keys(fb.result) : [] };
               check('ai.nonroot_fallback_result', !!fb?.task && !!fb?.result, JSON.stringify(results.ai.fallback));
               const cfg = await rpc('commentaryLlmConfig', { action: 'get' }, 10000);
@@ -1225,6 +1363,8 @@ jobs:
               check('ai.root_no_actual_move', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
             }
 
+            phases.P4.finishedAt = new Date().toISOString();
+            phases.P4.status = phaseStatus(['ai.']);
             // Merge deterministic test-double results (separate from real KataGo tests).
             try {
               const det = JSON.parse(fs.readFileSync(OUT + '/deterministic-results.json', 'utf8'));
@@ -1240,6 +1380,9 @@ jobs:
             results.requiredFailures = blockingFailures;
             results.productDefects = productDefects;
             results.notTriggered = notTriggered;
+            phases.P2.finishedAt = new Date().toISOString();
+            phases.P2.status = phaseStatus(['ui.library', 'deterministic.', 'node.count_to_moves', 'node.old_id']);
+            results.phases = phases;
             results.status = blockingFailures.length ? 'FAIL' : (notTriggered.length ? 'BASELINE_COMPLETED_WITH_NOT_TRIGGERED' : (productDefects.length ? (results.llm.status === 'BLOCKED' ? 'BASELINE_COMPLETED_WITH_DEFECTS_LLM_BLOCKED' : 'BASELINE_COMPLETED_WITH_DEFECTS') : (results.llm.status === 'BLOCKED' ? 'PASS_WITH_LLM_BLOCKED' : 'PASS')));
             results.finishedAt = new Date().toISOString();
             fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2));
