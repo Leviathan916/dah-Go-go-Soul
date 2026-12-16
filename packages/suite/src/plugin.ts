@@ -108,7 +108,7 @@ export async function apply(ctx: CordisLikeContext, config: Partial<GoSuiteConfi
   provideService(ctx, 'goWorkbench', service, () => gs.dispose());
   provideService(ctx, 'goRpc', gs.rpc);
 
-  // webServer 是可选能力：桌面/命令行组合里没有它，插件本体与工具仍要能用。
+  // Web 路由同时依赖 webServer 与 connection；无 Web/认证服务时内部工具仍可用。
   const mount = (c: CordisLikeContext): (() => void) | undefined => {
     try {
       const unmount = mountGoRpcBridge(c, gs.rpc);
@@ -124,18 +124,18 @@ export async function apply(ctx: CordisLikeContext, config: Partial<GoSuiteConfi
   const injectFn = (ctx as unknown as { inject?: (deps: string[], cb: (c: CordisLikeContext) => void) => unknown }).inject;
   if (typeof injectFn === 'function') {
     try {
-      injectFn.call(ctx, ['webServer'], (c: CordisLikeContext) => {
+      injectFn.call(ctx, ['webServer', 'connection'], (c: CordisLikeContext) => {
         const effect = (c as unknown as { effect?: (cb: () => (() => void) | undefined) => void }).effect;
         if (typeof effect === 'function') effect.call(c, () => mount(c));
         else mount(c);
       });
     } catch (error) {
-      logger.warn(`等待 webServer 失败，改为立即挂载：${(error as Error).message}`);
+      logger.warn(`等待 Web/认证服务失败，尝试安全挂载：${(error as Error).message}`);
       mount(ctx);
     }
   } else {
     const unmount = mount(ctx);
-    if (!unmount) logger.warn('宿主没有 webServer，围棋工作台只能通过对话工具使用');
+    if (!unmount) logger.warn('宿主没有 Web 路由，围棋工作台只能通过对话工具使用');
   }
 }
 

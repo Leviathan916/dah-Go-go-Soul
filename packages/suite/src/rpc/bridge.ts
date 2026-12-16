@@ -3,7 +3,7 @@
  *
  * 安全边界（与 dsh-bili-scroll 同一套做法）：
  *  1. 先过 DSH 自己的信任栅栏 `connection.requestRejection({ headers })`；
- *  2. 栅栏不可用时，退回到“本机回环 + 同源”检查。
+ *  2. 认证通过后仍要求本机回环 + 同源；栅栏缺失或异常时拒绝访问。
  * 只读 GET（长轮询事件）与写 POST 都走同一路径，所以两道都要过。
  */
 import { homedir } from 'node:os';
@@ -80,22 +80,17 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
     navigationSubject: req => navigationOriginOk(req) ? pages?.subject(req) : undefined });
 
   const rejectOrStatus = (req: IncomingMessage): number => {
-    if (connection && typeof connection.requestRejection === 'function') {
-      try {
-        const rejection = connection.requestRejection({ headers: req.headers });
-        if (rejection !== undefined && rejection !== null && rejection !== false) {
-          if (typeof rejection === 'number') return rejection;
-          if (typeof rejection === 'object' && typeof (rejection as { status?: unknown }).status === 'number') {
-            return (rejection as { status: number }).status;
-          }
-          return 403;
-        }
-        return 0;
-      } catch {
-        return 403;
-      }
+    // DSH 0.2.2-rc.5: undefined is the only successful admission result.
+    // A missing service, unexpected result or exception is not authentication.
+    try {
+      if (!connection || typeof connection.requestRejection !== 'function') return 503;
+      const rejection = connection.requestRejection({ headers: req.headers });
+      if (rejection === undefined) return 0;
+      if (rejection === 401 || rejection === 403) return rejection;
+      return 503;
+    } catch {
+      return 503;
     }
-    return 0;
   };
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -110,7 +105,8 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
     kind: 'exact',
     path: GO_DIAG_PATH,
     handler: async (req, res) => {
-      if (rejectOrStatus(req) !== 0 || !sameOriginOk(req)) { res.statusCode = 403; res.end(); return; }
+      const status = rejectOrStatus(req);
+      if (status !== 0 || !sameOriginOk(req)) { send(res, status || 403, { ok: false, error: '无权访问' }); return; }
       let body = '';
       req.setEncoding('utf8');
       req.on('data', (chunk: string) => { if (body.length < 4000) body += chunk; });

@@ -190,7 +190,8 @@ test('workbench host: Web 路由挂载、同源校验与信任栅栏', async () 
   type Route = { path: string; kind: string; handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void | Promise<void> };
   const routes: Route[] = [];
   const webServer = { register(r: Route) { routes.push(r); return () => { routes.splice(routes.indexOf(r), 1); }; } };
-  const ctx = { get: (name: string) => (name === 'webServer' ? webServer : undefined) };
+  const connection = { requestRejection: ({ headers }: { headers: import('node:http').IncomingMessage['headers'] }) => headers.cookie === 'test-session=accepted' ? undefined : 401 };
+  const ctx = { get: (name: string) => (name === 'webServer' ? webServer : name === 'connection' ? connection : undefined) };
   const unmount = mountGoRpcBridge(ctx, host);
   const route = routes.find((r) => r.path === GO_RPC_PATH);
   assert.ok(route, '旧 RPC 路由已注册');
@@ -202,7 +203,7 @@ test('workbench host: Web 路由挂载、同源校验与信任栅栏', async () 
   const port = (server.address() as AddressInfo).port;
   const endpoint = `http://127.0.0.1:${port}${GO_RPC_PATH}`;
   const post = (body: unknown, origin: string) => fetch(endpoint, {
-    method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'content-type': 'application/json', origin, cookie: 'test-session=accepted' }, body: JSON.stringify(body),
   });
   try {
     const okResponse = await post({ requestId: 'a1', type: 'snapshot' }, `http://127.0.0.1:${port}`);
