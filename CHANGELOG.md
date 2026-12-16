@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.7.0-rc.1] — 2026-12-16
+
+### Added
+
+- 版本统一为 `0.7.0-rc.1`（Foundation 预发布候选）。
+- 发布文档：RELEASE-NOTES、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD-PARTY-NOTICES。
+
+### Fixed
+
+- `cancelAll` RPC dispatch 缺失（曾返回未知 RPC type）。
+- `cancelAll` 重复取消/无任务/已完成分析误报取消成功；只统计本次新中止的 controller。
+- `LiveAnalysisController` 正常完成/失败后未清 controller；旧任务迟到结算不得清掉新 controller。
+- `ReviewReportService` 对已中止任务重复报告取消成功，同时保留任务结算前 busy 保护。
+- 原有跨局一致性、可靠导航、自动分析等既有修复保留并回归通过。
+
+### Verification
+
+- Typecheck、474 项全量测试、58 项定向回归。
+- 双插件构建、标准离线安装、真实 DSH 认证/加载/导航/KataGo 分析/取消/重分析。
+- 独立源码归档与 Git bundle 恢复校验。
+
+### Known limitations
+
+- 真实 Chromium/DSH Web UI、真实 LLM、云端 F6 同形性能对照、耐久/Android PSS 未完成；见 `KNOWN-ISSUES.md`。
+- 不包含 R8 OBSIDIAN UI；不包含 KataGo 二进制/模型/第三方资源。
+- 不宣称性能提升百分比。
+
+
 ## [0.6.0] — 2026-12-09
 
 ### Added

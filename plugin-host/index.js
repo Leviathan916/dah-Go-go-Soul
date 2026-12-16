@@ -5389,7 +5389,7 @@ import { promises as fs6 } from "node:fs";
 import path6 from "node:path";
 init_records();
 init_registry();
-var INSTALLER_VERSION = "0.4.0";
+var INSTALLER_VERSION = "0.7.0-rc.1";
 var MIN_FREE_MB = 64;
 function sanitize(name5) {
   return name5.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "resource";
