@@ -13,7 +13,17 @@
   - 已有的跨局一致性修复（旧导航响应、棋谱打开乱序、滑块延迟任务）保留并通过回归。
   - 自动分析 UI/宿主一致性与多客户端状态同步通过测试。
   - 可靠导航、回执/ACK/退役、Peer 生命周期与标准离线安装保留。
-- 发布文档：RELEASE-NOTES、CHANGELOG、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD-PARTY-NOTICES、LICENSE。
+- 发布文档：RELEASE-NOTES、CHANGELOG、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD_PARTY_NOTICES.md、LICENSE。
+
+## 公开分发合规校正
+
+- KataGo 上游 v1.18.2 的 `LICENSE` 核对为 **MIT**（Copyright 2025 David J Wu 及/或其他作者）；修正此前 MPL-2.0 错误标注，并在 `third_party/KataGo-1.18.2-LICENSE.txt`、`packages/deploy/templates/KataGo-1.18.2-LICENSE.txt` 与 `THIRD_PARTY_NOTICES.md` 保留完整上游许可文本。
+- 派生的 `packages/deploy/templates/gtp.cfg` 文件头保留上游版权、版本与完整许可文本位置。
+- 两个独立插件包均包含项目 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
+- 七张历史界面截图未发现可核实的公开分发授权（含棋谱与背景素材），不纳入公开发行资产；原始文件保留内部备份，公开源码/包/Release.zip 均不含截图。
+- `INSTALL.md` 的离线安装命令已对齐 Release.zip 的 `packages/` 目录结构。
+- `THIRD_PARTY_NOTICES.md` 文件名引用已统一。
+- 未移动原 `v0.7.0-rc.1` 本地冻结标签；最终发布标签归属待需求所有者确认。
 
 ## 验证摘要
 

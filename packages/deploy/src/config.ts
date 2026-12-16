@@ -35,7 +35,7 @@ export function buildAnalysisCfg(o: ConfigOptions): string {
 
 /**
  * KataGo GTP 配置有大量必填键，直接基于官方 gtp_example.cfg 生成，避免漏键。
- * 模板来源与许可证见 THIRD_PARTY_NOTICES.md（KataGo, MPL-2.0）。
+ * 模板来源与许可证见 THIRD_PARTY_NOTICES.md（KataGo, MIT）。
  */
 export function buildGtpCfg(o: ConfigOptions): string {
   const search = o.threads?.search ?? 2;

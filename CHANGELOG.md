@@ -5,7 +5,7 @@
 ### Added
 
 - 版本统一为 `0.7.0-rc.1`（Foundation 预发布候选）。
-- 发布文档：RELEASE-NOTES、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD-PARTY-NOTICES。
+- 发布文档：RELEASE-NOTES、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD_PARTY_NOTICES.md。
 
 ### Fixed
 
@@ -14,6 +14,14 @@
 - `LiveAnalysisController` 正常完成/失败后未清 controller；旧任务迟到结算不得清掉新 controller。
 - `ReviewReportService` 对已中止任务重复报告取消成功，同时保留任务结算前 busy 保护。
 - 原有跨局一致性、可靠导航、自动分析等既有修复保留并回归通过。
+
+### Compliance
+
+- 修正 KataGo v1.18.2 许可证标注为 MIT（Copyright 2025 David J Wu 及/或其他作者），保留完整上游 LICENSE 文本与派生模板版权说明。
+- 两个插件包加入 LICENSE 与 THIRD_PARTY_NOTICES.md。
+- 七张历史界面截图因公开分发授权无法确认，移出公开发行资产；保留内部备份。
+- 修正 INSTALL.md 的 packages/ 路径与 THIRD_PARTY_NOTICES.md 文件名引用。
+- 旧 v0.7.0-rc.1 标签与提交保留；最终发布标签待确认。
 
 ### Verification
 

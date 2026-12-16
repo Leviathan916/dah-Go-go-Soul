@@ -66,7 +66,7 @@ async function main(): Promise<void> {
         platform: { os: values.os ?? 'linux', arch: values.arch ?? 'arm64', ...(values.abi ? { abi: values.abi } : {}) },
         backend: values.backend ?? 'cpu',
       } : {}),
-      license: values.license ?? 'MPL-2.0',
+      license: values.license ?? 'MIT',
       compatibility: (values.compatibility as 'verified' | 'unverified' | 'planned' | undefined) ?? 'verified',
       provenance: {
         project: values.project ?? 'KataGo',

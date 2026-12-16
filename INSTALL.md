@@ -19,9 +19,11 @@
 
 ```bash
 # 使用独立 profile 名称；不要直接安装到正在使用的生产 profile
+unzip GoSoul-v0.7.0-rc.1-Release.zip
+cd GoSoul-v0.7.0-rc.1
 dsh --profile gosoul-rc --from-default-profile web --dump-config
-dsh plugin --profile gosoul-rc add --offline ./dsh-gosoul-0.7.0-rc.1.tgz
-dsh plugin --profile gosoul-rc add --offline ./dsh-gosoul-ui-0.7.0-rc.1.tgz
+dsh plugin --profile gosoul-rc add --offline ./packages/dsh-gosoul-0.7.0-rc.1.tgz
+dsh plugin --profile gosoul-rc add --offline ./packages/dsh-gosoul-ui-0.7.0-rc.1.tgz
 ```
 
 安装后在 profile 的 `cordis.patch.yml` 配置 KataGo 路径、模型、分析配置；示例：

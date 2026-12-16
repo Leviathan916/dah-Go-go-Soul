@@ -15,7 +15,9 @@
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",
-    "docs"
+    "docs",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "exports": {
     ".": "./index.js",

@@ -22,6 +22,12 @@
 - 未分发 KataGo 二进制/模型；用户需自行提供并遵守许可证。
 - R8 OBSIDIAN 新 UI 不在本版本。
 
+## 公开分发资产限制
+
+- 七张历史界面截图（01–07）未发现可核实的棋谱、背景及素材公开分发授权，已从公开发行源码/插件包/Release.zip 中移除；原始截图仅保留内部备份，不随公开分发。
+- `THIRD_PARTY_NOTICES.md` 已包含 KataGo v1.18.2 的 MIT 完整 LICENSE；此前 MPL-2.0 标注为错误，已更正。
+- 外部 KataGo 仓库内的第三方组件适用各自许可；本项目不重新授权。
+
 ## 历史状态
 
 - R4 基线仍为 `BASELINE_WITH_KNOWN_DEFECTS`。

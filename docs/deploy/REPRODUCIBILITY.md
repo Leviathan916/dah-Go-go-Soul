@@ -15,7 +15,7 @@
 ## 配置确定性
 
 `generateConfigs()` 是纯函数：相同输入 → 相同 `analysis.cfg` / `gtp.cfg` / `engine-config.json`。
-GTP 配置基于 KataGo 官方 `gtp_example.cfg` 模板（MPL-2.0），只覆盖必要键。
+GTP 配置基于 KataGo 官方 `gtp_example.cfg` 模板（MIT），只覆盖必要键。
 
 ## 安装记录
 

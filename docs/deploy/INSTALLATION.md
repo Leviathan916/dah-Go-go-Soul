@@ -38,7 +38,7 @@ KATAGO_VERSION=1.18.2 \
 node --import tsx packages/deploy/src/cli.ts detect --json
 node --import tsx packages/deploy/src/cli.ts manifest-engine \
   --file /path/katago --version 1.18.2 --os linux --arch arm64 --abi gnu --backend cpu \
-  --license MPL-2.0 --out /tmp/engine.json
+  --license MIT --out /tmp/engine.json
 node --import tsx packages/deploy/src/cli.ts manifest-model \
   --file /path/model.bin.gz --id my-model --version 1 --license "see upstream" --out /tmp/model.json
 node --import tsx packages/deploy/src/cli.ts install \

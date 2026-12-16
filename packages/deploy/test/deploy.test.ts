@@ -29,7 +29,7 @@ async function makeManifests(dir: string) {
   const engine = await createManifestFromFile({
     file: engineFile, id: 'katago', version: '1.18.2-mock', kind: 'engine',
     platform: { os: platform.os, arch: platform.arch, abi: platform.abi },
-    backend: 'cpu', license: 'MPL-2.0', compatibility: 'verified',
+    backend: 'cpu', license: 'MIT', compatibility: 'verified',
     provenance: { project: 'KataGo', upstream: 'https://github.com/lightvector/KataGo', buildNotes: 'mock fixture' },
   });
   const model = await createManifestFromFile({
@@ -56,7 +56,7 @@ test('platform: 识别 Android 内核 / proot 容器 / ABI，不冒充原生 And
 test('manifest: 占位符、坏哈希、缺来源都被拒绝', () => {
   const base = {
     schemaVersion: 1, kind: 'engine', id: 'k', version: '1', filename: 'katago', size: 10,
-    sha256: 'a'.repeat(64), source: { kind: 'https', url: 'https://example.com/k' }, license: 'MPL-2.0',
+    sha256: 'a'.repeat(64), source: { kind: 'https', url: 'https://example.com/k' }, license: 'MIT',
     provenance: { project: 'KataGo', upstream: 'https://github.com/lightvector/KataGo' },
     platform: { os: 'linux', arch: 'arm64' }, backend: 'cpu', compatibility: 'verified',
   };

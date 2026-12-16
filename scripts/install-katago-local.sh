@@ -23,7 +23,7 @@ MODEL_ID=$(basename "$MODEL" | sed 's/\.bin\.gz$//; s/[^A-Za-z0-9._-]/-/g')
 
 node --import tsx "$ROOT/packages/deploy/src/cli.ts" manifest-engine \
   --file "$BIN" --version "$VER" --os "$OS" --arch "$ARCH" --abi "$ABI" --backend "$BACKEND" \
-  --license MPL-2.0 --project KataGo --upstream https://github.com/lightvector/KataGo \
+  --license MIT --project KataGo --upstream https://github.com/lightvector/KataGo \
   --out "$MANIFESTS/engine-$MODEL_ID.json"
 
 node --import tsx "$ROOT/packages/deploy/src/cli.ts" manifest-model \

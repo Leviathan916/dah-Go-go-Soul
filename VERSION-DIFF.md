@@ -17,7 +17,16 @@
 
 ## 发布文档
 
-新增/更新：`RELEASE-NOTES.md`、`CHANGELOG.md`、`INSTALL.md`、`UPGRADE.md`、`KNOWN-ISSUES.md`、`DISCLAIMER.md`、`THIRD-PARTY-NOTICES.md`、`LICENSE`、`VERSION-DIFF.md`。
+新增/更新：`RELEASE-NOTES.md`、`CHANGELOG.md`、`INSTALL.md`、`UPGRADE.md`、`KNOWN-ISSUES.md`、`DISCLAIMER.md`、`THIRD_PARTY_NOTICES.md`、`LICENSE`、`VERSION-DIFF.md`。
+
+## 公开分发合规校正
+
+- 从 `dsh-gosoul` 与 `dsh-gosoul-ui` 两个 tgz 中移出 7 张历史界面截图（源码末尾删除），加入项目 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`；插件 `files` 清单同步。
+- KataGo v1.18.2 许可证由错误的 MPL-2.0 更正为 MIT；新增完整上游许可文件 `third_party/KataGo-1.18.2-LICENSE.txt` 与 `packages/deploy/templates/KataGo-1.18.2-LICENSE.txt`；派生模板头保留上游版权。
+- 安装器/示例/文档中所有 KataGo 许可证元数据由 MPL-2.0 更正为 MIT。
+- `INSTALL.md` 安装命令改为 `./packages/...`（与 Release.zip 结构一致）。
+- `THIRD_PARTY_NOTICES.md` 文件名引用统一。
+- 未移动 `v0.7.0-rc.1` 标签；未创建最终发布标签。
 
 ## 不变更
 
