@@ -548,11 +548,9 @@ jobs:
             check('chromium.dsh_page_loaded', loaded, `loaded=${loaded}`);
             if (!loaded) throw new Error('DSH page did not load in Chrome');
             const clicked = await cdp.evaluate(`(() => {
-              const cands = [...document.querySelectorAll('button,[role="button"],a,div,span')]
-                .filter(e => (e.getAttribute('aria-label') || '').trim() === '棋魂' || (e.textContent || '').trim() === '棋魂')
-                .filter(e => e.offsetParent !== null || e.getClientRects().length > 0);
-              if (!cands.length) return 'not-found';
-              const el = cands[0];
+              const el = document.querySelector('button[aria-label="棋魂"]')
+                || [...document.querySelectorAll('button,[role="button"],a')].find(e => (e.getAttribute('aria-label') || '').trim() === '棋魂' || (e.textContent || '').trim() === '棋魂');
+              if (!el) return 'not-found';
               el.click();
               return 'clicked:' + el.tagName + ':' + (el.getAttribute('aria-label') || el.textContent.trim());
             })()`);
