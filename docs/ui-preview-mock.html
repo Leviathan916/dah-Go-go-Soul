@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>棋魂 GoSoul · UI 原型预览（Mock）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; color: #e6edf3; font-family: system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 20% 20%, #1e3a5f, #0f172a 65%, #020617);
+      min-height: 100vh; padding: 12px;
+    }
+    .shell { max-width: 1180px; margin: 0 auto; }
+    .glass {
+      background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 10px; padding: 10px;
+    }
+    .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .pill { padding: 3px 8px; border-radius: 99px; font-size: 11px; border: 1px solid rgba(148,163,184,0.28); background: rgba(2,6,23,0.4); }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+    @media (max-width: 899px) { .grid { grid-template-columns: 1fr; } }
+    .board {
+      width: 100%; max-width: 680px; aspect-ratio: 1/1; margin: 0 auto;
+      background: #dcb35c; border-radius: 8px; padding: 12px; position: relative;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center;
+      color: #6b4f1d; font-weight: 600;
+    }
+    .btn {
+      min-height: 40px; padding: 0 12px; border-radius: 8px; cursor: pointer; font-size: 13px;
+      border: 1px solid rgba(148,163,184,0.28); background: rgba(15,23,42,0.68); color: inherit;
+    }
+    .btn-primary { border-color: #e8c479; background: rgba(232,196,121,0.16); color: #e8c479; font-weight: 600; }
+    .tabs { display: flex; border-bottom: 1px solid rgba(148,163,184,0.22); margin-bottom: 10px; }
+    .tab { flex: 1; min-height: 42px; background: transparent; border: 0; color: inherit; cursor: pointer; }
+    .tab.active { color: #e8c479; border-bottom: 2px solid #e8c479; font-weight: 600; }
+    .badge { font-size: 10px; padding: 2px 6px; border-radius: 99px; background: rgba(245,158,11,0.18); color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="glass topbar">
+      <strong style="font-size:15px;">棋魂 GoSoul</strong>
+      <span class="pill">主干</span>
+      <span style="flex:1"></span>
+      <span style="font-size:12px;">● 已连接（Mock）</span>
+      <button class="btn" style="min-height:34px;border-radius:17px;">×</button>
+    </div>
+    <div class="grid">
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-primary">复盘</button>
+          <button class="btn">研究</button>
+          <button class="btn">打谱</button>
+        </div>
+        <div class="board">19×19 棋盘区（#dcb35c · 候选点 #2aa7c9 / #2fa36b）</div>
+        <div class="glass" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button class="btn">⏮</button><button class="btn">上一手</button>
+          <button class="btn">下一手</button><button class="btn">⏭</button>
+          <span style="flex:1"></span>
+          <span style="font-size:12px;color:#2fa36b;font-weight:600;">好手</span>
+        </div>
+      </div>
+      <div class="glass">
+        <div class="tabs">
+          <button class="tab" onclick="showTab('analysis', this)">分析</button>
+          <button class="tab active" onclick="showTab('report', this)">复盘报告</button>
+          <button class="tab" onclick="showTab('settings', this)">设置</button>
+        </div>
+        <div id="tab-report">
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <button class="btn btn-primary">重新生成报告</button>
+          </div>
+          <div class="glass" style="margin-bottom:10px;font-size:12px;">
+            <strong>总览 · chinese · 贴目 7.5（Mock 示例）</strong>
+            <div style="margin-top:6px;">黑方：损目 0.85 · 一选 54.0% · 好手 74.0% · 恶手 1</div>
+            <div>白方：损目 1.62 · 一选 38.0% · 好手 61.0% · 恶手 2</div>
+          </div>
+          <div class="glass" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <strong style="font-size:13px;">黑方棋力参考</strong>
+              <span class="badge">实验/未校准</span>
+            </div>
+            <div style="font-size:14px;font-weight:600;">样本量不足 / 实验区间</div>
+          </div>
+        </div>
+        <div id="tab-analysis" style="display:none;font-size:13px;">
+          黑胜率 <b>57.8%</b> · 目差 <b>黑+3.2</b> · 300 visits · 完成
+        </div>
+        <div id="tab-settings" style="display:none;font-size:13px;">
+          规则、贴目、引擎启停、移动/桌面布局切换、棋谱库列表
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    function showTab(id, btn) {
+      ['analysis', 'report', 'settings'].forEach(k => document.getElementById('tab-' + k).style.display = k === id ? 'block' : 'none');
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "@gosoul/suite",
+  "version": "0.4.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@gosoul/core": "*",
+    "@gosoul/engine": "*",
+    "@gosoul/evaluator": "*",
+    "@gosoul/coach": "*",
+    "@gosoul/board-ui": "*",
+    "@gosoul/dsh-adapter": "*",
+    "@gosoul/deploy": "*",
+    "@gosoul/kifu-adapter": "*",
+    "@gosoul/commentary": "*",
+    "@gosoul/llm-adapter": "*"
+  }
+}

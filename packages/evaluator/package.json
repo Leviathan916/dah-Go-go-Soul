@@ -1,0 +1,14 @@
+{
+  "name": "@gosoul/evaluator",
+  "version": "0.4.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "dependencies": {
+    "@gosoul/core": "*"
+  }
+}

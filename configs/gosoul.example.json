@@ -1,0 +1,16 @@
+{
+  "host": "127.0.0.1",
+  "port": 34102,
+  "tokenFile": "~/.gosoul/token",
+  "katago": {
+    "executable": "/path/to/katago",
+    "modelPath": "/path/to/model.bin.gz",
+    "configPath": "/path/to/analysis.cfg",
+    "reportAs": "BLACK",
+    "defaultMaxVisits": 200,
+    "healthCheckIntervalMs": 15000
+  },
+  "game": { "komi": 7.5 },
+  "live": { "maxVisits": 200, "debounceMs": 120 },
+  "autoAnalyze": true
+}

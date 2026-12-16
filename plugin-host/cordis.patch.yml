@@ -1,0 +1,11 @@
+- insert:
+    - id: gosoul-suite
+      name: dsh-gosoul
+      config:
+        coach: {}
+        live:
+          maxVisits: 200
+          debounceMs: 120
+        autoAnalyze: true
+        komi: 7.5
+        initialSgf: ''

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棋魂桌面端工作台 · 设计说明</title>
+<style>
+  :root{color-scheme:dark;--bg:#08111f;--panel:#0f1b2d;--line:rgba(148,163,184,.22);--text:#e6edf3;--dim:#94a3b8;--gold:#e8c479}
+  *{box-sizing:border-box} body{margin:0;background:linear-gradient(135deg,#08111f,#122238);color:var(--text);font:15px/1.7 system-ui,-apple-system,"Segoe UI",sans-serif}
+  main{max-width:1180px;margin:0 auto;padding:40px 22px 80px}
+  h1{font-size:28px;margin:0 0 4px;color:var(--gold)} h2{font-size:18px;margin:34px 0 10px;color:var(--gold)}
+  .meta{color:var(--dim);font-size:13px;margin-bottom:24px}
+  .card{background:rgba(15,27,45,.72);border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0}
+  img{width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--line);background:#0b1729}
+  code{background:rgba(2,6,23,.6);padding:2px 5px;border-radius:4px}
+  ul{padding-left:20px} li{margin:5px 0}
+  .note{color:var(--dim);font-size:12px}
+</style>
+</head>
+<body><main>
+<h1>棋魂桌面端工作台</h1>
+<div class="meta">设计说明 · 2026-12-08 · 桌面 Web UI（不是 Electron/Tauri 客户端）</div>
+<div class="card">
+  <h2>真实预设图（as-built）</h2>
+  <img src="ui-presets/gosoul-desktop-as-built.svg" alt="棋魂桌面端 as-built 预设图">
+  <p class="note">这张图是实现使用的设计稿，不是 Grok 生成图；图中胜率、目差、候选使用 — / 示例占位。真实 UI 的数据全部来自本地 KataGo / RPC。</p>
+</div>
+<div class="card">
+  <h2>桌面布局</h2>
+  <ul>
+    <li>顶部横向导航：首页 / 棋谱库 / 复盘 / 死活 / 我的</li>
+    <li>棋盘主舞台 + 右侧 390px 控制台</li>
+    <li>右侧顶部显示真实规则、贴目、引擎状态</li>
+    <li>推荐 / 复盘报告 / 笔记与分支三合一</li>
+    <li>棋谱树收进「笔记与分支」，避免多占一列</li>
+    <li><code>←</code>/<code>→</code> 翻谱，<code>Home</code>/<code>End</code> 首末手；底部滑块可拖到任意手</li>
+  </ul>
+</div>
+<div class="card">
+  <h2>移动端</h2>
+  <ul>
+    <li>底部五 Tab，单列棋盘</li>
+    <li>视口宽度 ≥900 且高度 ≥600 才进入桌面三栏</li>
+    <li>手机竖屏、矮横屏保持移动布局，避免把棋盘挤成缩略图</li>
+  </ul>
+</div>
+<div class="card">
+  <h2>与 Grok 稿的区别</h2>
+  <ul>
+    <li>Grok 稿棋盘坐标重复（左右各一套 A–T、上下各一套 1–19），真实棋盘只有一圈坐标</li>
+    <li>“黑方 佚名（KataGo）”是占位；真实 UI 使用 SGF 的 PB/PW</li>
+    <li>Grok 稿的胜率、目差、贴目数字是示意；真实 UI 必须来自 EvaluationReport</li>
+    <li>真实工作台保留棋谱树 / 分支入口，Grok 稿没有</li>
+  </ul>
+</div>
+<div class="card">
+  <h2>版本边界</h2>
+  <ul>
+    <li>独立桌面客户端（Electron / Tauri）尚未开始</li>
+    <li>右侧实时胜率曲线只在真实 EvaluationReport.timeline 生成后绘制，不生成假曲线</li>
+    <li>棋力参考受校准门槛保护；未达门槛不输出绝对段位</li>
+    <li>公开设计稿不包含个人棋手名、chessid、UID</li>
+  </ul>
+</div>
+</main></body></html>
