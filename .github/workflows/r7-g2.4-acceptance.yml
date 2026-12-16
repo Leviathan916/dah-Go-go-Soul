@@ -1035,6 +1035,7 @@ jobs:
           await (async function main() {
             const MODE = env.MODE || 'cand';
             results.mode = MODE;
+            results.chromium = { screenshots: [] };
             try {
               await auth();
               if (MODE === 'cand') {
@@ -1049,11 +1050,21 @@ jobs:
               enginePid = Number(engine.pid || 0);
               results.engine = { state: engine.state, pid: enginePid, model: engine.model, version: engine.version, autoAnalyze: engine.autoAnalyze };
               check('engine.ready', engine.state === 'ready' && !!enginePid, JSON.stringify(results.engine));
+              const perf = { mode: MODE, fixtures: {}, samples: {}, summary: {}, memory: [] };
+              const memSample = (label) => {
+                const no = rssTree([DSH_PID, enginePid]);
+                const withChrome = rssTree([DSH_PID, enginePid, CHROME_PID]);
+                perf.memory.push({ label, at: new Date().toISOString(), scope: 'DSH+KataGo; withChrome recorded separately', withoutChrome: { roots: { dsh: DSH_PID, katago: enginePid }, totalRss: no.totalRss, totalPss: no.totalPss, rows: no.rows }, withChrome: { roots: { dsh: DSH_PID, katago: enginePid, chrome: CHROME_PID }, totalRss: withChrome.totalRss, totalPss: withChrome.totalPss, rows: withChrome.rows } });
+              };
+              memSample('idle_before_load');
               const a = await loadSgfFile(FIXTURE_A);
               const ids = lineIds(a.synced);
+              perf.fixtures = { a: ids.length };
               check('fixture.line', ids.length >= 20, `line=${ids.length}`);
-
-              // Same-shape raw call helper.
+              await rpc('navigate', { nodeId: ids[0] }, 30000);
+              const rootLoaded = await rpc('sync', {});
+              check('root.move0_before_analysis', rootLoaded.snapshot?.currentId === ids[0] && Number(rootLoaded.snapshot?.moveNumber) === 0, `current=${rootLoaded.snapshot?.currentId}; moveNumber=${rootLoaded.snapshot?.moveNumber}`);
+              memSample('loaded');
               async function rawCall(type, payload = {}, requestId = null) {
                 const q = { requestId: requestId || `g24-${MODE}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, type, payload };
                 const body = JSON.stringify(q);
@@ -1067,20 +1078,15 @@ jobs:
               }
               const quantile = (arr, q) => { if (!arr.length) return null; const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(s.length * q) - 1)]; };
               const summarize = (rows) => ({ n: rows.length, p50: quantile(rows, .5), p95: quantile(rows, .95), p99: quantile(rows, .99), min: Math.min(...rows), max: Math.max(...rows) });
-              const perf = { mode: MODE, fixtures: { a: ids.length }, samples: {}, summary: {}, memory: [], stages: {} };
-
               await rpc('setAutoAnalyze', { enabled: false }, 30000);
               await sleep(500);
-
-              // RPC sync, same target/warm state.
               for (let i = 0; i < 5; i++) await rawCall('sync', {});
               const syncRows = [];
               for (let i = 0; i < 20; i++) { const r = await rawCall('sync', {}); syncRows.push({ ms: r.ms, reqBytes: r.reqBytes, resBytes: r.resBytes }); }
               perf.samples.sync = syncRows;
               perf.summary.sync = { latencyMs: summarize(syncRows.map(x => x.ms)), reqBytes: summarize(syncRows.map(x => x.reqBytes)), resBytes: summarize(syncRows.map(x => x.resBytes)), totalResBytes: syncRows.reduce((a, x) => a + x.resBytes, 0) };
-
-              // Navigation (ordinary RPC; same for baseline and candidate).
               const navTargets = ids.slice(1, 31);
+              await rpc('navigate', { nodeId: ids[0] }, 30000);
               for (let i = 0; i < 5; i++) await rawCall('navigate', { nodeId: navTargets[i % navTargets.length] });
               const navRows = [];
               for (let i = 0; i < 20; i++) {
@@ -1090,8 +1096,6 @@ jobs:
               }
               perf.samples.navigate = navRows;
               perf.summary.navigate = { latencyMs: summarize(navRows.map(x => x.ms)), reqBytes: summarize(navRows.map(x => x.reqBytes)), resBytes: summarize(navRows.map(x => x.resBytes)), totalResBytes: navRows.reduce((a, x) => a + x.resBytes, 0) };
-
-              // Event GET bytes (separate from request/response).
               try {
                 const t0 = performance.now();
                 const r = await fetch(BASE + '/api/gosoul/rpc?since=0', { headers: cookie ? { cookie } : {} });
@@ -1100,22 +1104,16 @@ jobs:
                 let j = null; try { j = JSON.parse(text); } catch {}
                 perf.events = { status: r.status, latencyMs: ms, bytes: Buffer.byteLength(text), count: Array.isArray(j?.events) ? j.events.length : null };
               } catch (e) { perf.events = { error: String(e.message || e) }; }
-
-              // Real engine analysis, same nodes/visits.
+              await rpc('navigate', { nodeId: ids[0] }, 30000);
               const node0 = await rpc('sync', {});
               const rootId = node0.snapshot.currentId;
+              check('analysis.root_actual_node', rootId === ids[0] && Number(node0.snapshot?.moveNumber) === 0, `current=${rootId}; moveNumber=${node0.snapshot?.moveNumber}; expected=${ids[0]}`);
               const tA = performance.now(); const rootEval = await rpc('analyze', { nodeId: rootId, maxVisits: 200 }, 120000); const rootMs = performance.now() - tA;
               await rpc('navigate', { nodeId: ids[1] }, 30000);
               const tB = performance.now(); const move1Eval = await rpc('analyze', { nodeId: ids[1], maxVisits: 200 }, 120000); const move1Ms = performance.now() - tB;
-              perf.engine = { root: { ms: rootMs, visits: rootEval?.evaluation?.visits || null, toPlay: rootEval?.evaluation?.toPlay || null }, move1: { ms: move1Ms, visits: move1Eval?.evaluation?.visits || null, toPlay: move1Eval?.evaluation?.toPlay || null } };
+              perf.engine = { root: { nodeId: rootId, moveNumber: Number(node0.snapshot?.moveNumber), ms: rootMs, visits: rootEval?.evaluation?.visits || null, toPlay: rootEval?.evaluation?.toPlay || null }, move1: { nodeId: ids[1], ms: move1Ms, visits: move1Eval?.evaluation?.visits || null, toPlay: move1Eval?.evaluation?.toPlay || null } };
               check('engine.root_visits', Number(rootEval?.evaluation?.visits) > 0, `visits=${rootEval?.evaluation?.visits}`);
               check('engine.move1_visits', Number(move1Eval?.evaluation?.visits) > 0, `visits=${move1Eval?.evaluation?.visits}`);
-
-              // Memory stages: idle (before load), loaded, analyzed, after concurrent.
-              const memSample = (label) => { const t = rssTree([DSH_PID, enginePid]); const row = { label, at: new Date().toISOString(), roots: { dsh: DSH_PID, katago: enginePid }, totalRss: t.totalRss, totalPss: t.totalPss, rows: t.rows }; perf.memory.push(row); return row; };
-              // Re-sample idle after engine ready; loaded now (fixture loaded).
-              memSample('idle_after_engine');
-              memSample('loaded');
               memSample('analyzed');
               const concNodes = ids.slice(10, 14);
               const tC = performance.now();
@@ -1123,7 +1121,6 @@ jobs:
               perf.concurrency = { ms: performance.now() - tC, results: conc };
               memSample('after_concurrent');
               check('concurrency.four_completed', conc.every(x => x.ok), JSON.stringify(conc.map(x => ({ ok: x.ok, visits: x.visits, error: x.error || null }))));
-
               if (MODE === 'cand') {
                 const ca = await rpcRaw('cancelAll', {}, 'g24-cancel-all', 10000);
                 results.cancelAll = { ok: ca.ok, error: ca.error || null };
@@ -1137,10 +1134,40 @@ jobs:
                   results.autoAnalyze = { click, hostAuto: st.autoAnalyze };
                   check('p2.auto_ui_host', String(click).startsWith('clicked:') && st.autoAnalyze === false, `autoAnalyze=${st.autoAnalyze}; click=${click}`, { productDefect: st.autoAnalyze !== false });
                 } catch (e) { results.autoAnalyze = { error: String(e.message || e) }; check('p2.auto_ui_host', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' }); }
+                const rel = [];
+                for (let i = 0; i < 3; i++) {
+                  try {
+                    const before = await rpc('sync', {});
+                    const st = before.stamp || {};
+                    const treeRev = st.treeRev ?? before.snapshot?.treeRev;
+                    const target = ids[5 + i];
+                    const tOpen = performance.now();
+                    const openRes = await fetch(BASE + '/api/gosoul/navigation', { method: 'POST', headers: { origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation-open': '1' } });
+                    const grant = await openRes.json().catch(() => ({}));
+                    const openMs = performance.now() - tOpen;
+                    if (!(openRes.status === 200 && grant.token && grant.prefix)) { rel.push({ ok: false, phase: 'grant', status: openRes.status }); continue; }
+                    const q = { requestId: grant.prefix + 1, type: 'navigate', payload: { nodeId: target, bootId: st.bootId, docEpoch: st.docEpoch, expectedRev: st.rev, expectedTreeRev: treeRev, knownTreeRev: treeRev, fromNode: before.snapshot?.currentId, evalFence: 1, reliableNav: 1 } };
+                    const tNav = performance.now();
+                    const navRes = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation': grant.token }, body: JSON.stringify(q) });
+                    const navText = await navRes.text(); const navMs = performance.now() - tNav;
+                    let navJson = {}; try { navJson = JSON.parse(navText); } catch {}
+                    const receipt = navJson.navigationReceipt || navJson.payload?.navigationReceipt;
+                    if (!(navRes.status === 200 && navJson.ok && receipt)) { rel.push({ ok: false, phase: 'navigate', status: navRes.status, code: navJson?.error?.code || null }); continue; }
+                    const tAck = performance.now();
+                    const ackRes = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation': grant.token }, body: JSON.stringify({ requestId: q.requestId, type: 'navigationAck', payload: receipt }) });
+                    const ackJson = await ackRes.json().catch(() => ({})); const ackMs = performance.now() - tAck;
+                    const tClose = performance.now();
+                    const closeRes = await fetch(BASE + '/api/gosoul/navigation', { method: 'DELETE', headers: { origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation': grant.token } });
+                    const closeJson = await closeRes.json().catch(() => ({})); const closeMs = performance.now() - tClose;
+                    rel.push({ ok: !!(navJson.ok && ackJson.ok), grantMs: openMs, navigateMs: navMs, ackMs, closeMs, receipt: !!receipt, retired: closeJson.empty === true, navigateBytes: Buffer.byteLength(navText), ackBytes: Buffer.byteLength(JSON.stringify(ackJson)) });
+                  } catch (e) { rel.push({ ok: false, error: String(e.message || e) }); }
+                }
+                perf.reliable = { protocol: 'R6.4 only (grant/navigate/ACK/DELETE); absolute, no baseline', samples: rel };
+                results.reliableNav = perf.reliable;
+                check('reliable.nav_protocol_separate', rel.some(x => x.ok === true), JSON.stringify(rel.map(x => ({ ok: x.ok, phase: x.phase || null, error: x.error || null }))));
               }
               results.metrics = { perf };
-              results.perfFile = `${MODE}-perf-results.json`;
-              fs.writeFileSync(`${OUT}/${MODE}-perf-results.json`, JSON.stringify({ mode: MODE, startedAt: results.startedAt, ids, actions: results.actions || null, perf }, null, 2));
+              fs.writeFileSync(`${OUT}/${MODE}-perf-results.json`, JSON.stringify({ mode: MODE, startedAt: results.startedAt, perf }, null, 2));
               results.status = 'PERF_COMPLETE';
               results.finishedAt = new Date().toISOString();
               fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2));
@@ -1401,34 +1428,12 @@ jobs:
           echo "NETWORK_NAMESPACE_NO_DEFAULT_ROUTE" | tee "$OUT/network-isolation.log"
           echo "loopback_only=true" >> "$OUT/network-isolation.log"
           cd "$R/app"
-          # G2.1/R4 restore F6 dependencies before using its CLI tools; G2.4 had omitted this step.
-          npm ci --offline --omit=dev --no-audit --no-fund 2>&1 | tee "$OUT/f6-npm-offline.log"
-          version_probe() {
-            name=$1; shift
-            set +e
-            out=$(timeout 20 "$@" 2>"$OUT/version-$name.stderr")
-            rc=$?
-            set -e
-            printf '%s\n' "$out" > "$OUT/version-$name.stdout"
-            path=$(command -v "$1" 2>/dev/null || true)
-            {
-              echo "name=$name"
-              echo "path=$path"
-              echo "stdout=$out"
-              echo "stderr=$(cat "$OUT/version-$name.stderr")"
-              echo "rc=$rc"
-            } > "$OUT/version-$name.txt"
-          }
-          version_probe node "$R/node/bin/node" --version
-          version_probe npm "$R/node/bin/npm" --version
-          version_probe pnpm "$R/app/node_modules/.bin/pnpm" --version
-          version_probe dsh "$R/app/node_modules/.bin/dsh" --version
-          cp "$OUT/version-node.stdout" "$OUT/f6-node-version.txt"
-          cp "$OUT/version-npm.stdout" "$OUT/f6-npm-version.txt"
-          test "$(cat "$OUT/version-node.stdout")" = "v24.22.3"
-          test "$(cat "$OUT/version-npm.stdout")" = "11.19.1"
-          test "$(cat "$OUT/version-pnpm.stdout")" = "12.29.0"
-          test "$(cat "$OUT/version-dsh.stdout")" = "0.2.2-rc.5"
+          node --version | tee "$OUT/f6-node-version.txt"
+          npm --version | tee "$OUT/f6-npm-version.txt"
+          test "$(node --version)" = "v24.22.3"
+          test "$(npm --version)" = "11.19.1"
+          test "$(pnpm --version)" = "12.29.0"
+          test "$(dsh --version)" = "0.2.2-rc.5"
           PORT=39782
           CHROME=/usr/bin/google-chrome
           test -x "$CHROME"
@@ -1437,6 +1442,7 @@ jobs:
           redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$1" 2>/dev/null || true; }
           run_side() {
             side=$1; packs=$2; mode=$3
+            OUT="$ROOT_OUT"
             OUTSIDE="$OUT/$side"; mkdir -p "$OUTSIDE"
             profile="gosoul-$side"
             PACK_HOST=$(ls "$packs"/dsh-gosoul-*.tgz | head -1)
@@ -1521,13 +1527,15 @@ jobs:
               echo "CLEANUP_FAILED side=$side"; return 1
             fi
             if [ "$harness_rc" -ne 0 ]; then echo "HARNESS_FAIL side=$side"; return 1; fi
+            OUT="$ROOT_OUT"
             return 0
           }
           run_side cand "$PACKS_CAND" cand
           run_side base "$PACKS_BASE" base
           cp "$OUT/cand/acceptance-results.json" "$ROOT_OUT/acceptance-results.json"
           cp "$OUT/cand/acceptance-summary.txt" "$ROOT_OUT/acceptance-summary.txt"
-          cp "$OUT/cand/perf-results.json" "$ROOT_OUT/cand-perf-results.json" 2>/dev/null || true
+          cp "$OUT/cand/cand-perf-results.json" "$ROOT_OUT/cand-perf-results.json" 2>/dev/null || true
+          cp "$OUT/base/base-perf-results.json" "$ROOT_OUT/base-perf-results.json" 2>/dev/null || true
           echo "G24_BOTH_SIDES_DONE"
 
           SH
@@ -1562,7 +1570,7 @@ jobs:
           (cd "$WORK/cand/plugin-host" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-host.log" 2>&1)
           (cd "$WORK/cand/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-ui.log" 2>&1)
           (cd "$WORK/base" && npm run build:bundles > "$OUT/base-build.log" 2>&1)
-          (cd "$WORK/base/plugin-host" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-host.log" 2>&1)
+          (cd "$WORK/base/plugin-bundle" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-host.log" 2>&1)
           (cd "$WORK/base/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-ui.log" 2>&1)
           set -e
           test -f "$WORK/packs-cand/dsh-gosoul-0.6.0.tgz"; test -f "$WORK/packs-cand/dsh-gosoul-ui-0.6.0.tgz"
