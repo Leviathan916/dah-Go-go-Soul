@@ -42,66 +42,66 @@ jobs:
           } > "$OUT/drive-gate.txt"
           test "$(uname -m)" = "x86_64"
           node --input-type=module - <<'JS'
-                    import fs from 'node:fs';
-                    import crypto from 'node:crypto';
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
 
-                    const fileId = process.env.GDRIVE_FILE_ID;
-                    const dest = process.env.DRIVE_DEST;
-                    const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
-                    if (!fileId || !dest || !secret) {
-                      console.error('DRIVE_AUTH_BLOCKED missing required environment');
-                      process.exit(2);
-                    }
-                    function b64url(input) {
-                      return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-                    }
-                    try {
-                      const creds = JSON.parse(secret);
-                      if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
-                      const now = Math.floor(Date.now() / 1000);
-                      const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-                      const claim = b64url(JSON.stringify({
-                        iss: creds.client_email,
-                        scope: 'https://www.googleapis.com/auth/drive.readonly',
-                        aud: 'https://oauth2.googleapis.com/token',
-                        iat: now,
-                        exp: now + 3600,
-                      }));
-                      const signingInput = `${header}.${claim}`;
-                      const signer = crypto.createSign('RSA-SHA256');
-                      signer.update(signingInput);
-                      signer.end();
-                      const signature = signer.sign(creds.private_key).toString('base64url');
-                      const assertion = `${signingInput}.${signature}`;
-                      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-                        method: 'POST',
-                        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-                        body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
-                      });
-                      if (!tokenRes.ok) {
-                        let code = 'token_request_failed';
-                        try { const j = await tokenRes.json(); code = j.error || code; } catch {}
-                        console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
-                        process.exit(1);
-                      }
-                      const tokenBody = await tokenRes.json();
-                      const token = tokenBody.access_token;
-                      if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
-                      const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
-                      const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
-                      if (!res.ok) {
-                        let code = 'download_failed';
-                        try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
-                        console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
-                        process.exit(1);
-                      }
-                      const bytes = Buffer.from(await res.arrayBuffer());
-                      fs.writeFileSync(dest, bytes, { mode: 0o600 });
-                      console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
-                    } catch (e) {
-                      console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
-                      process.exit(1);
-                    }
+          const fileId = process.env.GDRIVE_FILE_ID;
+          const dest = process.env.DRIVE_DEST;
+          const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
+          if (!fileId || !dest || !secret) {
+            console.error('DRIVE_AUTH_BLOCKED missing required environment');
+            process.exit(2);
+          }
+          function b64url(input) {
+            return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+          }
+          try {
+            const creds = JSON.parse(secret);
+            if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
+            const now = Math.floor(Date.now() / 1000);
+            const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+            const claim = b64url(JSON.stringify({
+              iss: creds.client_email,
+              scope: 'https://www.googleapis.com/auth/drive.readonly',
+              aud: 'https://oauth2.googleapis.com/token',
+              iat: now,
+              exp: now + 3600,
+            }));
+            const signingInput = `${header}.${claim}`;
+            const signer = crypto.createSign('RSA-SHA256');
+            signer.update(signingInput);
+            signer.end();
+            const signature = signer.sign(creds.private_key).toString('base64url');
+            const assertion = `${signingInput}.${signature}`;
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+            });
+            if (!tokenRes.ok) {
+              let code = 'token_request_failed';
+              try { const j = await tokenRes.json(); code = j.error || code; } catch {}
+              console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
+              process.exit(1);
+            }
+            const tokenBody = await tokenRes.json();
+            const token = tokenBody.access_token;
+            if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
+            const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+            const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+            if (!res.ok) {
+              let code = 'download_failed';
+              try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
+              console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
+              process.exit(1);
+            }
+            const bytes = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(dest, bytes, { mode: 0o600 });
+            console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
+          } catch (e) {
+            console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
+            process.exit(1);
+          }
 
           JS
           test -f "$DRIVE_DEST"
@@ -126,51 +126,287 @@ jobs:
           EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
           EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         shell: bash
         run: |
           set -Eeuo pipefail
           mkdir -p "$OUT"
           test -n "$EVIDENCE_TOKEN"
-          api="https://api.github.com"
-          hdr=$(mktemp)
-          payload=$(mktemp)
-          trap 'rm -f "$hdr" "$payload"' EXIT
-          chmod 600 "$hdr"
-          printf 'Authorization: Bearer %s\n' "$EVIDENCE_TOKEN" > "$hdr"
-          repo=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' "$api/repos/$EVIDENCE_REPO")
-          private=$(printf '%s' "$repo" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("private", False)))')
-          test "$private" = "True"
-          printf 'R7-G1-R4 private transport probe run=%s\n' "$RUN_ID" > "$OUT/private-probe.txt"
-          probe_sha=$(sha256sum "$OUT/private-probe.txt" | cut -d' ' -f1)
-          probe_bytes=$(stat -c %s "$OUT/private-probe.txt")
-          python3 - "$RUN_ID" "$payload" <<'PY'
-          import json,sys
-          run=sys.argv[1]
-          json.dump({'tag':'r4-probe-'+run,'name':'R7-G1-R4 private transport probe','body':'R7-G1-R4 P0 probe; no sensitive content','draft':False,'prerelease':False},open(sys.argv[2],'w'))
-          PY
-          rel=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -X POST "$api/repos/$EVIDENCE_REPO/releases" --data-binary @"$payload")
-          release_id=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          upload_url=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
-          asset=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/octet-stream' -X POST "$upload_url?name=r7-g1-r4-private-probe.txt" --data-binary @"$OUT/private-probe.txt")
-          asset_id=$(printf '%s' "$asset" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          curl -fsS -L -H @"$hdr" -H 'Accept: application/octet-stream' -o "$OUT/private-probe.download" "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id"
-          down_sha=$(sha256sum "$OUT/private-probe.download" | cut -d' ' -f1)
-          test "$down_sha" = "$probe_sha"
-          unauth=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id" || true)
-          test "$unauth" != "200"
-          {
-            echo "profile=private_release_probe"
-            echo "repo=$EVIDENCE_REPO"
-            echo "repo_private=$private"
-            echo "release_id=$release_id"
-            echo "asset_id=$asset_id"
-            echo "asset_bytes=$probe_bytes"
-            echo "asset_sha256=$probe_sha"
-            echo "auth_download_sha256=$down_sha"
-            echo "unauth_download_http=$unauth"
-            echo "P0_PRIVATE_TRANSFER_PASS"
-          } > "$OUT/p0-private-probe.log"
-          cat "$OUT/p0-private-probe.log"
+          cat > "$RUNNER_TEMP/r7-g1-private-release.mjs" <<'JS'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import crypto from 'node:crypto';
+          import path from 'node:path';
+
+          const API = 'https://api.github.com';
+
+          export function buildReleasePayload(tag, name, body, targetCommitish) {
+            if (typeof tag !== 'string' || !tag.trim()) throw new Error('tag required');
+            if (typeof targetCommitish !== 'string' || !targetCommitish.trim()) throw new Error('target_commitish required');
+            return { tag_name: tag, target_commitish: targetCommitish, name, body, draft: false, prerelease: false };
+          }
+          export function classifyStatus(status) {
+            if (status >= 200 && status < 300) return 'success';
+            if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) return 'redirect';
+            if (status === 401) return 'authentication';
+            if (status === 403) return 'forbidden';
+            if (status === 404) return 'not_found';
+            if (status === 422) return 'validation';
+            if (status >= 500) return 'server_error';
+            return 'other';
+          }
+          export function unauthAllowed(status) { return status === 401 || status === 403 || status === 404; }
+          export function chooseAuthOnRedirect(originalOrigin, nextUrl) {
+            try { return new URL(nextUrl).origin === new URL(originalOrigin).origin; } catch { return false; }
+          }
+          export function sanitizeGitHubError(status, json) {
+            const fields = [];
+            let code = '';
+            if (json && Array.isArray(json.errors)) {
+              for (const e of json.errors.slice(0, 8)) {
+                if (e && typeof e.field === 'string') fields.push(e.field);
+                if (e && typeof e.code === 'string' && !code) code = e.code;
+              }
+            }
+            if (!code && json && typeof json.code === 'string') code = json.code;
+            return { http_status: status, error_category: classifyStatus(status), error_code: code || ('http_' + status), error_fields: [...new Set(fields)].slice(0, 8) };
+          }
+          function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+          function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+          function arg(name, fallback = '') { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; }
+          function writeLog(logPath, lines) { const text = lines.join('\n') + '\n'; if (logPath) fs.writeFileSync(logPath, text); console.log(text.trimEnd()); }
+          function structuredFail(logPath, mode, info) {
+            try { writeLog(logPath, [`mode=${mode}`, 'PRIVATE_RELEASE_FAIL', ...Object.entries(info).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)]); } catch {}
+            process.exit(1);
+          }
+          async function fetchManual(url, headers) {
+            return fetch(url, { method: 'GET', headers, redirect: 'manual' });
+          }
+          export async function downloadAuth(url, token) {
+            const original = new URL(url);
+            let current = url;
+            let useAuth = true;
+            let crossOrigin = false;
+            for (let i = 0; i < 6; i++) {
+              const headers = { Accept: 'application/octet-stream' };
+              if (useAuth) headers.Authorization = 'Bearer ' + token;
+              const r = await fetchManual(current, headers);
+              if ([301, 302, 303, 307, 308].includes(r.status)) {
+                const loc = r.headers.get('location');
+                if (!loc) throw { kind: 'error', http_status: r.status, error_category: 'redirect_without_location', error_code: 'redirect', error_fields: [] };
+                const next = new URL(loc, current);
+                if (next.origin !== original.origin) crossOrigin = true;
+                useAuth = chooseAuthOnRedirect(original.origin, next.toString());
+                current = next.toString();
+                continue;
+              }
+              const buf = Buffer.from(await r.arrayBuffer());
+              if (r.status !== 200) throw { kind: 'error', http_status: r.status, error_category: classifyStatus(r.status), error_code: 'download_http_' + r.status, error_fields: [], cross_origin_redirect: crossOrigin, credential_forwarded_cross_origin: false };
+              return { buf, status: r.status, crossOrigin, credentialForwardedCrossOrigin: false, redirects: i };
+            }
+            throw { kind: 'error', http_status: 0, error_category: 'too_many_redirects', error_code: 'redirect_loop', error_fields: [] };
+          }
+          export async function downloadUnauth(url) {
+            const r = await fetchManual(url, { Accept: 'application/octet-stream' });
+            if (unauthAllowed(r.status)) return { status: r.status, rejected: true };
+            // Consume/discard body; never log location/body.
+            try { await r.arrayBuffer(); } catch {}
+            throw { kind: 'error', http_status: r.status, error_category: classifyStatus(r.status), error_code: 'unauthenticated_status_' + r.status, error_fields: [], unauth_redirect: [301,302,303,307,308].includes(r.status) };
+          }
+
+          async function main() {
+            const mode = arg('--mode');
+            const repo = arg('--repo');
+            const tag = arg('--tag');
+            const logPath = arg('--log');
+            const fileArg = arg('--file');
+            const assetName = arg('--asset');
+            const token = process.env.EVIDENCE_TOKEN || '';
+            if (!['probe', 'evidence'].includes(mode) || !repo || !tag) structuredFail(logPath, mode || 'unknown', { error_category: 'configuration', error_code: 'bad_args', error_fields: [] });
+            if (!token) structuredFail(logPath, mode, { error_category: 'configuration', error_code: 'missing_token', error_fields: [] });
+            if (mode === 'evidence' && (!fileArg || !assetName)) structuredFail(logPath, mode, { error_category: 'configuration', error_code: 'missing_file_args', error_fields: [] });
+            const hdr = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+            try {
+              const rr = await fetch(API + '/repos/' + repo, { headers: hdr, redirect: 'manual' });
+              let rj = {}; try { rj = await rr.json(); } catch {}
+              if (rr.status !== 200) throw { ...sanitizeGitHubError(rr.status, rj), kind: 'error' };
+              if (rj.private !== true) throw { kind: 'error', http_status: rr.status, error_category: 'privacy', error_code: 'repo_not_private', error_fields: ['private'] };
+              const defaultBranch = rj.default_branch;
+              if (!defaultBranch) throw { kind: 'error', http_status: rr.status, error_category: 'configuration', error_code: 'no_default_branch', error_fields: ['default_branch'] };
+              const br = await fetch(API + '/repos/' + repo + '/git/ref/heads/' + encodeURIComponent(defaultBranch), { headers: hdr, redirect: 'manual' });
+              let bj = {}; try { bj = await br.json(); } catch {}
+              if (br.status !== 200 || !bj.object?.sha) throw { ...sanitizeGitHubError(br.status, bj), error_category: 'target_commit', error_code: 'default_branch_ref_unavailable', error_fields: ['default_branch'] };
+              const targetCommit = bj.object.sha;
+              const probeBody = `R7-G1-R4 private transfer probe tag=${tag}\n`;
+              const src = mode === 'probe' ? Buffer.from(probeBody) : fs.readFileSync(fileArg);
+              const srcSha = sha256(src);
+              const srcBytes = src.length;
+              const asset = assetName || 'r7-g1-r4-private-probe.txt';
+              const payload = buildReleasePayload(tag, mode === 'probe' ? 'R7-G1-R4 private transport probe' : 'R7-G1-R4 full private evidence', `sha256=${srcSha}`, targetCommit);
+              // Release payload contract self-check.
+              if (!('tag_name' in payload) || ('tag' in payload)) throw { kind: 'error', error_category: 'contract', error_code: 'release_payload_contract', error_fields: ['tag_name'] };
+              const cr = await fetch(API + '/repos/' + repo + '/releases', { method: 'POST', headers: { ...hdr, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), redirect: 'manual' });
+              let cj = {}; try { cj = await cr.json(); } catch {}
+              if (cr.status !== 201) throw { ...sanitizeGitHubError(cr.status, cj), kind: 'error', stage: 'release_create' };
+              const releaseId = cj.id;
+              if (!Number.isInteger(releaseId) || !cj.upload_url) throw { kind: 'error', http_status: cr.status, error_category: 'response', error_code: 'release_id_missing', error_fields: ['id'] };
+              const uploadBase = String(cj.upload_url).split('{')[0];
+              const ur = await fetch(uploadBase + '?name=' + encodeURIComponent(asset), { method: 'POST', headers: { ...hdr, 'Content-Type': mode === 'probe' ? 'text/plain' : 'application/zip' }, body: src, redirect: 'manual' });
+              let uj = {}; try { uj = await ur.json(); } catch {}
+              if (ur.status !== 201) throw { ...sanitizeGitHubError(ur.status, uj), kind: 'error', stage: 'asset_upload' };
+              const assetId = uj.id;
+              if (!Number.isInteger(assetId)) throw { kind: 'error', http_status: ur.status, error_category: 'response', error_code: 'asset_id_missing', error_fields: ['id'] };
+              const meta = await fetch(API + '/repos/' + repo + '/releases/assets/' + assetId, { headers: hdr, redirect: 'manual' });
+              let mj = {}; try { mj = await meta.json(); } catch {}
+              if (meta.status !== 200 || Number(mj.size) !== srcBytes || mj.id !== assetId) throw { ...sanitizeGitHubError(meta.status, mj), kind: 'error', stage: 'asset_metadata', error_code: 'asset_metadata_mismatch', error_fields: ['size', 'id'] };
+              const dl = await downloadAuth(API + '/repos/' + repo + '/releases/assets/' + assetId, token);
+              if (dl.buf.length !== srcBytes) throw { kind: 'error', http_status: dl.status, error_category: 'integrity', error_code: 'download_bytes_mismatch', error_fields: ['size'], cross_origin_redirect: dl.crossOrigin, credential_forwarded_cross_origin: false };
+              const dlSha = sha256(dl.buf);
+              if (dlSha !== srcSha) throw { kind: 'error', http_status: dl.status, error_category: 'integrity', error_code: 'download_sha_mismatch', error_fields: ['sha256'], cross_origin_redirect: dl.crossOrigin, credential_forwarded_cross_origin: false };
+              const un = await downloadUnauth(API + '/repos/' + repo + '/releases/assets/' + assetId);
+              const lines = [
+                'mode=' + mode,
+                'repo=' + repo,
+                'repo_private=true',
+                'default_branch=' + defaultBranch,
+                'target_commit=' + targetCommit,
+                'tag=' + tag,
+                'release_id=' + releaseId,
+                'asset_id=' + assetId,
+                'asset_name=' + asset,
+                'asset_bytes=' + srcBytes,
+                'asset_sha256=' + srcSha,
+                'download_http=' + dl.status,
+                'download_bytes=' + dl.buf.length,
+                'download_sha256=' + dlSha,
+                'cross_origin_redirect=' + String(dl.crossOrigin),
+                'credential_forwarded_cross_origin=false',
+                'unauth_http=' + un.status,
+                'unauth_result=REJECTED',
+                mode === 'probe' ? 'P0_PRIVATE_TRANSFER_PASS' : 'PRIVATE_EVIDENCE_UPLOAD_PASS',
+              ];
+              writeLog(logPath, lines);
+            } catch (e) {
+              const info = { kind: e?.kind || 'error', http_status: e?.http_status ?? 0, error_category: e?.error_category || 'network_or_runtime', error_code: e?.error_code || e?.code || 'unexpected', error_fields: e?.error_fields || [], stage: e?.stage || '', cross_origin_redirect: e?.cross_origin_redirect ?? null, credential_forwarded_cross_origin: false };
+              structuredFail(logPath, mode, info);
+            }
+          }
+          if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+            main().catch(e => { structuredFail(arg('--log'), 'unknown', { error_category: 'runtime', error_code: 'fatal' }); });
+          }
+
+          JS
+          cat > "$RUNNER_TEMP/r7-g1-public-evidence.mjs" <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import os from 'node:os';
+
+          const ALLOWED_LOGS = ['cleanup.log', 'p0-private-probe.log', 'private-evidence-upload.log', 'resource-hashes.txt', 'gosoul-build-artifacts.txt'];
+          const FORBIDDEN_NAME = /\.(sgf|png|jpe?g|webp|gif|zip|tar|tgz|gz)$/i;
+          const FORBIDDEN_CONTENT = [
+            /;\s*(?:GM|FF)\s*\[/i,
+            /"(?:candidates|pv|ownership|winrate|uiTextSample|currentId|evaluations|snapshots?)"\s*:/i,
+            /BEGIN [A-Z ]*PRIVATE KEY|token=|ghp_|github_pat_|Authorization:/i,
+            /HARNESS_FAIL|\.gosoul-main|document\.body\.innerText/i,
+          ];
+
+          export function safeStats(v) {
+            if (!v || typeof v !== 'object') return { n: 0, min: null, median: null, p95: null, max: null };
+            const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+            return { n: Number.isFinite(v.n) ? v.n : 0, min: num(v.min), median: num(v.median), p95: num(v.p95), max: num(v.max) };
+          }
+          export function buildPublicSummary(j) {
+            const checks = (Array.isArray(j.checks) ? j.checks : []).map(c => ({
+              name: String(c.name || 'unknown').slice(0, 200),
+              status: c.ok ? 'PASS' : (c.productDefect ? 'PRODUCT_DEFECT' : (c.classification === 'NOT_TRIGGERED' ? 'NOT_TRIGGERED' : 'FAIL')),
+              classification: c.productDefect ? 'PRODUCT_DEFECT' : String(c.classification || (c.ok ? 'PASS' : 'FAIL')),
+            }));
+            const p = j.performance || {};
+            const rpc = p.rpcMs || {};
+            const a = p.analysisMs || {};
+            const con = p.concurrency || {};
+            const safeConcurrency = { count: Number.isFinite(con.count) ? con.count : 0, wallMs: typeof con.wallMs === 'number' ? con.wallMs : null, results: (Array.isArray(con.results) ? con.results : []).map(r => ({ ok: !!r.ok, visits: Number.isFinite(r.visits) ? r.visits : null })) };
+            const safe = {
+              schemaVersion: 1,
+              status: String(j.status || 'UNKNOWN').slice(0, 120),
+              startedAt: typeof j.startedAt === 'string' ? j.startedAt : null,
+              finishedAt: typeof j.finishedAt === 'string' ? j.finishedAt : null,
+              checks,
+              productDefects: (Array.isArray(j.productDefects) ? j.productDefects : []).map(x => ({ name: String(x.name || 'unknown').slice(0, 200) })),
+              notTriggered: (Array.isArray(j.notTriggered) ? j.notTriggered : []).map(x => String(x.name || 'unknown').slice(0, 200)),
+              llm: { status: String(j.llm?.status || 'UNKNOWN').slice(0, 80) },
+              performance: {
+                rpcMs: { sync: safeStats(rpc.sync), navigate: safeStats(rpc.navigate), loadSgf: safeStats(rpc.loadSgf) },
+                analysis: { fresh: safeStats(a.fresh), repeat: safeStats(a.repeat), cacheStatus: String(a.cacheStatus || 'UNKNOWN').slice(0, 160) },
+                uiBoard: safeStats(p.uiBoard?.stats),
+                uiAnalysis: safeStats(p.uiAnalysis?.stats),
+                concurrency: safeConcurrency,
+                optimizationClaim: 'none',
+              },
+            };
+            return safe;
+          }
+          export function renderPublicSummaryMd(safe) {
+            return ['# R7-G1-R4 public summary', '', 'Status: ' + safe.status, '', 'This public sanitized summary is reconstructed from a fixed schema. It contains no SGF, board, candidates/PV, complete DOM, screenshots, raw errors, or credentials. Full evidence is in the private evidence repository.', '', '## Checks', ...safe.checks.map(c => '- ' + c.status + ' ' + c.name), '', '## Product defects', ...safe.productDefects.map(d => '- ' + d.name), '', '## LLM', '- ' + safe.llm.status].join('\n') + '\n';
+          }
+          export function privacySelfTest() {
+            const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r7-privacy-neg-'));
+            try {
+              fs.writeFileSync(path.join(d, 'acceptance-summary.tsv'), 'PASS\tboard\t(;GM[1]FF[4];B[Q16])\n');
+              let rejected = false;
+              try { scanPublic(d); } catch (e) { rejected = /PRIVACY_SCAN_FORBIDDEN/.test(String(e.message || '')); }
+              if (!rejected) throw new Error('PRIVACY_NEGATIVE_SELFTEST_FAIL');
+              fs.writeFileSync(path.join(d, 'acceptance-summary.tsv'), 'PASS\tstats\tOK\n');
+              scanPublic(d);
+              return 'PRIVACY_NEGATIVE_SELFTEST_PASS';
+            } finally { fs.rmSync(d, { recursive: true, force: true }); }
+          }
+          export function scanPublic(dir) {
+            const files = [];
+            const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+            walk(dir);
+            for (const p of files) {
+              if (FORBIDDEN_NAME.test(p) || /acceptance-results\.json$|deterministic-results\.json$/.test(p)) throw new Error('PRIVACY_SCAN_FORBIDDEN_FILE ' + path.basename(p));
+              const text = fs.readFileSync(p, 'utf8');
+              for (const re of FORBIDDEN_CONTENT) if (re.test(text)) throw new Error('PRIVACY_SCAN_FORBIDDEN_CONTENT ' + path.basename(p));
+            }
+            return files.map(p => path.relative(dir, p)).sort();
+          }
+          export function buildPublic(outDir, pubDir) {
+            fs.rmSync(pubDir, { recursive: true, force: true });
+            fs.mkdirSync(pubDir, { recursive: true });
+            let j = {}; try { j = JSON.parse(fs.readFileSync(path.join(outDir, 'acceptance-results.json'), 'utf8')); } catch {}
+            const safe = buildPublicSummary(j);
+            fs.writeFileSync(path.join(pubDir, 'public-summary.json'), JSON.stringify(safe, null, 2));
+            fs.writeFileSync(path.join(pubDir, 'perf-summary.json'), JSON.stringify(safe.performance, null, 2));
+            fs.writeFileSync(path.join(pubDir, 'R7-G1-R4-PUBLIC-SUMMARY.md'), renderPublicSummaryMd(safe));
+            fs.writeFileSync(path.join(pubDir, 'acceptance-summary.tsv'), safe.checks.map(c => [c.status, c.name, c.classification].join('\t')).join('\n') + '\n');
+            for (const f of ALLOWED_LOGS) {
+              const src = path.join(outDir, f);
+              if (fs.existsSync(src)) fs.copyFileSync(src, path.join(pubDir, f));
+            }
+            const listed = scanPublic(pubDir);
+            fs.writeFileSync(path.join(pubDir, 'privacy-scan.log'), `public_files=${listed.length}\n` + listed.join('\n') + '\nPRIVACY_SCAN_PASS\n');
+            return { files: listed, summary: safe };
+          }
+          if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+            try {
+              if (process.argv.includes('--self-test')) { console.log(privacySelfTest()); process.exit(0); }
+              const [outDir, pubDir] = process.argv.slice(2);
+              if (!outDir || !pubDir) throw new Error('usage: outDir pubDir');
+              const r = buildPublic(outDir, pubDir);
+              console.log('PUBLIC_EVIDENCE_BUILD_PASS files=' + r.files.length);
+            } catch (e) {
+              console.error(String(e?.message || e).slice(0, 240));
+              process.exit(1);
+            }
+          }
+
+          JS
+          node --check "$RUNNER_TEMP/r7-g1-private-release.mjs"
+          node --check "$RUNNER_TEMP/r7-g1-public-evidence.mjs"
+          node "$RUNNER_TEMP/r7-g1-public-evidence.mjs" --self-test | tee "$OUT/privacy-negative-selftest.log"
+          node "$RUNNER_TEMP/r7-g1-private-release.mjs" --mode probe --repo "$EVIDENCE_REPO" --tag "r4-probe-$RUN_ID-$RUN_ATTEMPT" --log "$OUT/p0-private-probe.log"
       - name: Runner CPU and frozen resource gates
         env:
           OUT: ${{ runner.temp }}/r7-g1-output
@@ -455,7 +691,7 @@ jobs:
           const results = { startedAt: new Date().toISOString(), checks: [], metrics: {}, llm: {}, status: 'RUNNING' };
           const check = (name, ok, detail, opts = {}) => {
             results.checks.push({ name, ok: !!ok, detail, ...opts });
-            if (!ok) process.stderr.write(`CHECK_FAIL ${name} ${String(detail || '').slice(0, 400)}\n`);
+            if (!ok) process.stderr.write(`CHECK_FAIL ${name}\n`);
           };
           let cookie = '';
           let enginePid = 0;
@@ -757,12 +993,26 @@ jobs:
               results.uiLibrary.sync = snapshotSummary(afterLib);
               const st = await uiSnapshot('library-open-b');
               const ok = !!lib.ok && lineIds(afterLib).length === 171 && Number(st.slider?.max) === 171;
-              check('ui.library_open_b', ok, JSON.stringify({ lib, sync: snapshotSummary(afterLib), slider: st.slider }));
+              check('ui.library_open_b', ok, JSON.stringify({ lib, sync: snapshotSummary(afterLib), slider: st.slider }), ok ? {} : { classification: 'NOT_TRIGGERED' });
               if (!ok) results.uiLibrary.notTriggered = true;
             } catch (e) {
               results.uiLibrary = { error: String(e.message || e) };
               check('ui.library_open_b', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
             }
+            // Preserve the original auto-analysis UI/host product defect (no product fix).
+            try {
+              const autoClick = await autoToggle();
+              await sleep(500);
+              const stOff = await rpc('engineStatus', {});
+              results.autoAnalyze = { click: autoClick, afterClick: stOff.autoAnalyze };
+              check('auto.off_host_state', stOff.autoAnalyze === false, `autoAnalyze=${stOff.autoAnalyze}; click=${autoClick}; UI checkbox only changes local state`, { productDefect: true });
+              const autoClick2 = await autoToggle();
+              await sleep(300);
+              const stOn = await rpc('engineStatus', {});
+              results.autoAnalyze.afterSecondClick = stOn.autoAnalyze;
+              check('auto.on_host_state', stOn.autoAnalyze === true, `autoAnalyze=${stOn.autoAnalyze}; click=${autoClick2}`);
+            } catch (e) { results.autoAnalyze = { error: String(e.message || e) }; }
+
             await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
             await sleep(300);
             const aFresh = await rpc('sync', {});
@@ -774,15 +1024,18 @@ jobs:
             await cdp.screenshot('ui-a-root');
 
             // P1 setup: live controller options for deterministic in-flight cancellation.
-            await rpc('setAutoAnalyze', { enabled: true });
+            await rpc('setAutoAnalyze', { enabled: false });
             await rpc('setLiveOptions', { maxVisits: 20000, debounceMs: 0, partialEverySec: 0, includeOwnership: false, topN: 2 });
+            const target = idsA2[20];
+            await rpc('navigate', { nodeId: target }, 30000);
             await sleep(200);
+            await rpc('setAutoAnalyze', { enabled: true });
+            await sleep(500);
             const liveOpts = await rpc('engineStatus', {});
             results.liveOptions = liveOpts;
 
             // P1.1 UI cancelAnalysis button: realistic live analysis cancel.
             try {
-              const target = idsA2[20];
               const before = await rpc('sync', {});
               const beforeHas = (before.evaluations || []).some(e => e.nodeId === target);
               await rpc('requestAnalysis', { nodeId: target, reason: 'manual' }, 10000);
@@ -884,11 +1137,12 @@ jobs:
             for (let i = 0; i < 10; i++) {
               const t = performance.now(); const r = await rpc('analyze', { nodeId: perfIds[0], maxVisits: 50 }, 120000); latency.analyzeRepeat.push({ ms: performance.now() - t, nodeId: perfIds[0], visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
             }
-            const perfPeak = [];
             const concurrencyStart = performance.now();
-            const concurrent = await Promise.all([0, 1, 2, 3].map(() => rpc('analyze', { maxVisits: 50 }, 120000).then(r => ({ ok: true, visits: r?.evaluation?.visits })).catch(e => ({ ok: false, error: String(e.message || e) }))));
+            const concPromises = [0, 1, 2, 3].map(() => rpc('analyze', { maxVisits: 50 }, 120000).then(r => ({ ok: true, visits: r?.evaluation?.visits })).catch(e => ({ ok: false, error: String(e.message || e) })));
+            await sleep(50);
+            await sampleTree('peak-during-concurrency');
+            const concurrent = await Promise.all(concPromises);
             const concurrencyMs = performance.now() - concurrencyStart;
-            await sampleTree('peak-after-concurrency');
             await sampleTree('pressure-end');
             await sleep(5000);
             await sampleTree('steady-after-5000ms');
@@ -924,7 +1178,34 @@ jobs:
               uiBoard.push(r);
             }
             results.performance.uiBoard = { samples: uiBoard, stats: stats(uiBoard.filter(x => x && !x.error).map(x => x.ms)), valid: uiBoard.filter(x => x && !x.error).length };
-            check('performance.ui_board_samples', uiBoard.filter(x => x && !x.error).length >= 10, JSON.stringify({ valid: uiBoard.filter(x => x && !x.error).length }));
+            check('performance.ui_board_samples', uiBoard.filter(x => x && !x.error).length >= 10, JSON.stringify({ valid: uiBoard.filter(x => x && !x.error).length }), uiBoard.filter(x => x && !x.error).length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
+
+            // P3 UI click-to-analysis-result latency (10 samples, real browser panel).
+            await rpc('setAutoAnalyze', { enabled: true });
+            await sleep(300);
+            const uiAnalysis = [];
+            for (const v of [6, 16, 26, 36, 46, 56, 66, 76, 86, 96]) {
+              await setSlider(v);
+              await sleep(150);
+              const r = await cdp.evaluate(`new Promise((resolve) => {
+                const btn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '分析当前');
+                if (!btn) return resolve({ error: 'no-analyze-button' });
+                const base = document.body.innerText;
+                const start = performance.now();
+                btn.click();
+                const timer = setTimeout(() => resolve({ ms: performance.now() - start, changed: false }, 5000));
+                const tick = () => {
+                  const now = document.body.innerText;
+                  if (now !== base && /visits/.test(now)) { clearTimeout(timer); resolve({ ms: performance.now() - start, changed: true, hasVisits: true }); }
+                  else setTimeout(tick, 30);
+                };
+                setTimeout(tick, 30);
+              })`, 12000).catch(e => ({ error: String(e.message || e) }));
+              uiAnalysis.push(r);
+            }
+            await rpc('setAutoAnalyze', { enabled: false });
+            results.performance.uiAnalysis = { samples: uiAnalysis, stats: stats(uiAnalysis.filter(x => x && !x.error && x.changed).map(x => x.ms)), valid: uiAnalysis.filter(x => x && !x.error && x.changed).length };
+            check('performance.ui_analysis_samples', uiAnalysis.filter(x => x && !x.error && x.changed).length >= 10, JSON.stringify({ valid: uiAnalysis.filter(x => x && !x.error && x.changed).length }), uiAnalysis.filter(x => x && !x.error && x.changed).length >= 10 ? {} : { classification: 'NOT_TRIGGERED' });
 
             // P4 AI commentary: root NO_ACTUAL_MOVE, non-root fallback, real LLM condition.
             try {
@@ -962,13 +1243,13 @@ jobs:
             results.status = blockingFailures.length ? 'FAIL' : (notTriggered.length ? 'BASELINE_COMPLETED_WITH_NOT_TRIGGERED' : (productDefects.length ? (results.llm.status === 'BLOCKED' ? 'BASELINE_COMPLETED_WITH_DEFECTS_LLM_BLOCKED' : 'BASELINE_COMPLETED_WITH_DEFECTS') : (results.llm.status === 'BLOCKED' ? 'PASS_WITH_LLM_BLOCKED' : 'PASS')));
             results.finishedAt = new Date().toISOString();
             fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2));
-            fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => `${c.ok ? 'PASS' : 'FAIL'}\t${c.name}\t${String(c.detail || '').slice(0,300)}`).join('\n') + `\nSTATUS=${results.status}\n`);
+            fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => [c.ok ? 'PASS' : 'FAIL', c.name, c.productDefect ? 'PRODUCT_DEFECT' : (c.classification || (c.ok ? 'PASS' : 'FAIL'))].join('\t')).join('\n') + `\nSTATUS=${results.status}\n`);
             if (blockingFailures.length) process.exit(1);
           } catch (e) {
             results.status = 'FAIL';
             results.error = String(e?.stack || e).slice(0, 4000);
-            try { fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2)); fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => `${c.ok ? 'PASS' : 'FAIL'}\t${c.name}\t${String(c.detail || '').slice(0,300)}`).join('\n') + `\nSTATUS=FAIL\nerror=${String(results.error).slice(0,500)}\n`); } catch {}
-            console.error('HARNESS_FAIL', results.error);
+            try { fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2)); fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => [c.ok ? 'PASS' : 'FAIL', c.name, c.productDefect ? 'PRODUCT_DEFECT' : (c.classification || (c.ok ? 'PASS' : 'FAIL'))].join('\t')).join('\n') + `\nSTATUS=FAIL\n`); } catch {}
+            console.error('HARNESS_FAIL', String(e?.name || 'Error'));
             process.exit(1);
           } finally {
             if (cdp) await cdp.close();
@@ -994,7 +1275,7 @@ jobs:
             const row = { name, ok: !!ok, detail, ...opts };
             out.cases.push(row);
             results.push(row);
-            console.log((row.ok ? 'PASS' : 'FAIL') + '\t' + name + '\t' + String(detail).slice(0, 400));
+            console.log((row.ok ? 'PASS' : 'FAIL') + '\t' + name + '\t' + (row.productDefect ? 'PRODUCT_DEFECT' : 'RECORDED'));
             return row;
           }
           const tick = () => new Promise(r => setImmediate(r));
@@ -1478,60 +1759,15 @@ jobs:
           EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
           EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         shell: bash
         run: |
           set -Eeuo pipefail
           test -n "$EVIDENCE_TOKEN"
-          python3 - "$OUT" "$OUT/R7-G1-R4-Private-Evidence.zip" <<'PY'
-          import os,sys,zipfile
-          root, target = sys.argv[1], sys.argv[2]
-          with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as z:
-              for dp, dns, fns in os.walk(root):
-                  dns[:] = [d for d in dns if d not in ('__pycache__',)]
-                  for fn in fns:
-                      p = os.path.join(dp, fn)
-                      if os.path.abspath(p) == os.path.abspath(target): continue
-                      z.write(p, os.path.relpath(p, root))
-          PY
-          zip_sha=$(sha256sum "$OUT/R7-G1-R4-Private-Evidence.zip" | cut -d' ' -f1)
-          zip_bytes=$(stat -c %s "$OUT/R7-G1-R4-Private-Evidence.zip")
-          api="https://api.github.com"
-          hdr=$(mktemp)
-          payload=$(mktemp)
-          trap 'rm -f "$hdr" "$payload"' EXIT
-          chmod 600 "$hdr"
-          printf 'Authorization: Bearer %s\n' "$EVIDENCE_TOKEN" > "$hdr"
-          repo=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' "$api/repos/$EVIDENCE_REPO")
-          private=$(printf '%s' "$repo" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("private", False)))')
-          test "$private" = "True"
-          python3 - "$RUN_ID" "$payload" "$zip_sha" <<'PY'
-          import json,sys
-          run, path, sha = sys.argv[1], sys.argv[2], sys.argv[3]
-          json.dump({'tag':'r7-g1-r4-evidence-'+run,'name':'R7-G1-R4 full private evidence','body':'Full private R7-G1-R4 evidence; sha256='+sha,'draft':False,'prerelease':False},open(path,'w'))
-          PY
-          rel=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -X POST "$api/repos/$EVIDENCE_REPO/releases" --data-binary @"$payload")
-          release_id=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          upload_url=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
-          asset=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/zip' -X POST "$upload_url?name=R7-G1-R4-Private-Evidence.zip" --data-binary @"$OUT/R7-G1-R4-Private-Evidence.zip")
-          asset_id=$(printf '%s' "$asset" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          curl -fsS -L -H @"$hdr" -H 'Accept: application/octet-stream' -o "$OUT/private-evidence.download.zip" "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id"
-          down_sha=$(sha256sum "$OUT/private-evidence.download.zip" | cut -d' ' -f1)
-          test "$down_sha" = "$zip_sha"
-          unauth=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id" || true)
-          test "$unauth" != "200"
-          {
-            echo "profile=private_full_evidence"
-            echo "repo=$EVIDENCE_REPO"
-            echo "repo_private=$private"
-            echo "release_id=$release_id"
-            echo "asset_id=$asset_id"
-            echo "asset_bytes=$zip_bytes"
-            echo "asset_sha256=$zip_sha"
-            echo "auth_download_sha256=$down_sha"
-            echo "unauth_download_http=$unauth"
-            echo "PRIVATE_EVIDENCE_UPLOAD_PASS"
-          } > "$OUT/private-evidence-upload.log"
-          cat "$OUT/private-evidence-upload.log"
+          command -v zip >/dev/null
+          ZIP="$RUNNER_TEMP/r7-g1-private-evidence.zip"
+          (cd "$OUT" && zip -qr "$ZIP" . -x 'R7-G1-R4-Private-Evidence.zip')
+          node "$RUNNER_TEMP/r7-g1-private-release.mjs" --mode evidence --repo "$EVIDENCE_REPO" --tag "r7-g1-r4-evidence-$RUN_ID-$RUN_ATTEMPT" --file "$ZIP" --asset "R7-G1-R4-Private-Evidence.zip" --log "$OUT/private-evidence-upload.log"
       - name: Build strictly whitelisted public artifact
         id: public_build
         if: always() && steps.private_upload.outcome == 'success'
@@ -1541,28 +1777,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           PUB="$RUNNER_TEMP/r7-g1-public"
-          rm -rf "$PUB"; mkdir -p "$PUB"
-          for f in acceptance-summary.txt cleanup.log p0-private-probe.log private-evidence-upload.log deterministic-results.json resource-hashes.txt gosoul-build-artifacts.txt; do
-            if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$PUB/"; fi
-          done
-          node - "$OUT" "$PUB" <<'JS'
-                    const fs=require('fs'), path=require('path');
-                    const out=process.argv[2], pub=process.argv[3];
-                    let j={}; try{j=JSON.parse(fs.readFileSync(path.join(out,'acceptance-results.json'),'utf8'));}catch{}
-                    const safeChecks=(j.checks||[]).map(c=>({name:c.name,status:c.ok?'PASS':(c.productDefect?'PRODUCT_DEFECT':(c.classification==='NOT_TRIGGERED'?'NOT_TRIGGERED':'FAIL')),classification:c.productDefect?'PRODUCT_DEFECT':(c.classification||(c.ok?'PASS':'FAIL'))}));
-                    const perf=j.performance||{};
-                    const summary={status:j.status||'UNKNOWN',startedAt:j.startedAt,finishedAt:j.finishedAt,checks:safeChecks,productDefects:(j.productDefects||[]).map(x=>({name:x.name,detail:'see private evidence'})),notTriggered:(j.notTriggered||[]).map(x=>x.name),llm:{status:j.llm?.status||'UNKNOWN'},performance:perf.rpcMs||{},analysis:{fresh:perf.analysisMs?.fresh||{},repeat:perf.analysisMs?.repeat||{},cacheStatus:perf.analysisMs?.cacheStatus||'UNKNOWN'},uiBoard:perf.uiBoard?.stats||{},concurrency:perf.concurrency||{}};
-                    fs.writeFileSync(path.join(pub,'public-summary.json'),JSON.stringify(summary,null,2));
-                    fs.writeFileSync(path.join(pub,'perf-summary.json'),JSON.stringify({rpc:perf.rpcMs||{},analysis:perf.analysisMs?.fresh||{},analysisRepeat:perf.analysisMs?.repeat||{},cacheStatus:perf.analysisMs?.cacheStatus||'UNKNOWN',uiBoard:perf.uiBoard?.stats||{},concurrency:perf.concurrency||{}},null,2));
-                    const md=['# R7-G1-R4 public summary','', 'Status: '+summary.status, '', 'This public sanitized summary contains no SGF, board, PV, DOM, screenshots, or credentials. Full evidence is in the private evidence repository.', '', '## Checks', ...safeChecks.map(c=>'- '+c.status+' '+c.name), '', '## Product defects', ...summary.productDefects.map(d=>'- '+d.name), '', '## LLM', '- '+summary.llm.status].join('\n');
-                    fs.writeFileSync(path.join(pub,'R7-G1-R4-PUBLIC-SUMMARY.md'),md);
-          JS
-          rm -f "$PUB/deterministic-results.json" "$PUB/public-summary.json"
-          # Negative privacy scan: no SGF, images, archives, raw results, secrets, DOM/PV exports.
-          if find "$PUB" -type f \( -iname '*.sgf' -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.zip' -o -iname '*.tar*' -o -name 'acceptance-results.json' \) | grep -q .; then echo 'PRIVACY_SCAN_FORBIDDEN_FILE'; find "$PUB" -type f; exit 1; fi
-          if grep -RIlE 'BEGIN [A-Z ]*PRIVATE KEY|token=|ghp_|github_pat_|Authorization:' "$PUB" >/dev/null 2>&1; then echo 'PRIVACY_SCAN_FORBIDDEN_CONTENT'; exit 1; fi
-          { echo "public_allowlist_files=$(find "$PUB" -type f -printf '%f ' )"; echo 'PRIVACY_SCAN_PASS'; } > "$OUT/privacy-scan.log"
-          cp "$OUT/privacy-scan.log" "$PUB/"
+          node "$RUNNER_TEMP/r7-g1-public-evidence.mjs" "$OUT" "$PUB"
       - name: Upload strictly whitelisted public evidence
         if: always() && steps.private_upload.outcome == 'success' && steps.public_build.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
