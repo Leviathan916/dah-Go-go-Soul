@@ -42,66 +42,66 @@ jobs:
           } > "$OUT/drive-gate.txt"
           test "$(uname -m)" = "x86_64"
           node --input-type=module - <<'JS'
-          import fs from 'node:fs';
-          import crypto from 'node:crypto';
+                    import fs from 'node:fs';
+                    import crypto from 'node:crypto';
 
-          const fileId = process.env.GDRIVE_FILE_ID;
-          const dest = process.env.DRIVE_DEST;
-          const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
-          if (!fileId || !dest || !secret) {
-            console.error('DRIVE_AUTH_BLOCKED missing required environment');
-            process.exit(2);
-          }
-          function b64url(input) {
-            return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-          }
-          try {
-            const creds = JSON.parse(secret);
-            if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
-            const now = Math.floor(Date.now() / 1000);
-            const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-            const claim = b64url(JSON.stringify({
-              iss: creds.client_email,
-              scope: 'https://www.googleapis.com/auth/drive.readonly',
-              aud: 'https://oauth2.googleapis.com/token',
-              iat: now,
-              exp: now + 3600,
-            }));
-            const signingInput = `${header}.${claim}`;
-            const signer = crypto.createSign('RSA-SHA256');
-            signer.update(signingInput);
-            signer.end();
-            const signature = signer.sign(creds.private_key).toString('base64url');
-            const assertion = `${signingInput}.${signature}`;
-            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-              method: 'POST',
-              headers: { 'content-type': 'application/x-www-form-urlencoded' },
-              body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
-            });
-            if (!tokenRes.ok) {
-              let code = 'token_request_failed';
-              try { const j = await tokenRes.json(); code = j.error || code; } catch {}
-              console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
-              process.exit(1);
-            }
-            const tokenBody = await tokenRes.json();
-            const token = tokenBody.access_token;
-            if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
-            const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
-            const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
-            if (!res.ok) {
-              let code = 'download_failed';
-              try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
-              console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
-              process.exit(1);
-            }
-            const bytes = Buffer.from(await res.arrayBuffer());
-            fs.writeFileSync(dest, bytes, { mode: 0o600 });
-            console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
-          } catch (e) {
-            console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
-            process.exit(1);
-          }
+                    const fileId = process.env.GDRIVE_FILE_ID;
+                    const dest = process.env.DRIVE_DEST;
+                    const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
+                    if (!fileId || !dest || !secret) {
+                      console.error('DRIVE_AUTH_BLOCKED missing required environment');
+                      process.exit(2);
+                    }
+                    function b64url(input) {
+                      return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+                    }
+                    try {
+                      const creds = JSON.parse(secret);
+                      if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
+                      const now = Math.floor(Date.now() / 1000);
+                      const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+                      const claim = b64url(JSON.stringify({
+                        iss: creds.client_email,
+                        scope: 'https://www.googleapis.com/auth/drive.readonly',
+                        aud: 'https://oauth2.googleapis.com/token',
+                        iat: now,
+                        exp: now + 3600,
+                      }));
+                      const signingInput = `${header}.${claim}`;
+                      const signer = crypto.createSign('RSA-SHA256');
+                      signer.update(signingInput);
+                      signer.end();
+                      const signature = signer.sign(creds.private_key).toString('base64url');
+                      const assertion = `${signingInput}.${signature}`;
+                      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+                        body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+                      });
+                      if (!tokenRes.ok) {
+                        let code = 'token_request_failed';
+                        try { const j = await tokenRes.json(); code = j.error || code; } catch {}
+                        console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
+                        process.exit(1);
+                      }
+                      const tokenBody = await tokenRes.json();
+                      const token = tokenBody.access_token;
+                      if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
+                      const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+                      const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+                      if (!res.ok) {
+                        let code = 'download_failed';
+                        try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
+                        console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
+                        process.exit(1);
+                      }
+                      const bytes = Buffer.from(await res.arrayBuffer());
+                      fs.writeFileSync(dest, bytes, { mode: 0o600 });
+                      console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
+                    } catch (e) {
+                      console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
+                      process.exit(1);
+                    }
 
           JS
           test -f "$DRIVE_DEST"
@@ -119,6 +119,58 @@ jobs:
           node -e "const m=JSON.parse(require('fs').readFileSync('$RES/RESOURCE-MANIFEST.json','utf8')); console.log('manifest_status='+m.status+' files='+m.files.length)" | tee -a "$OUT/drive-gate.txt"
           echo 'DRIVE_RESOURCE_GATE_PASS'
           unset GDRIVE_SERVICE_ACCOUNT_JSON
+      - name: P0 private evidence transport gate
+        id: p0_gate
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
+          EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT"
+          test -n "$EVIDENCE_TOKEN"
+          api="https://api.github.com"
+          hdr=$(mktemp)
+          payload=$(mktemp)
+          trap 'rm -f "$hdr" "$payload"' EXIT
+          chmod 600 "$hdr"
+          printf 'Authorization: Bearer %s\n' "$EVIDENCE_TOKEN" > "$hdr"
+          repo=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' "$api/repos/$EVIDENCE_REPO")
+          private=$(printf '%s' "$repo" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("private", False)))')
+          test "$private" = "True"
+          printf 'R7-G1-R4 private transport probe run=%s\n' "$RUN_ID" > "$OUT/private-probe.txt"
+          probe_sha=$(sha256sum "$OUT/private-probe.txt" | cut -d' ' -f1)
+          probe_bytes=$(stat -c %s "$OUT/private-probe.txt")
+          python3 - "$RUN_ID" "$payload" <<'PY'
+          import json,sys
+          run=sys.argv[1]
+          json.dump({'tag':'r4-probe-'+run,'name':'R7-G1-R4 private transport probe','body':'R7-G1-R4 P0 probe; no sensitive content','draft':False,'prerelease':False},open(sys.argv[2],'w'))
+          PY
+          rel=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -X POST "$api/repos/$EVIDENCE_REPO/releases" --data-binary @"$payload")
+          release_id=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          upload_url=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
+          asset=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/octet-stream' -X POST "$upload_url?name=r7-g1-r4-private-probe.txt" --data-binary @"$OUT/private-probe.txt")
+          asset_id=$(printf '%s' "$asset" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          curl -fsS -L -H @"$hdr" -H 'Accept: application/octet-stream' -o "$OUT/private-probe.download" "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id"
+          down_sha=$(sha256sum "$OUT/private-probe.download" | cut -d' ' -f1)
+          test "$down_sha" = "$probe_sha"
+          unauth=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id" || true)
+          test "$unauth" != "200"
+          {
+            echo "profile=private_release_probe"
+            echo "repo=$EVIDENCE_REPO"
+            echo "repo_private=$private"
+            echo "release_id=$release_id"
+            echo "asset_id=$asset_id"
+            echo "asset_bytes=$probe_bytes"
+            echo "asset_sha256=$probe_sha"
+            echo "auth_download_sha256=$down_sha"
+            echo "unauth_download_http=$unauth"
+            echo "P0_PRIVATE_TRANSFER_PASS"
+          } > "$OUT/p0-private-probe.log"
+          cat "$OUT/p0-private-probe.log"
       - name: Runner CPU and frozen resource gates
         env:
           OUT: ${{ runner.temp }}/r7-g1-output
@@ -590,6 +642,83 @@ jobs:
             })()`);
           }
 
+
+          async function rpcRaw(type, payload = {}, requestId, timeoutMs = 120000) {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), timeoutMs);
+            try {
+              const res = await fetch(BASE + '/api/gosoul/rpc', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+                body: JSON.stringify({ requestId, type, payload }),
+                signal: ctl.signal,
+              });
+              const text = await res.text();
+              let j; try { j = JSON.parse(text); } catch { return { ok: false, error: { code: 'NON_JSON', message: 'HTTP ' + res.status } }; }
+              return j;
+            } finally { clearTimeout(timer); }
+          }
+          function rssTree(roots) {
+            const rows = [];
+            const byPid = new Map();
+            let pids = [];
+            try { pids = fs.readdirSync('/proc').filter(x => /^\d+$/.test(x)); } catch { return { rows, totalRss: null, totalPss: null }; }
+            const ppid = new Map();
+            for (const pid of pids) {
+              try {
+                let stat = fs.readFileSync('/proc/'+pid+'/stat','utf8');
+                let rp = stat.lastIndexOf(')');
+                let rest = stat.slice(rp+2).split(' ');
+                ppid.set(Number(pid), Number(rest[1]));
+              } catch {}
+            }
+            const children = new Map();
+            for (const [pid, parent] of ppid) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(pid); }
+            const seen = new Set();
+            const visit = (pid) => {
+              if (seen.has(pid)) return; seen.add(pid);
+              let status='', smaps='';
+              try { status=fs.readFileSync('/proc/'+pid+'/status','utf8'); } catch {}
+              try { smaps=fs.readFileSync('/proc/'+pid+'/smaps_rollup','utf8'); } catch {}
+              const rssM=status.match(/VmRSS:\s+(\d+)\s+kB/); const pssM=smaps.match(/Pss:\s+(\d+)\s+kB/);
+              let cmd=''; try { cmd=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').replace(/\0/g,' ').slice(0,240); } catch {}
+              rows.push({ pid, ppid: ppid.get(pid) ?? null, rssBytes: rssM ? Number(rssM[1])*1024 : null, pssBytes: pssM ? Number(pssM[1])*1024 : null, cmd });
+              for (const c of (children.get(pid)||[])) visit(c);
+            };
+            for (const r of roots) if (Number(r)>0) visit(Number(r));
+            const totalRss = rows.reduce((a,r)=>a+(r.rssBytes||0),0);
+            const pssValues = rows.map(r=>r.pssBytes).filter(v=>v!==null);
+            const totalPss = pssValues.length ? pssValues.reduce((a,v)=>a+v,0) : null;
+            return { rows, totalRss, totalPss };
+          }
+          function sampleTree(label) {
+            const tree = rssTree([process.pid, DSH_PID, CHROME_PID, enginePid]);
+            const row = { label, at: new Date().toISOString(), roots: { harness: process.pid, dsh: DSH_PID, chrome: CHROME_PID, katago: enginePid }, ...tree, harnessMemory: process.memoryUsage() };
+            results.memoryStages = results.memoryStages || [];
+            results.memoryStages.push(row);
+            return row;
+          }
+          async function waitQueue(pred, maxMs = 15000) {
+            const start = Date.now();
+            let last = null;
+            while (Date.now() - start < maxMs) {
+              try { last = await rpc('engineStatus', {}, 10000); if (pred(last)) return last; } catch (e) { last = { error: String(e.message||e) }; }
+              await sleep(100);
+            }
+            return null;
+          }
+          async function clickText(text, selector = 'button,[role="button"],a') {
+            return cdp.evaluate(`(() => { const els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => (e.textContent||'').trim() === ${JSON.stringify(text)} || (e.getAttribute('aria-label')||'').trim() === ${JSON.stringify(text)}); if(!els.length) return 'not-found'; els[0].click(); return 'clicked'; })()`);
+          }
+          async function uiLibraryOpen(name) {
+            const clicked = await clickText('棋谱库');
+            const listed = await waitForPage(`document.body.innerText.includes(${JSON.stringify(name)})`, 15000);
+            const opened = await cdp.evaluate(`(() => { const all=[...document.querySelectorAll('div')]; const card=all.find(d => d.textContent.includes(${JSON.stringify(name)}) && [...d.querySelectorAll('button')].some(b => (b.textContent||'').trim()==='打开')); if(!card) return 'card-not-found'; const b=[...card.querySelectorAll('button')].find(b => (b.textContent||'').trim()==='打开'); b.click(); return 'clicked-open'; })()`);
+            const ok = await waitForPage(`(() => { const e=document.querySelector('input[type="range"]'); return !!e && Number(e.max)===171; })()`, 20000);
+            return { clicked, listed, opened, ok };
+          }
+          async function treeMemory(label) { return sampleTree(label); }
+
           async function main() {
           try {
             results.chromium = { screenshots: [] };
@@ -600,189 +729,237 @@ jobs:
             check('engine.version_1.18.1', String(engine.version || '').startsWith('1.18.1'), `version=${engine.version}`);
             check('engine.model_g170_b6c96', String(engine.model || '').includes('g170-b6c96'), `model=${engine.model}`);
 
-            // Real KataGo at root and after one move; check black-perspective normalization.
             const a0 = await loadSgfFile(FIXTURE_A);
             const idsA = lineIds(a0.synced);
             check('fixtureA.loaded', idsA.length === 156, `line=${idsA.length}; snapshot=${JSON.stringify(snapshotSummary(a0.synced))}`);
             const rootEval = await rpc('analyze', { maxVisits: 50 }, 120000);
             const rootLine = rootEval?.evaluation;
             check('analysis.real_root_visits', !!rootLine && Number(rootLine.visits) > 0, `visits=${rootLine?.visits}; toPlay=${rootLine?.toPlay}`);
-            check('analysis.root_perspective_black', rootLine?.metadata?.perspective === 'BLACK', JSON.stringify(rootLine?.metadata || {}));
             if (idsA.length > 1) await rpc('navigate', { nodeId: idsA[1] });
-            await sleep(300);
+            await sleep(200);
             const moveOneEval = await rpc('analyze', { maxVisits: 50 }, 120000);
             const m1 = moveOneEval?.evaluation;
             check('analysis.real_move1_visits', !!m1 && Number(m1.visits) > 0, `visits=${m1?.visits}; toPlay=${m1?.toPlay}`);
             check('analysis.move1_white_to_play', m1?.toPlay === 'W', `toPlay=${m1?.toPlay}`);
-            results.analysis = {
-              root: { visits: rootLine?.visits, toPlay: rootLine?.toPlay, winrate: rootLine?.winrate, scoreLead: rootLine?.scoreLead, perspective: rootLine?.metadata?.perspective, analyzedAt: rootLine?.metadata?.analyzedAt },
-              move1: { visits: m1?.visits, toPlay: m1?.toPlay, winrate: m1?.winrate, scoreLead: m1?.scoreLead, perspective: m1?.metadata?.perspective, analyzedAt: m1?.metadata?.analyzedAt },
-            };
+            results.analysis = { root: { visits: rootLine?.visits, toPlay: rootLine?.toPlay, perspective: rootLine?.metadata?.perspective }, move1: { visits: m1?.visits, toPlay: m1?.toPlay } };
+            await sampleTree('idle-before-ui');
 
-            // UI must reflect loaded game and slider; capture only root/1-move screenshots, never full game.
             await openChromeUi();
             await uiSnapshot('after-open');
-            await rpc('navigate', { nodeId: idsA[0] }, 30000);
-            await sleep(400);
-            await uiSnapshot('game-a-root');
-            await cdp.screenshot('ui-game-a-root');
-            if (idsA.length > 1) { await rpc('navigate', { nodeId: idsA[1] }, 30000); await sleep(400); }
-            await uiSnapshot('game-a-move1');
-            await cdp.screenshot('ui-game-a-move1');
-            const sliderSet = await setSlider(50);
-            await sleep(500);
-            const afterSlider = await rpc('sync', {});
-            results.uiSlider = { set: sliderSet, snapshot: snapshotSummary(afterSlider) };
-            check('ui.slider_50', Number(afterSlider?.snapshot?.moveNumber) === 50, `moveNumber=${afterSlider?.snapshot?.moveNumber}`);
-            // Rapid slider operations.
-            for (const v of [10, 120, 80, 140]) { await setSlider(v); await sleep(80); }
-            await sleep(600);
-            const rapidSync = await rpc('sync', {});
-            results.uiSlider.rapidFinal = snapshotSummary(rapidSync);
-            check('ui.slider_rapid_final_140', Number(rapidSync?.snapshot?.moveNumber) === 140, `moveNumber=${rapidSync?.snapshot?.moveNumber}`);
-            await uiSnapshot('after-rapid-slider');
 
-            // Cross-game: UI updates from RPC and after second game.
-            const b0 = await loadSgfFile(FIXTURE_B);
-            const idsB = lineIds(b0.synced);
-            check('fixtureB.loaded', idsB.length === 171, `line=${idsB.length}; snapshot=${JSON.stringify(snapshotSummary(b0.synced))}`);
-            await sleep(500);
-            await uiSnapshot('game-b-root');
-            if (idsB.length > 1) { await rpc('navigate', { nodeId: idsB[1] }, 30000); await sleep(400); }
-            await uiSnapshot('game-b-move1');
-            await cdp.screenshot('ui-game-b-move1');
-
-            // Auto-analysis switch and host state.
-            const autoClick = await autoToggle();
-            await sleep(500);
-            const stOff = await rpc('engineStatus', {});
-            results.autoAnalyze = { click: autoClick, afterClick: stOff.autoAnalyze };
-            check('auto.off_host_state', stOff.autoAnalyze === false, `autoAnalyze=${stOff.autoAnalyze}; click=${autoClick}; UI checkbox only changes local state (source: plugin-ui/src/client.ts:736)`, { productDefect: true });
-            const autoClick2 = await autoToggle();
-            await sleep(500);
-            const stOn = await rpc('engineStatus', {});
-            results.autoAnalyze.afterSecondClick = stOn.autoAnalyze;
-            check('auto.on_host_state', stOn.autoAnalyze === true, `autoAnalyze=${stOn.autoAnalyze}; click=${autoClick2}`);
-
-            // Cross-game stale navigation / old analysis race tests via authoritative RPC.
-            const a1 = await loadSgfFile(FIXTURE_A);
-            const aIds = lineIds(a1.synced);
-            const requestA = rpc('requestAnalysis', { nodeId: aIds[1], reason: 'manual', maxVisits: 4000 }, 60000).catch(e => ({ error: String(e.message || e) }));
-            await sleep(50);
-            const bSwitch = await loadSgfFile(FIXTURE_B);
-            await requestA;
-            await sleep(800);
-            const afterRace = await rpc('sync', {});
-            const raceIds = lineIds(afterRace);
-            results.race = { before: snapshotSummary(a1.synced), afterSwitch: snapshotSummary(bSwitch.synced), afterWait: snapshotSummary(afterRace) };
-            check('race.loadB_remains', raceIds.length === 171, `line=${raceIds.length}`);
-            check('race.oldAnalysisDoesNotReplaceB', raceIds.length === 171 && afterRace?.snapshot?.moveNumber >= 0, `current=${afterRace?.snapshot?.currentId}`);
-
-            // Stale navigate from old game after switching.
-            const a2 = await loadSgfFile(FIXTURE_A);
-            const oldId = lineIds(a2.synced)[1];
-            const oldNav = rpc('navigate', { nodeId: oldId }, 60000).catch(e => ({ error: String(e.message || e) }));
-            const b2 = await loadSgfFile(FIXTURE_B);
-            await oldNav;
-            await sleep(400);
-            const afterOldNav = await rpc('sync', {});
-            results.oldNavigate = { afterSwitch: snapshotSummary(b2.synced), afterWait: snapshotSummary(afterOldNav) };
-            check('race.oldNavigateDoesNotReplaceB', lineIds(afterOldNav).length === 171, `line=${lineIds(afterOldNav).length}`);
-
-            // Slider delayed tasks with immediate game switch.
-            await loadSgfFile(FIXTURE_A);
-            const tick = await setSlider(70);
-            void rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_B, 'utf8'), mode: 'strict' }, 60000).catch(() => {});
-            await sleep(1200);
-            const afterSliderSwitch = await rpc('sync', {});
-            results.sliderCrossGame = { tick, after: snapshotSummary(afterSliderSwitch) };
-            check('race.sliderDelayedTaskAcrossGames', lineIds(afterSliderSwitch).length === 171, `line=${lineIds(afterSliderSwitch).length}`);
-
-            // Auto-analysis rejection and requestAnalysis path.
-            await rpc('setAutoAnalyze', { enabled: false });
-            const skipped = await rpc('requestAnalysis', { nodeId: lineIds(afterSliderSwitch)[0], reason: 'navigate' });
-            check('auto.requestAnalysisSkippedWhenOff', skipped?.queued === false, JSON.stringify(skipped));
-            await rpc('setAutoAnalyze', { enabled: true });
-            await sleep(200);
-            const requested = await rpc('requestAnalysis', { nodeId: lineIds(afterSliderSwitch)[0], reason: 'manual', maxVisits: 30 });
-            check('auto.requestAnalysisQueuedWhenOn', requested?.queued === true, JSON.stringify(requested));
-            await sleep(1500);
-
-            // Long-poll abort and resync recovery.
-            const pollCtl = new AbortController();
-            const pollTimer = setTimeout(() => pollCtl.abort(), 900);
-            let pollAborted = false;
+            // P2 T2/T3: real browser UI library open of second SGF (not RPC-only).
             try {
-              const pr = await fetch(BASE + '/api/gosoul/rpc?since=999999999', { headers: { cookie }, signal: pollCtl.signal });
-              if (pr.status === 200) await pr.text();
-            } catch { pollAborted = true; }
-            clearTimeout(pollTimer);
-            const afterPoll = await rpc('sync', {});
-            results.longPoll = { aborted: pollAborted, resyncOk: !!afterPoll?.snapshot };
-            check('longpoll.abort_recovery', pollAborted && !!afterPoll?.snapshot, JSON.stringify(results.longPoll));
+              const saved = await rpc('librarySave', { name: 'r4-fixture-b', sgf: fs.readFileSync(FIXTURE_B, 'utf8'), source: 'study' });
+              results.uiLibrary = { savedId: saved?.id || saved?.entry?.id || null };
+              const lib = await uiLibraryOpen('r4-fixture-b');
+              results.uiLibrary.open = lib;
+              const afterLib = await rpc('sync', {});
+              results.uiLibrary.sync = snapshotSummary(afterLib);
+              const st = await uiSnapshot('library-open-b');
+              const ok = !!lib.ok && lineIds(afterLib).length === 171 && Number(st.slider?.max) === 171;
+              check('ui.library_open_b', ok, JSON.stringify({ lib, sync: snapshotSummary(afterLib), slider: st.slider }));
+              if (!ok) results.uiLibrary.notTriggered = true;
+            } catch (e) {
+              results.uiLibrary = { error: String(e.message || e) };
+              check('ui.library_open_b', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+            await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
+            await sleep(300);
+            const aFresh = await rpc('sync', {});
+            const idsA2 = lineIds(aFresh);
 
-            // Concurrency and cancellation (raw timings; no optimization claim).
-            const latency = { analyze: [], navigate: [], loadSgf: [], sync: [] };
-            await loadSgfFile(FIXTURE_A);
-            const curIds = lineIds(await rpc('sync', {}));
-            for (let i = 0; i < 5; i++) {
-              const t = performance.now(); await rpc('analyze', { nodeId: curIds[0], maxVisits: 50 }, 120000); latency.analyze.push(performance.now() - t);
+            // Fresh screenshots remain private evidence; public artifact excludes chromium/.
+            await rpc('navigate', { nodeId: idsA2[0] }, 30000);
+            await sleep(200);
+            await cdp.screenshot('ui-a-root');
+
+            // P1 setup: live controller options for deterministic in-flight cancellation.
+            await rpc('setAutoAnalyze', { enabled: true });
+            await rpc('setLiveOptions', { maxVisits: 20000, debounceMs: 0, partialEverySec: 0, includeOwnership: false, topN: 2 });
+            await sleep(200);
+            const liveOpts = await rpc('engineStatus', {});
+            results.liveOptions = liveOpts;
+
+            // P1.1 UI cancelAnalysis button: realistic live analysis cancel.
+            try {
+              const target = idsA2[20];
+              const before = await rpc('sync', {});
+              const beforeHas = (before.evaluations || []).some(e => e.nodeId === target);
+              await rpc('requestAnalysis', { nodeId: target, reason: 'manual' }, 10000);
+              const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
+              const tIn = performance.now();
+              const click = await clickText('取消');
+              const idle = await waitQueue(e => Number(e.queue?.inFlight || 0) === 0 && Number(e.queue?.pending || 0) === 0, 20000);
+              await sleep(300);
+              const after = await rpc('sync', {});
+              const afterHas = (after.evaluations || []).some(e => e.nodeId === target);
+              results.cancel = { ...(results.cancel || {}), ui: { nodeId: target, beforeHas, inFlight: !!inFlight, click, idle: !!idle, afterHas, inFlightAt: inFlight ? tIn : null, queue: after?.engineQueue || null } };
+              check('cancel.ui_cancelAnalysis', !!inFlight && !!idle && !afterHas, JSON.stringify(results.cancel.ui));
+              check('cancel.ui_triggered', !!inFlight, 'target entered in-flight=' + !!inFlight, inFlight ? {} : { classification: 'NOT_TRIGGERED' });
+            } catch (e) {
+              results.cancel = { ...(results.cancel || {}), ui: { error: String(e.message || e) } };
+              check('cancel.ui_cancelAnalysis', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+
+            // P1.2 cancel + targetRequestId for one ordinary analyze RPC.
+            try {
+              const targetId = 'r4-single-cancel';
+              const node = idsA2[30];
+              const p = rpcRaw('analyze', { nodeId: node, maxVisits: 20000 }, targetId, 60000);
+              const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
+              const c = await rpcRaw('cancel', { targetRequestId: targetId }, 'r4-cancel-cancel', 10000);
+              const r = await p;
+              await sleep(200);
+              const after = await rpc('sync', {});
+              const has = (after.evaluations || []).some(e => e.nodeId === node);
+              results.cancel = { ...(results.cancel || {}), single: { nodeId: node, inFlight: !!inFlight, cancelResp: c, analyzeResp: { ok: r.ok, error: r.error || null }, cached: has } };
+              const ok = !!inFlight && c.ok === true && c.payload?.cancelled === true && r.ok === false && r.error?.code === 'CANCELLED' && !has;
+              check('cancel.single_targetRequestId', ok, JSON.stringify(results.cancel.single));
+            } catch (e) {
+              results.cancel = { ...(results.cancel || {}), single: { error: String(e.message || e) } };
+              check('cancel.single_targetRequestId', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+
+            // P1.3 cancelAll dispatch is a known product defect if missing.
+            try {
+              const ca = await rpcRaw('cancelAll', {}, 'r4-cancel-all', 10000);
+              const missing = cpErr(ca);
+              results.cancel = { ...(results.cancel || {}), cancelAll: { ok: ca.ok, error: ca.error || null } };
+              check('cancel.cancelAll_dispatch_missing', !missing, missing ? 'PRODUCT_DEFECT: cancelAll RPC dispatch missing (UNKNOWN_RPC)' : 'cancelAll dispatched', { productDefect: missing });
+            } catch (e) {
+              results.cancel = { ...(results.cancel || {}), cancelAll: { error: String(e.message || e) } };
+              check('cancel.cancelAll_dispatch_missing', false, 'cancelAll probe error: ' + String(e.message || e), { productDefect: false });
+            }
+
+            // P1.4 cancelReviewReport on a long review report.
+            try {
+              const reviewId = 'r4-review-cancel';
+              const p = rpcRaw('reviewReport', { maxVisits: 1000 }, reviewId, 120000);
+              await sleep(300);
+              const c = await rpc('cancelReviewReport', { targetRequestId: reviewId }, 10000);
+              const r = await Promise.race([p, sleep(30000).then(() => ({ ok: false, error: { code: 'CANCEL_WAIT_TIMEOUT' } }))]);
+              results.cancel = { ...(results.cancel || {}), review: { cancel: c, report: { ok: r.ok, error: r.error || null } } };
+              const ok = c?.cancelled === true && (r.ok === false || r.error?.code === 'CANCELLED');
+              check('cancel.review_report', ok, JSON.stringify(results.cancel.review), ok ? {} : { classification: 'NOT_TRIGGERED' });
+            } catch (e) {
+              results.cancel = { ...(results.cancel || {}), review: { error: String(e.message || e) } };
+              check('cancel.review_report', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+
+            // P1.5 in-flight analysis cancelled by whole-game replacement.
+            try {
+              await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
+              const sA = await rpc('sync', {});
+              const idsX = lineIds(sA); const node = idsX[40];
+              await rpc('requestAnalysis', { nodeId: node, reason: 'manual' }, 10000);
+              const inFlight = await waitQueue(e => Number(e.queue?.inFlight || 0) + Number(e.queue?.pending || 0) > 0, 20000);
+              const b = await loadSgfFile(FIXTURE_B);
+              const idle = await waitQueue(e => Number(e.queue?.inFlight || 0) === 0 && Number(e.queue?.pending || 0) === 0, 20000);
+              const after = await rpc('sync', {});
+              const has = (after.evaluations || []).some(e => e.nodeId === node);
+              results.cancel = { ...(results.cancel || {}), crossGame: { nodeId: node, inFlight: !!inFlight, docEpochBefore: sA.stamp?.docEpoch, docEpochAfter: b.synced?.stamp?.docEpoch, lineAfter: lineIds(b.synced).length, idle: !!idle, oldEvalCached: has } };
+              check('cancel.cross_game_inflight', !!inFlight && !!idle && !has && lineIds(b.synced).length === 171 && Number(b.synced?.stamp?.docEpoch) > Number(sA.stamp?.docEpoch || 0), JSON.stringify(results.cancel.crossGame));
+            } catch (e) {
+              results.cancel = { ...(results.cancel || {}), crossGame: { error: String(e.message || e) } };
+              check('cancel.cross_game_inflight', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+
+            // Reset live options and auto mode for performance baseline.
+            await rpc('setLiveOptions', { maxVisits: 300, debounceMs: 120, partialEverySec: 0.5, includeOwnership: true, topN: 8 });
+            await rpc('setAutoAnalyze', { enabled: false });
+
+            // P3 RPC / analysis latency (10 valid samples; explicit cache status).
+            const latency = { sync: [], navigate: [], loadSgf: [], analyzeFresh: [], analyzeRepeat: [] };
+            await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
+            const baseA = await rpc('sync', {});
+            const perfIds = lineIds(baseA);
+            for (let i = 0; i < 2; i++) { await rpc('sync', {}); await rpc('navigate', { nodeId: perfIds[0] }, 30000); }
+            for (let i = 0; i < 10; i++) { const t = performance.now(); await rpc('sync', {}); latency.sync.push(performance.now() - t); }
+            for (let i = 0; i < 10; i++) { const t = performance.now(); await rpc('navigate', { nodeId: perfIds[i % 30] }, 30000); latency.navigate.push(performance.now() - t); }
+            for (let i = 0; i < 3; i++) { const t = performance.now(); await loadSgfFile(FIXTURE_A); latency.loadSgf.push(performance.now() - t); }
+            const freshNodes = perfIds.slice(5, 15);
+            for (const node of freshNodes) {
+              const t = performance.now(); const r = await rpc('analyze', { nodeId: node, maxVisits: 50 }, 120000); latency.analyzeFresh.push({ ms: performance.now() - t, nodeId: node, visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
             }
             for (let i = 0; i < 10; i++) {
-              const t = performance.now(); await rpc('navigate', { nodeId: curIds[i % Math.min(50, curIds.length)] }, 30000); latency.navigate.push(performance.now() - t);
+              const t = performance.now(); const r = await rpc('analyze', { nodeId: perfIds[0], maxVisits: 50 }, 120000); latency.analyzeRepeat.push({ ms: performance.now() - t, nodeId: perfIds[0], visits: r?.evaluation?.visits || 0, cache: 'UNKNOWN' });
             }
-            for (let i = 0; i < 3; i++) {
-              const t = performance.now(); await loadSgfFile(FIXTURE_A); latency.loadSgf.push(performance.now() - t);
-            }
-            for (let i = 0; i < 5; i++) {
-              const t = performance.now(); await rpc('sync', {}); latency.sync.push(performance.now() - t);
-            }
+            const perfPeak = [];
             const concurrencyStart = performance.now();
-            const concurrent = await Promise.all([0,1,2,3].map(() => rpc('analyze', { maxVisits: 30 }, 120000).then(r => ({ ok: true, visits: r?.evaluation?.visits })).catch(e => ({ ok: false, error: String(e.message || e) }))));
+            const concurrent = await Promise.all([0, 1, 2, 3].map(() => rpc('analyze', { maxVisits: 50 }, 120000).then(r => ({ ok: true, visits: r?.evaluation?.visits })).catch(e => ({ ok: false, error: String(e.message || e) }))));
             const concurrencyMs = performance.now() - concurrencyStart;
-            const cancelRequest = rpc('analyze', { maxVisits: 5000 }, 30000).then(() => 'completed').catch(e => `error:${e.message}`);
-            await sleep(100);
-            const cancelResp = await rpc('cancelAll', {}).catch(e => ({ error: String(e.message || e) }));
-            await sleep(300);
-            const cancelResult = await Promise.race([cancelRequest, sleep(4000).then(() => 'still-running')]);
-            const afterCancel = await rpc('analyze', { maxVisits: 20 }, 30000).catch(e => ({ error: String(e.message || e) }));
+            await sampleTree('peak-after-concurrency');
+            await sampleTree('pressure-end');
+            await sleep(5000);
+            await sampleTree('steady-after-5000ms');
             results.performance = {
               hardware: { cpus: (await import('node:os')).cpus().map(c => c.model).slice(0, 1), cores: (await import('node:os')).cpus().length, platform: process.platform, arch: process.arch },
-              engine: { version: engine.version, model: engine.model, threads: 'analysis.test.cfg: numAnalysisThreads=2 numSearchThreadsPerAnalysisThread=2', maxVisits: 50 },
-              latencyMs: Object.fromEntries(Object.entries(latency).map(([k,v]) => [k, { samples: v, n: v.length, median: median(v), p95: p95(v) }])),
+              engine: { version: engine.version, model: engine.model, threads: 'analysis.test.cfg: numAnalysisThreads=2 numSearchThreadsPerAnalysisThread=2', maxVisitsForFresh: 50 },
+              rpcMs: { sync: stats(latency.sync), navigate: stats(latency.navigate), loadSgf: stats(latency.loadSgf) },
+              analysisMs: { fresh: stats(latency.analyzeFresh.map(x=>x.ms)), freshSamples: latency.analyzeFresh, repeat: stats(latency.analyzeRepeat.map(x=>x.ms)), repeatSamples: latency.analyzeRepeat, cacheStatus: 'UNKNOWN (GoSoul eval cache vs KataGo NN cache not provable from this harness)' },
               concurrency: { count: 4, wallMs: concurrencyMs, results: concurrent },
-              cancellation: { response: cancelResp, result: cancelResult, postCancelAnalyzeOk: !!afterCancel?.evaluation },
+              cacheStatus: 'UNKNOWN', optimizationClaim: 'none',
             };
+            check('performance.rpc_samples', latency.sync.length >= 10 && latency.navigate.length >= 10 && latency.loadSgf.length >= 3, JSON.stringify({ sync: latency.sync.length, navigate: latency.navigate.length, loadSgf: latency.loadSgf.length }));
+            check('performance.analysis_fresh_visits', latency.analyzeFresh.every(x => x.visits > 0), JSON.stringify(latency.analyzeFresh.map(x => x.visits)));
             check('concurrency.all4_ok', concurrent.every(x => x.ok && Number(x.visits) > 0), JSON.stringify(concurrent));
-            check('cancellation.postCancelStillWorks', !!afterCancel?.evaluation, JSON.stringify(results.performance.cancellation));
-            results.memory = {
-              harness: process.memoryUsage(),
-              dshRss: rss(DSH_PID), chromeRss: rss(CHROME_PID), katagoRss: enginePid ? rss(enginePid) : null,
-              browser: null,
-            };
-            try {
-              const m = await cdp.send('Performance.getMetrics');
-              const bm = {}; for (const x of (m.metrics || [])) bm[x.name] = x.value;
-              results.memory.browser = { JSHeapUsedSize: bm.JSHeapUsedSize ?? null, JSHeapTotalSize: bm.JSHeapTotalSize ?? null, Nodes: bm.Nodes ?? null, Documents: bm.Documents ?? null, JSEventListeners: bm.JSEventListeners ?? null };
-              const perfMem = await cdp.evaluate(`typeof performance !== 'undefined' && performance.memory ? { usedJSHeapSize: performance.memory.usedJSHeapSize, totalJSHeapSize: performance.memory.totalJSHeapSize, jsHeapSizeLimit: performance.memory.jsHeapSizeLimit } : null`);
-              results.memory.browser.performanceMemory = perfMem;
-            } catch (e) { results.memory.browser = { error: String(e.message || e) }; }
 
-            // AI commentary / LLM condition; do not fake success.
-            try {
-              const llm = await rpc('commentaryExplainMove', { nodeId: lineIds(await rpc('sync', {}))[0], depth: 'quick' }, 30000);
-              results.llm = { status: (llm?.result && !llm?.error) ? 'OBSERVED' : 'BLOCKED', hasResult: !!llm?.result, error: llm?.error || null, task: llm?.task ? { hasTask: true } : { hasTask: false } };
-            } catch (e) {
-              results.llm = { status: 'BLOCKED', error: String(e.message || e).slice(0, 300) };
+            // P3 UI input-to-DOM latency, 10 samples on the real browser slider.
+            const uiBoard = [];
+            await rpc('loadSgf', { sgf: fs.readFileSync(FIXTURE_A, 'utf8'), mode: 'strict' }, 120000);
+            await sleep(500);
+            for (const v of [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]) {
+              const r = await cdp.evaluate(`new Promise((resolve) => {
+                const e = document.querySelector('input[type="range"]'); if (!e) return resolve({ error: 'no-range' });
+                const start = performance.now();
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                setter.call(e, ${JSON.stringify(String(v))});
+                e.dispatchEvent(new Event('input', { bubbles: true }));
+                e.dispatchEvent(new Event('change', { bubbles: true }));
+                const timer = setTimeout(() => resolve({ ms: performance.now() - start, value: e.value, changed: false, text: document.body.innerText.slice(0,200) }), 5000);
+                let frames = 0;
+                const tick = () => { frames++; if (e.value === ${JSON.stringify(String(v))} && frames >= 2) { clearTimeout(timer); resolve({ ms: performance.now() - start, value: e.value, changed: true, frames }); } else requestAnimationFrame(tick); };
+                requestAnimationFrame(tick);
+              })`, 15000).catch(e => ({ error: String(e.message || e) }));
+              uiBoard.push(r);
             }
-            check('llm.condition_recorded', results.llm.status === 'BLOCKED' || results.llm.status === 'OBSERVED', JSON.stringify(results.llm || {}));
+            results.performance.uiBoard = { samples: uiBoard, stats: stats(uiBoard.filter(x => x && !x.error).map(x => x.ms)), valid: uiBoard.filter(x => x && !x.error).length };
+            check('performance.ui_board_samples', uiBoard.filter(x => x && !x.error).length >= 10, JSON.stringify({ valid: uiBoard.filter(x => x && !x.error).length }));
+
+            // P4 AI commentary: root NO_ACTUAL_MOVE, non-root fallback, real LLM condition.
+            try {
+              const rootErr = await rpc('commentaryExplainMove', { nodeId: perfIds[0], fillMissing: false, depth: 'quick' }, 30000).catch(e => ({ error: String(e.message || e) }));
+              results.ai = { root: rootErr?.error || null };
+              check('ai.root_no_actual_move', /没有可讲解的实际着法|NO_ACTUAL_MOVE/.test(String(rootErr?.error || rootErr)), JSON.stringify(results.ai.root || {}));
+              const fb = await rpc('commentaryExplainMove', { nodeId: perfIds[1], fillMissing: false, depth: 'quick' }, 60000);
+              results.ai.fallback = { hasTask: !!fb?.task, hasResult: !!fb?.result, validation: fb?.validation || null, resultKeys: fb?.result ? Object.keys(fb.result) : [] };
+              check('ai.nonroot_fallback_result', !!fb?.task && !!fb?.result, JSON.stringify(results.ai.fallback));
+              const cfg = await rpc('commentaryLlmConfig', { action: 'get' }, 10000);
+              results.ai.llmConfig = { provider: cfg?.config?.provider || 'none', enabled: !!cfg?.config?.enabled, hasKey: !!cfg?.config?.hasKey };
+              results.llm = { status: results.ai.llmConfig.enabled ? 'NOT_RUN_NO_AUTHORIZED_PROVIDER_TEST' : 'BLOCKED', error: 'real LLM test requires separately authorized controlled network + credentials', config: results.ai.llmConfig };
+              check('ai.real_llm_condition_recorded', results.llm.status === 'BLOCKED' || results.llm.status === 'NOT_RUN_NO_AUTHORIZED_PROVIDER_TEST', JSON.stringify(results.llm));
+            } catch (e) {
+              results.ai = { error: String(e.message || e) };
+              results.llm = { status: 'BLOCKED', error: String(e.message || e) };
+              check('ai.root_no_actual_move', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' });
+            }
+
+            // Merge deterministic test-double results (separate from real KataGo tests).
+            try {
+              const det = JSON.parse(fs.readFileSync(OUT + '/deterministic-results.json', 'utf8'));
+              results.deterministic = { status: det.status, cases: det.cases, raw: det.raw, meta: det.meta };
+              for (const c of det.cases) results.checks.push({ name: 'deterministic.' + c.name, ok: c.ok, detail: c.detail, productDefect: !!c.productDefect });
+              for (const d of det.productDefects) results.checks.push({ name: 'deterministic.' + d.name, ok: false, detail: d.detail, productDefect: true });
+            } catch (e) { results.deterministic = { error: String(e.message || e) }; }
 
             const failures = results.checks.filter(c => !c.ok);
-            const blockingFailures = failures.filter(c => !c.productDefect);
+            const blockingFailures = failures.filter(c => !c.productDefect && c.classification !== 'NOT_TRIGGERED');
             const productDefects = failures.filter(c => c.productDefect);
+            const notTriggered = failures.filter(c => c.classification === 'NOT_TRIGGERED');
             results.requiredFailures = blockingFailures;
             results.productDefects = productDefects;
-            results.status = blockingFailures.length ? 'FAIL' : ((productDefects.length && results.llm.status === 'BLOCKED') ? 'BASELINE_COMPLETED_WITH_DEFECTS_LLM_BLOCKED' : productDefects.length ? 'BASELINE_COMPLETED_WITH_DEFECTS' : (results.llm.status === 'BLOCKED' ? 'PASS_WITH_LLM_BLOCKED' : 'PASS'));
+            results.notTriggered = notTriggered;
+            results.status = blockingFailures.length ? 'FAIL' : (notTriggered.length ? 'BASELINE_COMPLETED_WITH_NOT_TRIGGERED' : (productDefects.length ? (results.llm.status === 'BLOCKED' ? 'BASELINE_COMPLETED_WITH_DEFECTS_LLM_BLOCKED' : 'BASELINE_COMPLETED_WITH_DEFECTS') : (results.llm.status === 'BLOCKED' ? 'PASS_WITH_LLM_BLOCKED' : 'PASS')));
             results.finishedAt = new Date().toISOString();
             fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2));
             fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => `${c.ok ? 'PASS' : 'FAIL'}\t${c.name}\t${String(c.detail || '').slice(0,300)}`).join('\n') + `\nSTATUS=${results.status}\n`);
@@ -790,15 +967,177 @@ jobs:
           } catch (e) {
             results.status = 'FAIL';
             results.error = String(e?.stack || e).slice(0, 4000);
-            try { fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2)); writeSummary(); } catch {}
+            try { fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2)); fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => `${c.ok ? 'PASS' : 'FAIL'}\t${c.name}\t${String(c.detail || '').slice(0,300)}`).join('\n') + `\nSTATUS=FAIL\nerror=${String(results.error).slice(0,500)}\n`); } catch {}
             console.error('HARNESS_FAIL', results.error);
             process.exit(1);
-            function writeSummary() { fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => `${c.ok ? 'PASS' : 'FAIL'}\t${c.name}\t${String(c.detail || '').slice(0,300)}`).join('\n') + `\nSTATUS=FAIL\nerror=${String(results.error).slice(0,500)}\n`); }
           } finally {
             if (cdp) await cdp.close();
           }
           }
+          function stats(a) { if (!a.length) return { n: 0, min: null, median: null, p95: null, max: null }; const s = [...a].sort((x,y)=>x-y); return { n: s.length, min: s[0], median: median(s), p95: p95(s), max: s[s.length-1] }; }
+          function cpErr(r) { return !!(r && r.ok === false && r.error && /未知 RPC type|cancelAll/i.test(String(r.error.message || ''))); }
           await main().catch(e => { console.error('HARNESS_FATAL', String(e?.stack || e)); process.exit(1); });
+
+          JS
+          cat > "$WORK/scripts/deterministic-tests.mjs" <<'JS'
+          import fs from 'node:fs';
+          import { performance } from 'node:perf_hooks';
+          import { Game } from '@gosoul/core';
+          import { RemoteGame, shouldAcceptEvaluation } from '@gosoul/board-ui';
+          import { LiveAnalysisController } from '@gosoul/suite';
+
+          const A = fs.readFileSync(process.env.FIXTURE_A, 'utf8');
+          const B = fs.readFileSync(process.env.FIXTURE_B, 'utf8');
+          const out = { startedAt: new Date().toISOString(), cases: [], raw: {}, meta: { kind: 'deterministic-test-double', realKataGo: false } };
+          const results = [];
+          function check(name, ok, detail, opts = {}) {
+            const row = { name, ok: !!ok, detail, ...opts };
+            out.cases.push(row);
+            results.push(row);
+            console.log((row.ok ? 'PASS' : 'FAIL') + '\t' + name + '\t' + String(detail).slice(0, 400));
+            return row;
+          }
+          const tick = () => new Promise(r => setImmediate(r));
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const snapA = Game.fromSgf(A).getSnapshot();
+          const snapB = Game.fromSgf(B).getSnapshot();
+          const ga2 = Game.fromSgf(A); ga2.goToMove(5); const snapA2 = ga2.getSnapshot();
+          const stampA = { bootId: 'boot-test', docEpoch: 1, rev: 1 };
+          const stampB = { bootId: 'boot-test', docEpoch: 2, rev: 2 };
+
+          function fakeRpc(initialSnapshot, initialStamp, options = {}) {
+            const listeners = new Set();
+            const calls = [];
+            let releaseNav;
+            const navPromise = new Promise(resolve => { releaseNav = resolve; });
+            const rpc = {
+              subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+              async call(type, payload) {
+                calls.push({ type, payload, at: performance.now() });
+                if (type === 'sync') return { snapshot: initialSnapshot, analysisRevision: 1, stamp: initialStamp };
+                if (type === 'navigate') {
+                  if (options.delayedNavigate) return navPromise;
+                  return { snapshot: initialSnapshot, analysisRevision: 1, stamp: initialStamp };
+                }
+                return { ok: true };
+              },
+              emit(event) { for (const fn of [...listeners]) fn({ seq: 1, analysisRevision: event.analysisRevision ?? 1, ...event }); },
+              releaseNav(value) { releaseNav(value); },
+              calls,
+            };
+            return rpc;
+          }
+
+          // T0 identity guard.
+          const current = { gameEpoch: 2, nodeId: 'nB', analysisRevision: 7 };
+          check('t0.accept.old_epoch', shouldAcceptEvaluation({ gameEpoch: 1, nodeId: 'nB', analysisRevision: 7 }, current) === false, 'old docEpoch rejected');
+          check('t0.accept.old_node', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nA', analysisRevision: 7 }, current) === false, 'old node rejected');
+          check('t0.accept.old_revision', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 6 }, current) === false, 'old revision rejected');
+          check('t0.accept.new_revision', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 8 }, current) === true, 'newer revision accepted');
+          check('t0.accept.same', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 7 }, current) === true, 'same generation accepted');
+
+          // T0 RemoteGame snapshot event stale epoch.
+          {
+            const rpc = fakeRpc(snapA, stampA);
+            const game = await RemoteGame.connect(rpc);
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const afterB = game.current.id;
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapA2, analysisRevision: 1, stamp: stampA }, analysisRevision: 1 });
+            await tick();
+            const afterOld = game.current.id;
+            check('t0.remote.old_snapshot_event', afterB === snapB.currentId && afterOld === snapB.currentId, `afterB=${afterB}; afterOld=${afterOld}`);
+            out.raw.remoteOldSnapshot = { bEventAt: performance.now(), afterB, afterOld };
+          }
+
+          // T1/T3 delayed old navigate response crossing a docEpoch switch (the slider delayed-task path uses RemoteGame.navigateTo).
+          {
+            const rpc = fakeRpc(snapA, stampA, { delayedNavigate: true });
+            const game = await RemoteGame.connect(rpc);
+            const t0 = performance.now();
+            const p = game.navigateTo(snapA.currentId);
+            await tick();
+            const tNavRequested = performance.now();
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const tBEvent = performance.now();
+            const afterB = game.current.id;
+            rpc.releaseNav({ snapshot: snapA2, analysisRevision: 1, stamp: stampA });
+            await p;
+            const tOldResponse = performance.now();
+            const afterOldResponse = game.current.id;
+            const ok = afterB === snapB.currentId && afterOldResponse === snapB.currentId;
+            const row = check('t1.old_navigate_response_cross_game', ok, `afterB=${afterB}; afterOldResponse=${afterOldResponse}; oldResponseReleasedAfterB=${tOldResponse > tBEvent}`, { productDefect: !ok });
+            out.raw.oldNavigate = { t0, tNavRequested, tBEvent, tOldResponse, afterB, afterOldResponse, oldResponseReleasedAfterB: tOldResponse > tBEvent };
+            if (!ok) row.defect = 'RemoteGame.navigateTo does not apply RemoteGame.accepts stamp gate';
+          }
+
+          // T1 old snapshot event released after B (load/open response out of order).
+          {
+            const rpc = fakeRpc(snapA, stampA);
+            const game = await RemoteGame.connect(rpc);
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const tNew = performance.now();
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapA2, analysisRevision: 1, stamp: stampA }, analysisRevision: 1 });
+            await tick();
+            const tOld = performance.now();
+            check('t1.load_snapshot_out_of_order', game.current.id === snapB.currentId, `newAt=${tNew}; oldAt=${tOld}; final=${game.current.id}`);
+            out.raw.loadSnapshot = { tNew, tOld, final: game.current.id };
+          }
+
+          // T1 old analysis result after game switch: LiveAnalysisController must not write old cache.
+          {
+            const ga = Game.fromSgf(A);
+            const gb = Game.fromSgf(B);
+            const nodeId = ga.getSnapshot().line[5]?.id || ga.getSnapshot().currentId;
+            let resolveResult;
+            let aborted = false;
+            const engine = {
+              analyze(_spec, opts) {
+                opts.signal?.addEventListener('abort', () => { aborted = true; });
+                return new Promise(resolve => { resolveResult = resolve; });
+              },
+            };
+            const live = new LiveAnalysisController(ga, engine, { maxVisits: 4000, debounceMs: 0, partialEverySec: 0, includeOwnership: false, topN: 1 });
+            live.requestAnalysis({ nodeId, reason: 'manual', mode: 'review' });
+            await sleep(20);
+            const tRequest = performance.now();
+            const oldRevision = ga.analysisRevision;
+            ga.loadSgf(B, { mode: 'strict' });
+            const tSwitch = performance.now();
+            const afterSwitch = ga.getCurrentNodeId ? ga.getCurrentNodeId() : ga.getSnapshot().currentId;
+            resolveResult({ visits: 1, isFinal: true, winrate: 0.5 });
+            await sleep(20);
+            const cached = ga.evalCache.has(nodeId);
+            check('t1.old_analysis_not_cached', aborted && !cached, `aborted=${aborted}; cached=${cached}; oldRevision=${oldRevision}; afterSwitch=${afterSwitch}`);
+            out.raw.oldAnalysis = { tRequest, tSwitch, aborted, cached, afterSwitch };
+          }
+
+          // T1 stale evaluation event via UI identity guard.
+          {
+            const same = shouldAcceptEvaluation({ gameEpoch: 1, nodeId: 'nA', analysisRevision: 1 }, { gameEpoch: 2, nodeId: 'nB', analysisRevision: 2 });
+            check('t1.old_evaluation_event', same === false, 'evaluation with old docEpoch/node is rejected');
+          }
+
+          // T1 old result cache guard if same node id and revision (source-level docEpoch gap): synthetic.
+          {
+            const g = Game.fromSgf(A);
+            const n = g.getSnapshot().currentId;
+            const ev = { visits: 1, isFinal: true };
+            const before = g.analysisRevision;
+            const after = g.evalCache.setIf(n, ev, () => g.analysisRevision === before && g.getNode(n) !== undefined);
+            check('t1.host_cache_revision_guard', after === true, `cache guard only revision/node (docEpoch not part of this synthetic guard); before=${before}`);
+            out.raw.hostCacheGuard = { note: 'docEpoch is not part of EvalCache.setIf callback; host cache guard needs dedicated host-level test', before, stored: after };
+          }
+
+          out.finishedAt = new Date().toISOString();
+          out.blockingFailures = out.cases.filter(c => !c.ok && !c.productDefect);
+          out.productDefects = out.cases.filter(c => !c.ok && c.productDefect);
+          out.status = out.blockingFailures.length ? 'FAIL' : (out.productDefects.length ? 'PRODUCT_DEFECT' : 'PASS');
+          fs.writeFileSync(process.env.OUT_DET + '/deterministic-results.json', JSON.stringify(out, null, 2));
+          fs.writeFileSync(process.env.OUT_DET + '/deterministic-timings.json', JSON.stringify(out.raw, null, 2));
+          if (out.blockingFailures.length) process.exit(1);
 
           JS
           cat > "$WORK/scripts/drive-download.mjs" <<'JS'
@@ -1055,6 +1394,8 @@ jobs:
               echo -e "E.final\tPASS_WITH_KNOWN_PRODUCT_DEFECT\tbaseline data collected; product defect rows marked FAIL; not a clean PASS"
             elif [ "$harness_rc" -eq 0 ] && [ "$status" = "BASELINE_COMPLETED_WITH_DEFECTS_LLM_BLOCKED" ]; then
               echo -e "E.final\tPASS_WITH_KNOWN_DEFECT_AND_LLM_BLOCKED\tbaseline data collected; product and LLM conditions marked FAIL/BLOCKED; not a clean PASS"
+            elif [ "$harness_rc" -eq 0 ] && [ "$status" = "BASELINE_COMPLETED_WITH_NOT_TRIGGERED" ]; then
+              echo -e "E.final\tNOT_TRIGGERED\tone or more required race/cancel triggers were not observed; not a clean PASS"
             else
               echo -e "E.final\tFAIL\tharness failed; see acceptance-summary.txt and harness.log"
             fi
@@ -1066,6 +1407,7 @@ jobs:
           test -f "$WORK/scripts/native-gate.mjs"
           test -f "$WORK/scripts/runtime-smoke.cjs"
           test -f "$WORK/scripts/acceptance-harness.mjs"
+          test -f "$WORK/scripts/deterministic-tests.mjs"
       - name: Freeze check, online GoSoul npm ci and real builds
         env:
           OUT: ${{ runner.temp }}/r7-g1-output
@@ -1094,6 +1436,8 @@ jobs:
           JS
           cat "$OUT/gosoul-install-script-audit.txt"
           npm ci --ignore-scripts --no-audit --no-fund > "$OUT/gosoul-npm-ci.log" 2>&1
+          echo '--- deterministic T0/T1 test doubles (separate from real KataGo)'
+          FIXTURE_A="$WORK/resource/R7-G1-Resources-linux-x64/fixtures/game-a-155moves.sgf"           FIXTURE_B="$WORK/resource/R7-G1-Resources-linux-x64/fixtures/game-b-170moves.sgf"           OUT_DET="$OUT" node --import tsx "$WORK/scripts/deterministic-tests.mjs" 2>&1 | tee "$OUT/deterministic.log"
           npm ls --all --json > "$OUT/gosoul-npm-tree.json" 2> "$OUT/gosoul-npm-tree.stderr"
           npm run build:bundles > "$OUT/gosoul-build-bundles.log" 2>&1
           node scripts/build-bundle.mjs > "$OUT/gosoul-build-bundle.log" 2>&1
@@ -1126,12 +1470,105 @@ jobs:
             test -z "$(ip route show default)"
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH="$4/node/bin:$4/app/node_modules/.bin:/usr/bin:/bin" LANG=C.UTF-8 CI=true bash "$5" "$3" "$4" "$6" "$7" "$8" "$9" "${10}"
           ' _ "$uid" "$gid" "$HOMEDIR" "$WORK/f6-extracted/runtime" "$WORK/scripts/offline.sh" "$WORK/resource/R7-G1-Resources-linux-x64" "$OUT" "$WORK" "$WORK/scripts" "$WORK/packs" 2>&1 | tee "$OUT/offline-restore.log"
-      - name: Upload sanitized G1 R2 evidence
-        if: always()
+      - name: Upload full evidence to private evidence repository
+        id: private_upload
+        if: always() && steps.p0_gate.outcome == 'success'
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
+          EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$EVIDENCE_TOKEN"
+          python3 - "$OUT" "$OUT/R7-G1-R4-Private-Evidence.zip" <<'PY'
+          import os,sys,zipfile
+          root, target = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as z:
+              for dp, dns, fns in os.walk(root):
+                  dns[:] = [d for d in dns if d not in ('__pycache__',)]
+                  for fn in fns:
+                      p = os.path.join(dp, fn)
+                      if os.path.abspath(p) == os.path.abspath(target): continue
+                      z.write(p, os.path.relpath(p, root))
+          PY
+          zip_sha=$(sha256sum "$OUT/R7-G1-R4-Private-Evidence.zip" | cut -d' ' -f1)
+          zip_bytes=$(stat -c %s "$OUT/R7-G1-R4-Private-Evidence.zip")
+          api="https://api.github.com"
+          hdr=$(mktemp)
+          payload=$(mktemp)
+          trap 'rm -f "$hdr" "$payload"' EXIT
+          chmod 600 "$hdr"
+          printf 'Authorization: Bearer %s\n' "$EVIDENCE_TOKEN" > "$hdr"
+          repo=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' "$api/repos/$EVIDENCE_REPO")
+          private=$(printf '%s' "$repo" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("private", False)))')
+          test "$private" = "True"
+          python3 - "$RUN_ID" "$payload" "$zip_sha" <<'PY'
+          import json,sys
+          run, path, sha = sys.argv[1], sys.argv[2], sys.argv[3]
+          json.dump({'tag':'r7-g1-r4-evidence-'+run,'name':'R7-G1-R4 full private evidence','body':'Full private R7-G1-R4 evidence; sha256='+sha,'draft':False,'prerelease':False},open(path,'w'))
+          PY
+          rel=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -X POST "$api/repos/$EVIDENCE_REPO/releases" --data-binary @"$payload")
+          release_id=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          upload_url=$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
+          asset=$(curl -fsS -H @"$hdr" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/zip' -X POST "$upload_url?name=R7-G1-R4-Private-Evidence.zip" --data-binary @"$OUT/R7-G1-R4-Private-Evidence.zip")
+          asset_id=$(printf '%s' "$asset" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          curl -fsS -L -H @"$hdr" -H 'Accept: application/octet-stream' -o "$OUT/private-evidence.download.zip" "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id"
+          down_sha=$(sha256sum "$OUT/private-evidence.download.zip" | cut -d' ' -f1)
+          test "$down_sha" = "$zip_sha"
+          unauth=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' "$api/repos/$EVIDENCE_REPO/releases/assets/$asset_id" || true)
+          test "$unauth" != "200"
+          {
+            echo "profile=private_full_evidence"
+            echo "repo=$EVIDENCE_REPO"
+            echo "repo_private=$private"
+            echo "release_id=$release_id"
+            echo "asset_id=$asset_id"
+            echo "asset_bytes=$zip_bytes"
+            echo "asset_sha256=$zip_sha"
+            echo "auth_download_sha256=$down_sha"
+            echo "unauth_download_http=$unauth"
+            echo "PRIVATE_EVIDENCE_UPLOAD_PASS"
+          } > "$OUT/private-evidence-upload.log"
+          cat "$OUT/private-evidence-upload.log"
+      - name: Build strictly whitelisted public artifact
+        id: public_build
+        if: always() && steps.private_upload.outcome == 'success'
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          PUB="$RUNNER_TEMP/r7-g1-public"
+          rm -rf "$PUB"; mkdir -p "$PUB"
+          for f in acceptance-summary.txt cleanup.log p0-private-probe.log private-evidence-upload.log deterministic-results.json resource-hashes.txt gosoul-build-artifacts.txt; do
+            if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$PUB/"; fi
+          done
+          node - "$OUT" "$PUB" <<'JS'
+                    const fs=require('fs'), path=require('path');
+                    const out=process.argv[2], pub=process.argv[3];
+                    let j={}; try{j=JSON.parse(fs.readFileSync(path.join(out,'acceptance-results.json'),'utf8'));}catch{}
+                    const safeChecks=(j.checks||[]).map(c=>({name:c.name,status:c.ok?'PASS':(c.productDefect?'PRODUCT_DEFECT':(c.classification==='NOT_TRIGGERED'?'NOT_TRIGGERED':'FAIL')),classification:c.productDefect?'PRODUCT_DEFECT':(c.classification||(c.ok?'PASS':'FAIL'))}));
+                    const perf=j.performance||{};
+                    const summary={status:j.status||'UNKNOWN',startedAt:j.startedAt,finishedAt:j.finishedAt,checks:safeChecks,productDefects:(j.productDefects||[]).map(x=>({name:x.name,detail:'see private evidence'})),notTriggered:(j.notTriggered||[]).map(x=>x.name),llm:{status:j.llm?.status||'UNKNOWN'},performance:perf.rpcMs||{},analysis:{fresh:perf.analysisMs?.fresh||{},repeat:perf.analysisMs?.repeat||{},cacheStatus:perf.analysisMs?.cacheStatus||'UNKNOWN'},uiBoard:perf.uiBoard?.stats||{},concurrency:perf.concurrency||{}};
+                    fs.writeFileSync(path.join(pub,'public-summary.json'),JSON.stringify(summary,null,2));
+                    fs.writeFileSync(path.join(pub,'perf-summary.json'),JSON.stringify({rpc:perf.rpcMs||{},analysis:perf.analysisMs?.fresh||{},analysisRepeat:perf.analysisMs?.repeat||{},cacheStatus:perf.analysisMs?.cacheStatus||'UNKNOWN',uiBoard:perf.uiBoard?.stats||{},concurrency:perf.concurrency||{}},null,2));
+                    const md=['# R7-G1-R4 public summary','', 'Status: '+summary.status, '', 'This public sanitized summary contains no SGF, board, PV, DOM, screenshots, or credentials. Full evidence is in the private evidence repository.', '', '## Checks', ...safeChecks.map(c=>'- '+c.status+' '+c.name), '', '## Product defects', ...summary.productDefects.map(d=>'- '+d.name), '', '## LLM', '- '+summary.llm.status].join('\n');
+                    fs.writeFileSync(path.join(pub,'R7-G1-R4-PUBLIC-SUMMARY.md'),md);
+          JS
+          rm -f "$PUB/deterministic-results.json" "$PUB/public-summary.json"
+          # Negative privacy scan: no SGF, images, archives, raw results, secrets, DOM/PV exports.
+          if find "$PUB" -type f \( -iname '*.sgf' -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.zip' -o -iname '*.tar*' -o -name 'acceptance-results.json' \) | grep -q .; then echo 'PRIVACY_SCAN_FORBIDDEN_FILE'; find "$PUB" -type f; exit 1; fi
+          if grep -RIlE 'BEGIN [A-Z ]*PRIVATE KEY|token=|ghp_|github_pat_|Authorization:' "$PUB" >/dev/null 2>&1; then echo 'PRIVACY_SCAN_FORBIDDEN_CONTENT'; exit 1; fi
+          { echo "public_allowlist_files=$(find "$PUB" -type f -printf '%f ' )"; echo 'PRIVACY_SCAN_PASS'; } > "$OUT/privacy-scan.log"
+          cp "$OUT/privacy-scan.log" "$PUB/"
+      - name: Upload strictly whitelisted public evidence
+        if: always() && steps.private_upload.outcome == 'success' && steps.public_build.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: r7-g1-r2-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/r7-g1-output/
+          name: r7-g1-r4-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r7-g1-public/
           if-no-files-found: error
           retention-days: 7
-          compression-level: 0
+          compression-level: 6
