@@ -929,7 +929,9 @@ jobs:
           dsh --profile gosoul --dump-config > "$OUT/gosoul-profile-config.log" 2>&1
           grep -q 'gosoul-suite' "$OUT/gosoul-profile-config.log"
           echo '--- start DSH + GoSoul'
+          export APPIMAGE_EXTRACT_AND_RUN=1
           PORT=39782
+          mkdir -p /tmp/r7-g1-appimage
           redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$OUT/dsh-instance.log" 2>/dev/null || true; }
           cleanup_all() {
             rc=$?
