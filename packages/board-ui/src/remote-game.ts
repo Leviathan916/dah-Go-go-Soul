@@ -23,6 +23,8 @@ export interface RemoteSnapshotStamp { bootId: string; docEpoch: number; rev: nu
 
 export interface RemoteGameOptions {
   onError?: (error: unknown) => void;
+  /** Optional page-owned reliable command path. undefined explicitly selects the legacy path. */
+  reliableNavigate?: (game: RemoteGame, nodeId: string) => Promise<boolean | undefined>;
 }
 
 interface StateReply {
@@ -191,6 +193,12 @@ export class RemoteGame {
   async navigateTo(nodeId: string): Promise<boolean> {
     const seq = ++this.navSeq;
     try {
+      if (this.disposed) return false;
+      if (this.options.reliableNavigate) {
+        const result = await this.options.reliableNavigate(this, nodeId);
+        if (result !== undefined) return result;
+        if (seq !== this.navSeq || this.disposed) return false;
+      }
       // Retain the exact tree advertised by this request, even if events arrive first.
       const base = this.stampState;
       const tree = this.snapshotState.tree;
@@ -286,7 +294,10 @@ export class RemoteGame {
   }
 
   private fire(type: string, payload: unknown): void {
-    if (type === 'navigate') payload = this.navigation((payload as { nodeId: string }).nodeId);
+    if (type === 'navigate') {
+      if (this.options.reliableNavigate) { void this.navigateTo((payload as { nodeId: string }).nodeId); return; }
+      payload = this.navigation((payload as { nodeId: string }).nodeId);
+    }
     void this.rpc.call(type, payload).catch((error) => this.options.onError?.(error));
   }
 

@@ -5,7 +5,7 @@ import { LatestNavigation } from './navigation';
  * 入口沿用 DSH 稳定模式：main 面板 + sidebar.panellist + settings.section。
  * 只消费 /api/gosoul/rpc 现有契约，不重算算法，不伪造未实现能力。
  */
-import { createHttpTransport } from '@gosoul/dsh-adapter';
+import { ReliableNavigation } from './reliable-navigation';
 import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, SETTINGS_PRESETS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, defaultKomiForRules, deriveAnalysisStatus, displayRulesLabel, listBranches, nextKomiOnRuleSwitch, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
   type RemoteSnapshotStamp, type EvalIdentity, type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type StoredEvaluation, type TerritoryAssessment,
@@ -292,7 +292,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         React.useEffect(() => {
           let disposed = false;
           let offSnapshot: (() => void) | undefined;
-          const transport = createHttpTransport({
+          const reliable = new ReliableNavigation({
             endpoint: API, pollMs: 220, startAfterSync: true,
             eventTree: () => gameRef.current?.eventTreeBase(),
             onResync: (raw) => {
@@ -306,7 +306,10 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               setMessage('已重新同步棋局');
             },
             onSyncError: () => setMessage('棋局未同步，正在重试'),
-          });
+          }, '/api/gosoul/navigation', text => { if (!disposed) { setError(text); diag('navigation-error', text); } });
+          const transport = reliable.transport;
+          const closePage = (event: PageTransitionEvent) => { if (!event.persisted) reliable.close(); };
+          window.addEventListener('pagehide', closePage);
           let seq = 0;
           const rpc: UiRpc = {
             async call<T>(type: string, payload?: unknown): Promise<T> {
@@ -352,7 +355,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             }
           });
           diag('panel-open');
-          RemoteGame.connect(rpc, { onError: (e) => diag('rpc-error', String(e)) })
+          RemoteGame.connect(rpc, { onError: (e) => diag('rpc-error', String(e)),
+            reliableNavigate: (game, node) => reliable.navigate(game, node) })
             .then((game) => {
               if (disposed) { game.dispose(); return; }
               gameRef.current = game;
@@ -445,7 +449,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             gameRef.current?.dispose();
             gameRef.current = null;
             rpcRef.current = null;
-            transport.close?.();
+            window.removeEventListener('pagehide', closePage);
+            reliable.close();
           };
         }, []);
 

@@ -1,0 +1,275 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Game } from '@gosoul/core';
+import { createGoCoachTools } from '@gosoul/coach';
+import { RemoteGame } from '@gosoul/board-ui';
+import { type GoRpcRequest, type GoRpcResponse, type NavigationReceipt } from '@gosoul/dsh-adapter';
+import { ReliableNavigation } from '../../../plugin-ui/src/reliable-navigation';
+import { mountGoRpcBridge, GO_NAVIGATION_PATH, GO_SOUL_RPC_PATH, GO_RPC_PATH } from '../src/rpc/bridge';
+import { NavigationPages } from '../src/rpc/navigation-pages';
+import { createGoRpcHost } from '../src/index';
+import { mkEngine, until } from '../../engine/test/helpers';
+
+const SGF = '(;GM[1]SZ[19]KM[7.5]RU[Chinese];B[pd];W[dd];B[pq])';
+const TOKEN = 'x-gosoul-navigation';
+const OPEN = 'x-gosoul-navigation-open';
+let run = 0;
+
+type Route = {path: string; handler: (req: IncomingMessage,res: ServerResponse)=>void|Promise<void>};
+type Grant = {token: string; prefix: string; bootId: string; publicKey: JsonWebKey; idleMs: number};
+
+async function fixture() {
+  const game = Game.fromSgf(SGF);
+  const engine = mkEngine();
+  const host = createGoRpcHost({ game, engine, coach: createGoCoachTools({ game, engine }), autoAnalyze: false });
+  const routes = new Map<string,Route>();
+  let denied = false;
+  const ctx = { webServer: { register(r: Route) { routes.set(r.path,r); return ()=>routes.delete(r.path); } },
+    connection: { requestRejection: () => denied ? 401 : undefined } };
+  let unmount = mountGoRpcBridge(ctx, host)!;
+  const server = createServer((req,res)=>{
+    const route = routes.get(new URL(req.url!, 'http://localhost').pathname);
+    if (!route) { res.statusCode=404;res.end();return; }
+    void Promise.resolve(route.handler(req,res)).catch(e=>{res.statusCode=500;res.end(String(e));});
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const send: typeof fetch = (input,init) => {
+    const headers = new Headers(init?.headers);
+    if (init?.method && init.method !== 'GET' && !headers.has('origin')) headers.set('origin',origin);
+    return fetch(input,{...init,headers});
+  };
+  const open = async (headers: Record<string,string> = {}) => send(origin+GO_NAVIGATION_PATH,{method:'POST',headers:{[OPEN]:'1',...headers}});
+  const grant = async () => {const r=await open();assert.equal(r.status,200);return await r.json() as Grant;};
+  const close = (g:Grant) => send(origin+GO_NAVIGATION_PATH,{method:'DELETE',headers:{[TOKEN]:g.token}});
+  const rpc = async (q:GoRpcRequest, g?:Grant, path=GO_SOUL_RPC_PATH, extra: Record<string,string>={}) => {
+    const r=await send(origin+path,{method:'POST',headers:{'content-type':'application/json',...(g?{[TOKEN]:g.token}:{}),...extra},body:JSON.stringify(q)});
+    return {status:r.status,reply:await r.json() as GoRpcResponse};
+  };
+  const stamp = async () => (await host.handle({requestId:`test-stamp-${++run}`,type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;rev:number;treeRev:number}};
+  const command = async (g:Grant,seq:number,nodeId:string) => {const {stamp:s}=await stamp();return {requestId:g.prefix+seq,type:'navigate',payload:{nodeId,bootId:s.bootId,docEpoch:s.docEpoch,expectedRev:s.rev,expectedTreeRev:s.treeRev,knownTreeRev:s.treeRev,fromNode:game.current.id,evalFence:1,reliableNav:1}};};
+  const clients: Array<()=>void> = [];
+  async function client(inject?: (q:GoRpcRequest|undefined,send:()=>Promise<Response>)=>Promise<Response>) {
+    let remote: RemoteGame | undefined;
+    const reports:string[]=[];const calls: GoRpcRequest[]=[];
+    const nav = new ReliableNavigation({endpoint:origin+GO_SOUL_RPC_PATH, pollMs:20, startAfterSync:true,
+      eventTree:()=>remote?.eventTreeBase(),onResync:p=>remote!.resync(p as Parameters<RemoteGame['resync']>[0]),
+      fetchImpl: (input,init) => {
+        const q=init?.body ? JSON.parse(String(init.body)) as GoRpcRequest : undefined;
+        if(q) calls.push(q);
+        return inject ? inject(q,()=>send(input,init)) : send(input,init);
+      }
+    },origin+GO_NAVIGATION_PATH,m=>reports.push(m));
+    const rpcClient={async call<T>(type:string,payload?:unknown){const r=await nav.transport.call({requestId:`page-ui-${++run}`,type,payload});if(!r.ok)throw Error(r.error?.code);return r.payload as T;},subscribe:nav.transport.subscribe};
+    remote=await RemoteGame.connect(rpcClient,{reliableNavigate:(g,n)=>nav.navigate(g,n)});
+    clients.push(()=>{remote!.dispose();nav.close();});
+    return {remote,nav,reports,calls};
+  }
+  return {game,host,origin,send,open,grant,close,rpc,command,client,
+    deny:(value:boolean)=>{denied=value;},remount:()=>{unmount();unmount=mountGoRpcBridge(ctx,host)!;},
+    async dispose(){for(const c of clients)c();unmount();host.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));await engine.stop();}};
+}
+
+const count = (calls:GoRpcRequest[],type:string)=>calls.filter(q=>q.type===type).length;
+
+test('reliable web: real bridge + production adapter + RemoteGame adopt before ACK',async()=>{
+  const f=await fixture();try{
+    let page: Awaited<ReturnType<typeof f.client>>;
+    page=await f.client(async(q,send)=>{
+      if(q?.type==='navigationAck'){
+        const r=q.payload as NavigationReceipt;
+        assert.equal(page.remote.current.id,r.nodeId);
+        assert.equal(page.remote.stamp!.rev,r.rev);
+      }
+      return send();
+    });
+    const line=page.remote.getSnapshot().line;
+    for(const i of [1,2,3,0,2,1,0,3,1,0]) assert.equal(await page.remote.navigateTo(line[i].id),true);
+    assert.equal(count(page.calls,'navigate'),10);assert.equal(count(page.calls,'navigationAck'),10);
+    assert.equal(f.game.current.id,line[0].id);assert.deepEqual(f.game.navigationUsage,{receipts:0,pending:0});
+    assert.equal(page.calls.filter(q=>q.type==='navigate').every(q=>q.requestId.startsWith('@nav/e1/')),true);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: lost committed response, read only lookup, no replay',async()=>{
+  const f=await fixture();try{
+    let lose=true;
+    const p=await f.client(async(q,send)=>{const response=await send();if(q?.type==='navigate'&&lose){lose=false;await response.text();throw Error('injected response loss');}return response;});
+    const node=p.remote.getSnapshot().line[2].id;
+    assert.equal(await p.remote.navigateTo(node),true);
+    assert.equal(count(p.calls,'navigate'),1);assert.ok(count(p.calls,'navigationReceipt')>=1);
+    assert.equal(count(p.calls,'navigationAck'),1);assert.equal(f.game.current.id,node);assert.equal(f.game.navigationUsage.receipts,0);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: lost ACK response, exact receipt retry and RETIRED accepted',async()=>{
+  const f=await fixture();try{
+    let lose=true;
+    const p=await f.client(async(q,send)=>{const response=await send();if(q?.type==='navigationAck'&&lose){lose=false;await response.text();throw Error('injected ack loss');}return response;});
+    assert.equal(await p.remote.navigateTo(p.remote.getSnapshot().line[1].id),true);
+    assert.equal(count(p.calls,'navigate'),1);assert.equal(count(p.calls,'navigationAck'),2);
+    const ack=p.calls.filter(q=>q.type==='navigationAck');assert.deepEqual(ack[0],ack[1]);assert.equal(f.game.navigationUsage.receipts,0);
+    assert.equal(await p.remote.navigateTo(p.remote.getSnapshot().line[2].id),true);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: unknown outcome blocks next write, later lookup settles original',async()=>{
+  const f=await fixture();try{
+    let offline=true;
+    const p=await f.client(async(q,send)=>{
+      if(q?.type==='navigationReceipt'&&offline)throw Error('lookup unavailable');
+      const response=await send();if(q?.type==='navigate'&&offline){await response.text();throw Error('lost response');}return response;
+    });
+    const line=p.remote.getSnapshot().line;
+    assert.equal(await p.remote.navigateTo(line[1].id),false);
+    assert.equal(await p.remote.navigateTo(line[2].id),false);assert.equal(count(p.calls,'navigate'),1);
+    assert.equal(f.game.navigationUsage.receipts,1);
+    offline=false;
+    assert.equal(await p.remote.navigateTo(line[2].id),false);assert.equal(count(p.calls,'navigate'),1);
+    assert.equal(f.game.navigationUsage.receipts,0);
+    assert.equal(await p.remote.navigateTo(line[2].id),true);assert.equal(count(p.calls,'navigate'),2);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: trust gate, strict origin, capability isolation and legacy route',async()=>{
+  const f=await fixture();try{
+    f.deny(true);assert.equal((await f.open()).status,401);f.deny(false);
+    assert.equal((await f.open({origin:'http://evil.example'})).status,403);
+    assert.equal((await f.open({'sec-fetch-site':'cross-site'})).status,403);
+    assert.equal((await fetch(f.origin+GO_NAVIGATION_PATH,{method:'POST',headers:{[OPEN]:'1'}})).status,403);
+    const a=await f.grant(),b=await f.grant();assert.notEqual(a.token,b.token);assert.notEqual(a.prefix,b.prefix);
+    const q=await f.command(a,1,f.game.getSnapshot().line[1].id);
+    assert.equal((await f.rpc(q)).status,403);
+    assert.equal((await f.rpc({...q,payload:{...q.payload,subject:'web-page-0'}},b)).reply.error?.code,'SPACE_CLOSED');
+    assert.equal((await f.rpc(q,a,GO_RPC_PATH)).status,403);
+    assert.equal((await f.rpc(q,a,GO_SOUL_RPC_PATH,{origin:'http://evil.example'})).status,403);
+    f.deny(true);assert.equal((await f.rpc(q,a)).status,401);f.deny(false);
+    assert.equal(f.game.getSnapshot().moveNumber,0);
+    const r=await f.rpc(q,a);assert.ok(r.reply.ok);const receipt=r.reply.navigationReceipt!;
+    const ack={type:'navigationAck',requestId:q.requestId,payload:receipt};
+    assert.equal((await f.rpc(ack,b)).reply.error?.code,'SPACE_CLOSED');
+    assert.equal((await f.rpc(ack,a)).reply.ok,true);assert.equal(f.game.navigationUsage.receipts,0);
+    const legacy=await f.rpc({requestId:'legacy-ok',type:'navigate',payload:{nodeId:f.game.getSnapshot().line[0].id}},undefined,GO_RPC_PATH);
+    assert.ok(legacy.reply.ok);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: closing pinned page never erases receipt or permits new command',async()=>{
+  const f=await fixture();try{
+    const pages=await Promise.all(Array.from({length:8},()=>f.grant()));
+    const a=pages[0];const q=await f.command(a,1,f.game.getSnapshot().line[1].id);
+    const r=await f.rpc(q,a);assert.ok(r.reply.ok);
+    assert.deepEqual(await (await f.close(a)).json(),{ok:true,empty:false});
+    assert.equal((await f.open()).status,409);assert.equal(f.game.navigationUsage.receipts,1);
+    const q2=await f.command(a,2,f.game.getSnapshot().line[2].id);
+    assert.equal((await f.rpc(q2,a)).reply.error?.code,'SPACE_CLOSED');
+    const lookup={requestId:'lookup',type:'navigationReceipt',payload:{...q.payload,commandId:q.requestId}};
+    assert.equal((await f.rpc(lookup,a)).reply.ok,true);
+    assert.equal((await f.rpc({requestId:q.requestId,type:'navigationAck',payload:r.reply.navigationReceipt},a)).reply.ok,true);
+    const newPage=await f.grant();assert.notEqual(newPage.prefix,a.prefix);assert.notEqual(newPage.token,a.token);
+    assert.equal((await f.rpc(lookup,a)).status,403);assert.equal(f.game.navigationUsage.receipts,0);
+    for(const g of pages.slice(1)) assert.equal((await f.close(g)).status,200);
+    assert.equal((await f.close(newPage)).status,200);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: page expiry only seals, never assumes unconfirmed commit processed',async()=>{
+  const game=Game.fromSgf(SGF),engine=mkEngine(),host=createGoRpcHost({game,engine,coach:createGoCoachTools({game,engine})});
+  let now=0;
+  try{
+    const pages=new NavigationPages(host,()=>now);
+    const grants=Array.from({length:8},()=>pages.open()!);
+    const a=grants[0],request={headers:{[TOKEN]:a.token}} as unknown as IncomingMessage;
+    const s=(await host.handle({requestId:'stamp',type:'snapshot'})).payload as {stamp:{bootId:string;docEpoch:number;treeRev:number;rev:number}};
+    const q={requestId:a.prefix+1,type:'navigate',payload:{nodeId:game.getSnapshot().line[1].id,bootId:s.stamp.bootId,docEpoch:s.stamp.docEpoch,expectedRev:s.stamp.rev,expectedTreeRev:s.stamp.treeRev,knownTreeRev:s.stamp.treeRev,fromNode:game.current.id,evalFence:1}};
+    const owner=pages.subject(request)!;assert.ok((await host.navigationCommand(owner,q)).ok);
+    now=a.idleMs+1;const fresh=pages.open();assert.ok(fresh);assert.notEqual(fresh.prefix,a.prefix);
+    assert.equal(game.navigationUsage.receipts,1);assert.equal(pages.subject(request),owner);
+    assert.equal((await host.navigationCommand(owner,{...q,requestId:a.prefix+2})).error?.code,'SPACE_CLOSED');
+  }finally{host.close();await engine.stop();}
+});
+
+test('reliable web: route remount seals old grant and new grant uses new generation',async()=>{
+  const f=await fixture();try{
+    const a=await f.grant();f.remount();const b=await f.grant();assert.notEqual(a.prefix,b.prefix);
+    const q=await f.command(a,1,f.game.getSnapshot().line[1].id);
+    assert.equal((await f.rpc(q,a)).status,403);
+    assert.equal((await f.rpc(await f.command(b,1,f.game.getSnapshot().line[1].id),b)).reply.ok,true);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: rejected stale command cannot advance a replacement document',async()=>{
+  const f=await fixture();try{
+    let replaced=false;
+    const p=await f.client(async(q,send)=>{
+      if(q?.type==='navigate'&&!replaced){replaced=true;assert.ok((await f.host.handle({requestId:'replace',type:'loadSgf',payload:{sgf:'(;GM[1]SZ[19];B[aa])'}})).ok);}
+      return send();
+    });
+    assert.equal(await p.remote.navigateTo(p.remote.getSnapshot().line[2].id),false);
+    assert.equal(f.game.getSnapshot().moveNumber,0);assert.equal(f.game.navigationUsage.receipts,0);
+    await until(()=>p.remote.stamp?.docEpoch===1);
+    assert.equal(await p.remote.navigateTo(p.remote.getSnapshot().line[1].id),true);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: tampered signature is not consumed or acknowledged, later valid lookup recovers',async()=>{
+  const f=await fixture();try{
+    let corrupt=true;
+    const p=await f.client(async(q,send)=>{
+      const res=await send();
+      if(corrupt&&(q?.type==='navigate'||q?.type==='navigationReceipt')){
+        const answer=await res.json() as GoRpcResponse;
+        const receipt=q.type==='navigate'?answer.navigationReceipt:answer.payload as NavigationReceipt;
+        if(receipt){const altered={...receipt,proof:'AAAA'};if(q.type==='navigate')answer.navigationReceipt=altered;else answer.payload=altered;}
+        return new Response(JSON.stringify(answer),{status:res.status});
+      }
+      return res;
+    });
+    const line=p.remote.getSnapshot().line;
+    assert.equal(await p.remote.navigateTo(line[1].id),false);
+    assert.equal(count(p.calls,'navigationAck'),0);assert.equal(f.game.navigationUsage.receipts,1);
+    corrupt=false;assert.equal(await p.remote.navigateTo(line[2].id),false);
+    assert.equal(count(p.calls,'navigate'),1);assert.equal(count(p.calls,'navigationAck'),1);
+    assert.equal(f.game.navigationUsage.receipts,0);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: remount retains sealed capability for lookup and ACK before new page allocation',async()=>{
+  const f=await fixture();try{
+    const a=await f.grant();const q=await f.command(a,1,f.game.getSnapshot().line[1].id);
+    const r=await f.rpc(q,a);assert.ok(r.reply.ok);
+    f.remount();
+    assert.equal((await f.rpc({type:'navigationReceipt',requestId:'read-after-mount',payload:{...q.payload,commandId:q.requestId}},a)).reply.ok,true);
+    assert.equal((await f.rpc({type:'navigationAck',requestId:q.requestId,payload:r.reply.navigationReceipt},a)).reply.ok,true);
+    const b=await f.grant();assert.notEqual(a.prefix,b.prefix);assert.equal(f.game.navigationUsage.receipts,0);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: overlapping pages reject a stale writer without replay',async()=>{
+  const f=await fixture();try{
+    let enter!:()=>void,release!:()=>void;
+    const entered=new Promise<void>(r=>enter=r),gate=new Promise<void>(r=>release=r);
+    let hold=true;
+    const a=await f.client(async(q,send)=>{if(q?.type==='navigate'&&hold){hold=false;enter();await gate;}return send();});
+    const b=await f.client();const line=a.remote.getSnapshot().line;
+    const pending=a.remote.navigateTo(line[1].id);await entered;
+    assert.equal(await b.remote.navigateTo(line[2].id),true);release();
+    assert.equal(await pending,false);assert.equal(f.game.current.id,line[2].id);assert.equal(count(a.calls,'navigate'),1);
+    await until(()=>a.remote.current.id===line[2].id);
+    assert.equal(await a.remote.navigateTo(line[3].id),true);assert.equal(f.game.navigationUsage.receipts,0);
+  }finally{await f.dispose();}
+});
+
+test('reliable web: old host route absent uses compatibility, grant refusal never downgrades',async()=>{
+  const f=await fixture();try{
+    // Simulate an older embedding with no navigation endpoint; no new write was sent yet.
+    const legacy=await f.client(async(q,send)=>q?send():new Response(null,{status:404}));
+    assert.equal(await legacy.remote.navigateTo(legacy.remote.getSnapshot().line[1].id),true);
+    assert.equal(legacy.calls.filter(q=>q.type==='navigate').every(q=>!q.requestId.startsWith('@nav/')),true);
+    const rejected=await f.client(async(q,send)=>q?send():new Response(null,{status:403}));
+    assert.equal(await rejected.remote.navigateTo(rejected.remote.getSnapshot().line[2].id),false);
+    assert.equal(count(rejected.calls,'navigate'),0);
+  }finally{await f.dispose();}
+});

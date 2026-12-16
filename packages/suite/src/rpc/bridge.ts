@@ -12,6 +12,7 @@ import { appendFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createNodeHttpHandler } from '@gosoul/dsh-adapter';
 import type { GoRpcHost } from './host';
+import { navigationPages, existingNavigationPages, NAVIGATION_OPEN_HEADER } from './navigation-pages';
 
 interface WebServerLike {
   register(route: {
@@ -28,6 +29,7 @@ interface ConnectionLike {
 export const GO_RPC_PATH = '/api/go-katago/rpc';
 export const GO_DIAG_PATH = '/api/go-katago/diag';
 export const GO_SOUL_RPC_PATH = '/api/gosoul/rpc';
+export const GO_NAVIGATION_PATH = '/api/gosoul/navigation';
 const DIAG_LOG = process.env.DSH_GO_BOOT_LOG ?? join(homedir(), '.dsh-gosoul-boot.log');
 
 function sameOriginOk(req: IncomingMessage): boolean {
@@ -47,6 +49,18 @@ function sameOriginOk(req: IncomingMessage): boolean {
   } catch { return false; }
 }
 
+// The new capability route is narrower than the legacy compatibility route:
+// require an actual loopback peer and an explicit matching browser Origin.
+function navigationOriginOk(req: IncomingMessage): boolean {
+  const peer = req.socket.remoteAddress;
+  const origin = req.headers.origin;
+  if (!peer || !/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(peer) ||
+      typeof origin !== 'string' || !req.headers.host || !sameOriginOk(req)) return false;
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin') return false;
+  try { const u = new URL(origin); return ['http:', 'https:'].includes(u.protocol) && u.origin === origin; } catch { return false; }
+}
+
 function findService<T>(ctx: unknown, name: string): T | undefined {
   const c = ctx as { get?: (key: string) => unknown } & Record<string, unknown>;
   try { const found = c.get?.(name); if (found) return found as T; } catch { /* 服务未注入，继续找属性 */ }
@@ -61,7 +75,9 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
   if (!webServer || typeof webServer.register !== 'function') return undefined;
   const connection = findService<ConnectionLike>(ctx, 'connection');
   const handler = createNodeHttpHandler(host, { path: GO_RPC_PATH, pollTimeoutMs: 20_000 });
-  const soulHandler = createNodeHttpHandler(host, { path: GO_SOUL_RPC_PATH, pollTimeoutMs: 20_000 });
+  let pages = existingNavigationPages(host);
+  const soulHandler = createNodeHttpHandler(host, { path: GO_SOUL_RPC_PATH, pollTimeoutMs: 20_000,
+    navigationSubject: req => navigationOriginOk(req) ? pages?.subject(req) : undefined });
 
   const rejectOrStatus = (req: IncomingMessage): number => {
     if (connection && typeof connection.requestRejection === 'function') {
@@ -105,6 +121,24 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
       });
     },
   });
+  const unmountNavigation = webServer.register({
+    kind: 'exact', path: GO_NAVIGATION_PATH,
+    handler: (req, res) => {
+      const status = rejectOrStatus(req);
+      if (status !== 0) { send(res, status, { ok: false, error: '无权访问' }); return; }
+      if (!navigationOriginOk(req)) { send(res, 403, { ok: false, error: '导航需要本机同源页面' }); return; }
+      if (req.method === 'POST' && req.headers[NAVIGATION_OPEN_HEADER] === '1') {
+        try {
+          pages ??= navigationPages(host);
+          const grant = pages.open();
+          send(res, grant ? 200 : 409, grant ?? { ok: false, error: '导航页面容量已满，未确认记录不会自动清除' });
+        } catch { send(res, 503, { ok: false, error: '可靠导航暂不可用' }); }
+      } else if (req.method === 'DELETE') {
+        const empty = pages?.close(req);
+        send(res, empty === undefined ? 404 : 200, { ok: empty !== undefined, empty });
+      } else send(res, 400, { ok: false, error: '无效导航页面请求' });
+    },
+  });
   const unmountSoul = webServer.register({
     kind: 'exact',
     path: GO_SOUL_RPC_PATH,
@@ -127,5 +161,5 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
       if (!handled) send(res, 404, { ok: false, error: '没有这条 RPC 路径' });
     },
   });
-  return () => { diag(); unmountSoul(); unmount(); };
+  return () => { pages?.sealAll(); unmountNavigation(); diag(); unmountSoul(); unmount(); };
 }
