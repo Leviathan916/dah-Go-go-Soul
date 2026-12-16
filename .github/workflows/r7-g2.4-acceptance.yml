@@ -1153,18 +1153,21 @@ jobs:
                     let navJson = {}; try { navJson = JSON.parse(navText); } catch {}
                     const receipt = navJson.navigationReceipt || navJson.payload?.navigationReceipt;
                     if (!(navRes.status === 200 && navJson.ok && receipt)) { rel.push({ ok: false, phase: 'navigate', status: navRes.status, code: navJson?.error?.code || null }); continue; }
+                    const afterNav = await rpc('sync', {});
+                    const committed = afterNav.snapshot?.currentId === target;
                     const tAck = performance.now();
                     const ackRes = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation': grant.token }, body: JSON.stringify({ requestId: q.requestId, type: 'navigationAck', payload: receipt }) });
                     const ackJson = await ackRes.json().catch(() => ({})); const ackMs = performance.now() - tAck;
                     const tClose = performance.now();
                     const closeRes = await fetch(BASE + '/api/gosoul/navigation', { method: 'DELETE', headers: { origin: BASE, ...(cookie ? { cookie } : {}), 'x-gosoul-navigation': grant.token } });
                     const closeJson = await closeRes.json().catch(() => ({})); const closeMs = performance.now() - tClose;
-                    rel.push({ ok: !!(navJson.ok && ackJson.ok), grantMs: openMs, navigateMs: navMs, ackMs, closeMs, receipt: !!receipt, retired: closeJson.empty === true, navigateBytes: Buffer.byteLength(navText), ackBytes: Buffer.byteLength(JSON.stringify(ackJson)) });
+                    rel.push({ ok: !!(navJson.ok && ackJson.ok && committed && closeRes.status === 200 && closeJson.empty === true), committed, target, grantMs: openMs, navigateMs: navMs, ackMs, ackStatus: ackRes.status, ackOk: !!ackJson.ok, closeMs, closeStatus: closeRes.status, receipt: !!receipt, retired: closeJson.empty === true, navigateBytes: Buffer.byteLength(navText), ackBytes: Buffer.byteLength(JSON.stringify(ackJson)) });
                   } catch (e) { rel.push({ ok: false, error: String(e.message || e) }); }
                 }
                 perf.reliable = { protocol: 'R6.4 only (grant/navigate/ACK/DELETE); absolute, no baseline', samples: rel };
                 results.reliableNav = perf.reliable;
-                check('reliable.nav_protocol_separate', rel.some(x => x.ok === true), JSON.stringify(rel.map(x => ({ ok: x.ok, phase: x.phase || null, error: x.error || null }))));
+                const allReliable = rel.length === 3 && rel.every(x => x.ok === true && x.receipt === true && x.committed === true && x.retired === true);
+                check('reliable.nav_protocol_separate', allReliable, JSON.stringify(rel.map(x => ({ ok: x.ok, committed: x.committed || null, receipt: x.receipt || null, retired: x.retired || null, phase: x.phase || null, error: x.error || null }))));
               }
               results.metrics = { perf };
               fs.writeFileSync(`${OUT}/${MODE}-perf-results.json`, JSON.stringify({ mode: MODE, startedAt: results.startedAt, perf }, null, 2));
@@ -1563,18 +1566,56 @@ jobs:
           tar -xzf "$WORK/recovery/deps.tgz" --strip-components=2 -C "$WORK/cand"
           tar -xzf "$WORK/recovery/deps.tgz" --strip-components=2 -C "$WORK/base"
           (cd "$WORK/cand" && npm run build:bundles > "$OUT/candidate-build.log" 2>&1)
-          set +e
           (cd "$WORK/cand" && npm run typecheck > "$OUT/candidate-typecheck.log" 2>&1); echo "typecheck_exit=$?" >> "$OUT/candidate-typecheck.log"
-          (cd "$WORK/cand" && npm test > "$OUT/candidate-npm-test.log" 2>&1); echo "npm_test_exit=$?" >> "$OUT/candidate-npm-test.log"
-          (cd "$WORK/cand" && node --import tsx --test packages/board-ui/test/remote-game.test.ts packages/suite/test/reliable-navigation-web.test.ts packages/board-ui/test/client-reliable-navigation.test.ts > "$OUT/targeted-tests.log" 2>&1); echo "targeted_exit=$?" >> "$OUT/targeted-tests.log"
+          set +e
+          (cd "$WORK/cand" && npm test > "$OUT/candidate-npm-test.log" 2>&1); tc=$?
+          echo "npm_test_exit=$tc" >> "$OUT/candidate-npm-test.log"
+          (cd "$WORK/cand" && node --import tsx --test packages/board-ui/test/remote-game.test.ts packages/suite/test/reliable-navigation-web.test.ts packages/board-ui/test/client-reliable-navigation.test.ts > "$OUT/targeted-tests.log" 2>&1); tc2=$?
+          echo "targeted_exit=$tc2" >> "$OUT/targeted-tests.log"
+          set -e
+          test "$tc" -eq 0
+          test "$tc2" -eq 0
+          (cd "$WORK/base" && npm run build:bundles > "$OUT/base-build.log" 2>&1)
+          (cd "$WORK/base" && node scripts/build-bundle.mjs > "$OUT/base-build-bundle.log" 2>&1)
+          for f in "$WORK/base/plugin-host/index.js" "$WORK/base/plugin-ui/index.js" "$WORK/base/plugin-ui/client.js" "$WORK/base/plugin-bundle/index.js" "$WORK/base/plugin-bundle/client.js"; do test -s "$f"; done
+          for f in "$WORK/cand/plugin-host/index.js" "$WORK/cand/plugin-ui/index.js" "$WORK/cand/plugin-ui/client.js"; do test -s "$f"; done
           (cd "$WORK/cand/plugin-host" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-host.log" 2>&1)
           (cd "$WORK/cand/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-ui.log" 2>&1)
-          (cd "$WORK/base" && npm run build:bundles > "$OUT/base-build.log" 2>&1)
           (cd "$WORK/base/plugin-bundle" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-host.log" 2>&1)
           (cd "$WORK/base/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-ui.log" 2>&1)
-          set -e
           test -f "$WORK/packs-cand/dsh-gosoul-0.6.0.tgz"; test -f "$WORK/packs-cand/dsh-gosoul-ui-0.6.0.tgz"
           test -f "$WORK/packs-base/dsh-gosoul-0.6.0.tgz"; test -f "$WORK/packs-base/dsh-gosoul-ui-0.6.0.tgz"
+          check_tgz() {
+            tgz="$1"
+            tmp=$(mktemp -d)
+            tar -xzf "$tgz" -C "$tmp"
+            PKG_DIR="$tmp/package" node - <<'NODE'
+            const fs = require('fs');
+            const path = require('path');
+            const dir = process.env.PKG_DIR;
+            const p = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+            const refs = [];
+            const add = (v) => { if (typeof v === 'string' && v.startsWith('./')) refs.push(v.slice(2)); };
+            if (p.main) add(p.main);
+            if (typeof p.module === 'string') add(p.module);
+            const walk = (v) => { if (typeof v === 'string') add(v); else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x); };
+            walk(p.exports);
+            if (p.dsh?.bundle?.patch) add(p.dsh.bundle.patch);
+            if (p.dsh?.client?.entry) add(p.dsh.client.entry);
+            if (refs.length === 0) throw new Error('no manifest entry');
+            for (const rel of [...new Set(refs)]) {
+              const f = path.join(dir, rel);
+              if (!fs.existsSync(f) || fs.statSync(f).size <= 0) throw new Error('missing/empty manifest entry: ' + rel);
+            }
+          NODE
+            rc=$?
+            rm -rf "$tmp"
+            return "$rc"
+          }
+          check_tgz "$WORK/packs-cand/dsh-gosoul-0.6.0.tgz"
+          check_tgz "$WORK/packs-cand/dsh-gosoul-ui-0.6.0.tgz"
+          check_tgz "$WORK/packs-base/dsh-gosoul-0.6.0.tgz"
+          check_tgz "$WORK/packs-base/dsh-gosoul-ui-0.6.0.tgz"
           echo "BUILD_AND_SOURCE_TESTS_DONE"
       - name: Isolated restore, real GoSoul baseline acceptance
         env:
