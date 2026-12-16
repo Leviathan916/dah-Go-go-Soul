@@ -889,8 +889,15 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必须是字符串');
     try {
+      // The exported SGF may already be stale when librarySave arrives.
+      // Only a successful write of the same document and revision is clean.
+      const docEpoch = this.docEpoch;
+      const rev = this.game.version;
+      const matchesCurrent = payload.sgf === this.game.toSgf();
       const entry = await this.library.save(payload);
-      this.savedRev = this.game.version;
+      if (matchesCurrent && docEpoch === this.docEpoch && rev === this.game.version) {
+        this.savedRev = rev;
+      }
       return ok(requestId, entry);
     }
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
