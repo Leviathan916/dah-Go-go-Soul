@@ -25,6 +25,11 @@
 - `THIRD_PARTY_NOTICES.md` 文件名引用已统一。
 - 未移动原 `v0.7.0-rc.1` 本地冻结标签；最终发布标签归属待需求所有者确认。
 
+## 宿主要求
+
+- 根组合包、`dsh-gosoul`、`dsh-gosoul-ui` 与 `plugin-bundle` 均声明 `engines.dsh` 与 `dsh.engines.dsh`：`>=0.2.2-rc.5 <0.3.0`。
+- 当前已验收宿主为 DeepSeek Harness `0.2.2-rc.5`；低于该版本或 `0.3.0` 及以上将被宿主安装/启动兼容性检查拒绝，需另行验证。
+
 ## 验证摘要
 
 - Typecheck、474 项全量测试、58 项定向回归通过（主开发环境）。

@@ -13,6 +13,9 @@
       "platform": "web",
       "immediately": true,
       "inject": []
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.3.0"
     }
   },
   "files": [
@@ -31,5 +34,9 @@
     "type": "git",
     "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
-  "homepage": "https://github.com/Leviathan916/dah-Go-go-soul"
+  "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  }
 }

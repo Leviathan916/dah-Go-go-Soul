@@ -23,6 +23,11 @@
 - 修正 INSTALL.md 的 packages/ 路径与 THIRD_PARTY_NOTICES.md 文件名引用。
 - 旧 v0.7.0-rc.1 标签与提交保留；最终发布标签待确认。
 
+### Host requirements
+
+- 声明 `engines.dsh` / `dsh.engines.dsh`：`>=0.2.2-rc.5 <0.3.0`（根组合包、host、UI、bundle）。
+- 当前验收宿主：DSH 0.2.2-rc.5。
+
 ### Verification
 
 - Typecheck、474 项全量测试、58 项定向回归。

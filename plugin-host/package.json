@@ -8,6 +8,9 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.3.0"
     }
   },
   "files": [
@@ -38,5 +41,9 @@
     "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
   "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  }
 }
