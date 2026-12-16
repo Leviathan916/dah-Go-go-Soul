@@ -21,7 +21,7 @@
 | `packages/deploy/src/records.ts` | 安装/环境/校验报告与 engine-config |
 | `packages/deploy/src/registry.ts` | `~/.gosoul/engines.json` |
 | `packages/deploy/src/cli.ts` | `detect / manifest-* / install / status / verify / selftest / list / uninstall / profile-config` |
-| `packages/deploy/templates/gtp.cfg` | 基于 KataGo 官方 gtp_example.cfg（MPL-2.0） |
+| `packages/deploy/templates/gtp.cfg` | 基于 KataGo 官方 gtp_example.cfg（MIT） |
 | `packages/deploy/test/deploy.test.ts` | 9 条部署测试 |
 | `manifests/` | Manifest 规范与不可直接使用的模板 |
 | `scripts/install-katago-local.sh` | 本机一键安装（local 资源） |

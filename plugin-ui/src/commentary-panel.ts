@@ -10,9 +10,14 @@ export interface CommentaryPanelProps {
   lastNodeId?: string;
   currentTurn: number;
   currentRevision: number;
+  analysisKey?: string;
+  explanationContext?: string;
   docEpoch?: number;
+  bootId?: string;
   report: {
     report: ReviewUiReportPayload['report'];
+    targetNodeId?: string;
+    analysisKey?: string;
   } | null;
   onCall: (type: string, payload?: unknown) => Promise<unknown>;
   onJumpToTurn: (turn: number) => void;
@@ -29,14 +34,56 @@ interface ExplainResult {
 
 interface GameResult {
   moves: ExplainResult[];
+  /** 结果产生时的 analysisRevision；与当前不一致时显示「基于旧分析」提示。 */
+  revision?: number;
+  evidence?: string;
+  evaluatedCount?: number;
+  totalCount?: number;
 }
 
 // 模块级：面板因切 Tab 卸载时，整盘任务继续跑，切回来直接复用结果。
 const gameTaskStore = new TaskStore<GameResult>();
+// Automatic report acquisition and explanation are distinct single-flight operations.
+// Explicit and automatic reports converge on the same content key, even while running.
+type Report = ReviewUiReportPayload['report'];
+const reports = new TaskStore<{ report: Report; evidence?: string }>();
+const keys = new WeakMap<object, string>();
+// Canonical JSON itself is collision-free for the immutable JSON RPC domain.
+export function canonicalReport(report: Report): string {
+  const hit = keys.get(report);
+  if (hit !== undefined) return hit;
+  // Keep the serializer on the native fast path. Do not allocate an
+  // intermediate [key, value] pair or run a JSON replacer per primitive.
+  const normalize = (value: unknown): unknown => {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(normalize);
+    const result: Record<string, unknown> = Object.hasOwn(value, '__proto__') ? Object.create(null) : {};
+    for (const name of Object.keys(value).sort()) {
+      if (name !== 'evaluatedAt' && name !== 'analyzedAt')
+        result[name] = normalize((value as Record<string, unknown>)[name]);
+    }
+    return result;
+  };
+  const key = JSON.stringify(normalize(report));
+  keys.set(report, key);
+  return key;
+}
+const explanationKey = (scope: string, report: Report) => scope + ':' + canonicalReport(report);
 
 const fmt = (n: number, d = 1): string => Number(n).toFixed(d).replace(/\.0$/, '');
 
 export function CommentaryPanel(props: CommentaryPanelProps) {
+  const { React, report } = props;
+  const target = report?.targetNodeId ?? props.lastNodeId ?? props.currentNodeId;
+  const scope = JSON.stringify([props.bootId, props.docEpoch, target, props.explanationContext]);
+  const prepared = React.useSyncExternalStore(reports.subscribe, () => reports.getState(scope));
+  const content = report?.report ?? prepared.result?.report;
+  const gameKey = React.useMemo(() => content ? explanationKey(scope, content) : scope, [scope, content]);
+  // Reset panel-local results when the actual document or report changes.
+  return props.h(CommentaryBody, { ...props, scope, gameKey, key: gameKey });
+}
+
+function CommentaryBody(props: CommentaryPanelProps & { scope: string; gameKey: string }) {
   const { React, h, report, onCall, onJumpToTurn } = props;
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -49,12 +96,8 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
   const [gameNote, setGameNote] = React.useState('');
   const [depth, setDepth] = React.useState<CommentaryDepth>('amateur_dan');
   const seq = React.useRef(0);
-  const gameKey = `${props.docEpoch ?? 0}:${props.currentNodeId}:${props.currentRevision}:${report ? 'report' : 'auto'}`;
-  const [gameTask, setGameTask] = React.useState(() => gameTaskStore.getState(gameKey));
-  React.useEffect(() => {
-    setGameTask(gameTaskStore.getState(gameKey));
-    return gameTaskStore.subscribe(() => setGameTask(gameTaskStore.getState(gameKey)));
-  }, [gameKey]);
+  const { gameKey, scope } = props;
+  const gameTask = React.useSyncExternalStore(gameTaskStore.subscribe, () => gameTaskStore.getState(gameKey));
   React.useEffect(() => {
     if (gameTask.status === 'running') {
       setLoading(true);
@@ -62,6 +105,12 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
       setTitle('分析全局问题手 · 任务进行中…');
     } else if (gameTask.status === 'success' && gameTask.result) {
       setGame(gameTask.result);
+      const { moves, totalCount = 0, evaluatedCount = 0 } = gameTask.result;
+      if (!moves.length) {
+        setGameNote(totalCount > 0 && evaluatedCount < Math.max(2, Math.floor(totalCount * 0.5))
+          ? `当前仅 ${evaluatedCount}/${totalCount} 手具备有效评估，请先前往「复盘报告」执行「全盘扫描并生成」。`
+          : '本局未发现明显问题手（恶手 / 俗手 / 疑问手）。');
+      }
       setTitle(`分析全局问题手 · ${gameTask.result.moves.length} 手`);
       setLoading(false);
     } else if (gameTask.status === 'error' && gameTask.error) {
@@ -99,21 +148,41 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
     setGameNote('');
     setTitle('分析全局问题手 · 正在准备复盘报告…');
     try {
-      let evaluatedCount = 0;
-      let totalCount = 0;
-      const state = await gameTaskStore.start(gameKey, async () => {
-        const targetNodeId = props.lastNodeId ?? props.currentNodeId;
-        const reportPayload = report ?? await onCall('reviewReport', { targetNodeId }) as { report?: ReviewUiReportPayload['report'] };
-        const targetReport = report?.report ?? reportPayload?.report;
-        if (!targetReport) throw new Error('没有生成可用的复盘报告');
-        evaluatedCount = targetReport.byPhase.all.black.validMoves + targetReport.byPhase.all.white.validMoves;
-        totalCount = targetReport.provenance.totalMoves;
-        return await onCall('commentaryExplainGame', {
-          report: targetReport,
+      let targetReport = report?.report;
+      const previous = reports.getState(scope);
+      const evidence = props.analysisKey;
+      const stale = (game && (game.revision !== props.currentRevision || game.evidence !== evidence)) ||
+        (report?.analysisKey !== undefined && report.analysisKey !== evidence);
+      if (!targetReport || stale) {
+        const prepared = await reports.start(scope, async () => {
+          const targetNodeId = report?.targetNodeId ?? props.lastNodeId ?? props.currentNodeId;
+          const payload = await onCall('reviewReport', { targetNodeId }) as CommentaryPanelProps['report'];
+          if (!payload?.report) throw new Error('没有生成可用的复盘报告');
+          if (payload.analysisKey !== undefined && payload.analysisKey !== evidence) throw Error('评估已更新，请刷新后重试');
+          return { report: payload.report, evidence };
+        }, { force: previous.status !== 'running' && (!!stale || previous.result?.evidence !== evidence) });
+        if (prepared.status === 'cancelled' || seq.current !== n) return;
+        if (prepared.status !== 'success' || !prepared.result) throw new Error(prepared.error?.message ?? '复盘报告不可用');
+        if (prepared.result.evidence !== evidence) throw Error('评估已更新，请重试');
+        targetReport = prepared.result.report;
+      }
+      const source = targetReport;
+      const target = report?.targetNodeId ?? props.lastNodeId ?? props.currentNodeId;
+      const taskKey = explanationKey(scope, source);
+      const prior = gameTaskStore.getState(taskKey);
+      const refresh = prior.status === 'success' && (prior.result?.revision !== props.currentRevision ||
+        prior.result?.evidence !== evidence);
+      const state = await gameTaskStore.start(taskKey, async () => {
+        const evaluatedCount = source.byPhase.all.black.validMoves + source.byPhase.all.white.validMoves;
+        const totalCount = source.provenance.totalMoves;
+        const result = await onCall('commentaryExplainGame', {
+          report: source,
           ...(props.docEpoch !== undefined ? { docEpoch: props.docEpoch } : {}),
-          maxKeyMoves: 8,
+          maxKeyMoves: 8, analysisKey: evidence, targetNodeId: target,
+          bootId: props.bootId,
         }) as GameResult;
-      });
+        return { ...result, revision: props.currentRevision, evidence, evaluatedCount, totalCount };
+      }, { force: refresh });
       if (!finish(n)) return;
       if (state.status === 'success' && state.result) {
         setGame(state.result);
@@ -121,11 +190,6 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
         setPvMode('actual');
         props.onPreviewPv?.(null);
         setTitle(`分析全局问题手 · ${state.result.moves.length} 手`);
-        if (state.result.moves.length === 0) {
-          setGameNote(totalCount > 0 && evaluatedCount < Math.max(2, Math.floor(totalCount * 0.5))
-            ? `当前仅 ${evaluatedCount}/${totalCount} 手具备有效评估，请先前往「复盘报告」执行「全盘扫描并生成」。`
-            : '本局未发现明显问题手（恶手 / 俗手 / 疑问手）。');
-        }
       } else if (state.status === 'error') {
         setError(state.error?.message ?? '分析全局问题手失败');
       }
@@ -135,7 +199,7 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
     }
   };
 
-  const cancel = (): void => { seq.current++; gameTaskStore.cancel(gameKey); setLoading(false); setError('已取消当前等待'); };
+  const cancel = (): void => { seq.current++; if (!report) reports.cancel(scope); gameTaskStore.cancel(gameKey); setLoading(false); setError('已取消当前等待'); };
 
   const ask = async (): Promise<void> => {
     if (!single || !question.trim()) return;
@@ -255,6 +319,9 @@ export function CommentaryPanel(props: CommentaryPanelProps) {
         h('option', { value: 'advanced' }, '高水平棋理')),
       h('span', { style: { fontSize: 10, opacity: 0.55 } }, '异步 · 不阻塞分析')),
     title ? h('div', { style: { fontSize: 12, color: THEME_TOKENS.accent, fontWeight: 600 } }, title) : null,
+    game && (game.evidence !== props.analysisKey || game.revision !== props.currentRevision)
+      ? h('div', { style: { fontSize: 11, color: '#fde68a', opacity: 0.85 } }, `基于旧分析（评估证据已更新），结果仅供参考`)
+      : null,
     loading && props.progress ? h('div', { style: { fontSize: 11, opacity: 0.75 } }, props.progress) : null,
     error ? h('div', { style: { fontSize: 12, color: error.startsWith('已') ? '#86efac' : '#fca5a5' } }, error) : null,
     game && game.moves.length > 0 ? h('div', { style: { ...glassCard, padding: 8 } },

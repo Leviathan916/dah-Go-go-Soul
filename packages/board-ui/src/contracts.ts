@@ -34,6 +34,8 @@ export interface EngineStatusView {
   version?: string;
   recentLogs?: EngineLogView[];
   autoAnalyze?: boolean;
+  autoVersion?: number;
+  explanationGeneration?: number;
   live?: LiveOptionsView;
 }
 

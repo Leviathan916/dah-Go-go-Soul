@@ -27,6 +27,7 @@ export interface TreeNodeView {
 }
 
 export interface LineEntry {
+  evaluationRev?: number;
   id: string;
   move: Move | null;
   moveNumber: number;
@@ -76,6 +77,22 @@ export type BranchOutcome =
 
 const sameMove = (a: Move | null, b: Move): boolean => !!a && a.color === b.color && samePoint(a.point, b.point);
 
+interface NavigationRecord {
+  readonly fence?: number;
+  readonly before?: number;
+  readonly proof?: string;
+  readonly requestId: string;
+  readonly binding: string;
+  readonly bootId: string;
+  readonly docEpoch: number;
+  readonly treeRev: number;
+  readonly nodeId: string;
+  readonly rev: number;
+  readonly ok: true;
+  readonly status: 'COMMITTED';
+}
+type Notice = { serial: number; waiting: Set<() => void>; delivering: boolean };
+
 export class Game {
   /** 每手 KataGo 评估缓存（引擎无关的 Evaluation） */
   readonly evalCache = new EvalCache();
@@ -86,16 +103,26 @@ export class Game {
   /** 导入时 SGF 自带的棋局信息（贴目/规则），供 UI 对比“棋谱原始值 vs 当前生效值” */
   private _sourceInfo: GameInfo;
   private _root: GameNode;
-  private _current: GameNode;
+  // Only navigation uses the atomic publication path. Other edits retain their
+  // existing current/version updates. Both read the same private root.
+  #cursor: { current: GameNode; version: number; fence: number; serial: number };
+  private get _current(): GameNode { return this.#cursor.current; }
+  private set _current(node: GameNode) { this.#cursor.current = node; }
+  private get _version(): number { return this.#cursor.version; }
+  private set _version(version: number) { this.#cursor.version = version; }
+  #records = new Map<string, { serial: number; receipt: NavigationRecord }>();
+  #notices = new Map<string, Notice>();
   private nodes = new Map<string, GameNode>();
   private positions = new Map<string, Position>();
   private idCounter: number;
-  private _version = 0;
+
   /** 分析配置版本：只在会影响分析结果的编辑后递增；普通导航与缓存更新不变 */
   private _analysisRevision = 0;
   private structureVersion = 0;
   private listeners = new Set<() => void>();
   private snap: GameSnapshot | null = null;
+  private snapPosition?: Position;
+  private snapStructure = -1;
   private treeView: { v: number; view: TreeNodeView } | null = null;
 
   private constructor(parsed: ParsedGame, options: SgfLoadOptions = {}) {
@@ -103,12 +130,12 @@ export class Game {
     this._info = parsed.info;
     this._sourceInfo = { ...parsed.info, extra: { ...parsed.info.extra } };
     this._root = parsed.root;
-    this._current = parsed.root;
+    this.#cursor = { current: parsed.root, version: 0, fence: 0, serial: 0 };
     this.idCounter = parsed.nextId;
     this.warnings = parsed.warnings;
     const stack = [parsed.root];
     while (stack.length) { const n = stack.pop()!; this.nodes.set(n.id, n); stack.push(...n.children); }
-    this.evalCache.subscribe(() => this.bump(false));
+    this.evalCache.subscribe((edit, put) => { if (!edit) this.bump(false, put); });
     this._invalidMoves = invalidMoves;
     if (invalidMoves.length) {
       this.warnings.push(...invalidMoves.map((m) => `第 ${m.moveNumber} 手 ${m.color} 非法（${m.message}），该分支不可信`));
@@ -149,9 +176,7 @@ export class Game {
     while (stack.length) { const n = stack.pop()!; this.nodes.set(n.id, n); stack.push(...n.children); }
     this.positions.clear();
     this.treeView = null;
-    this.evalCache.clear();
-    this._analysisRevision++;
-    this.bump(true);
+    this.commitEdit();
   }
 
   /* ───────── 订阅 ───────── */
@@ -159,8 +184,19 @@ export class Game {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   }
-  private bump(structural: boolean): void {
+  private commitEdit(removed?: string[]): void {
+    this.evalCache.invalidateForEdit(removed, () => {
+      this._analysisRevision++;
+      this.bump(true);
+    });
+  }
+
+  // Every mutation except a successful evaluation put closes the preceding interval.
+  get navigationFence(): number { return this.#cursor.fence; }
+
+  private bump(structural: boolean, put = false): void {
     this._version++;
+    if (!put) this.#cursor.fence = this._version;
     if (structural) this.structureVersion++;
     for (const l of [...this.listeners]) l();
   }
@@ -171,6 +207,8 @@ export class Game {
   get sourceInfo(): GameInfo { return { ...this._sourceInfo, extra: { ...this._sourceInfo.extra } }; }
   get root(): GameNode { return this._root; }
   get current(): GameNode { return this._current; }
+  /** Generation of the immutable tree view, local to this Game. */
+  get treeRevision(): number { return this.structureVersion; }
   get version(): number { return this._version; }
   /** 分析配置版本（整改手册任务 2）：用于丢弃过期分析结果 */
   get analysisRevision(): number { return this._analysisRevision; }
@@ -242,6 +280,77 @@ export class Game {
   moveNumberOf(node: GameNode): number { return this.positionAt(node).moveNumber; }
 
   /* ───────── 导航 ───────── */
+  navigationReceipt(key: string): NavigationRecord | undefined {
+    const entry = this.#records.get(key);
+    return entry && entry.serial <= this.#cursor.serial ? entry.receipt : undefined;
+  }
+
+  navigationPending(key: string) { return this.#notices.has(key); }
+
+  // A pending notification pins its record even after consumer confirmation.
+  retireNavigation(key: string, binding: string) {
+    if (this.navigationPending(key) || this.navigationReceipt(key)?.binding !== binding) return false;
+    return this.#records.delete(key);
+  }
+
+  get navigationUsage() {
+    return { receipts: this.#records.size, pending: this.#notices.size };
+  }
+
+  // Prepare immutable values and listener intent without changing the game.
+  private prepareNavigation(key: string, command: Omit<NavigationRecord, 'rev' | 'ok' | 'status' | 'treeRev'>) {
+    const current = this.nodes.get(command.nodeId);
+    if (!current || this.#records.has(key)) throw Error('Invalid navigation');
+    const changed = current !== this._current;
+    const version = this._version + Number(changed);
+    const serial = this.#cursor.serial + 1;
+    const receipt: NavigationRecord = Object.freeze({ ...command, treeRev: this.structureVersion,
+      rev: version, ok: true, status: 'COMMITTED' });
+    const waiting = new Set(changed ? this.listeners : []);
+    return { cursor: { current, version, serial, fence: changed ? version : this.#cursor.fence }, entry: { serial, receipt },
+      notice: { serial, waiting, delivering: false } };
+  }
+
+  commitNavigation(key: string, command: Omit<NavigationRecord, 'rev' | 'ok' | 'status' | 'treeRev'>,
+    limits: { receipts: number; pending: number }): NavigationRecord | undefined {
+    if (this.#records.size >= limits.receipts || this.#notices.size >= limits.pending) return;
+    const { cursor, entry, notice } = this.prepareNavigation(key, command);
+    // Stage serial-gated slots before publishing. No user code between staging
+    // and publication. Allocation failure leaves neither a visible nor a reserved slot.
+    try {
+      this.#records.set(key, entry);
+      if (notice.waiting.size) this.#notices.set(key, notice);
+    } catch (error) {
+      this.#records.delete(key);
+      this.#notices.delete(key);
+      throw error;
+    }
+    this.#cursor = cursor; // Linearization point for node, version, receipt and notice.
+    this.deliverNavigation(key);
+    return entry.receipt;
+  }
+
+  // Game subscriptions invalidate the view, not replay old moves. Only retry
+  // failed invalidations. Never restore the cursor captured by an old command.
+  private deliverNavigation(key: string): void {
+    const intent = this.#notices.get(key);
+    if (!intent || intent.serial > this.#cursor.serial || intent.delivering) return;
+    intent.delivering = true;
+    try {
+      for (const listener of intent.waiting) {
+        try {
+          if (this.listeners.has(listener)) listener();
+          intent.waiting.delete(listener);
+        } catch { /* retain this listener for an explicit retry */ }
+      }
+      if (!intent.waiting.size) this.#notices.delete(key);
+    } finally { intent.delivering = false; }
+  }
+
+  retryNavigationNotifications(): void {
+    for (const key of [...this.#notices.keys()]) this.deliverNavigation(key);
+  }
+
   selectNode(id: string): boolean {
     const n = this.nodes.get(id);
     if (!n) return false;
@@ -346,9 +455,8 @@ export class Game {
     const removedIds = new Set(removed.map((x) => x.id));
     if (removedIds.has(this._current.id)) this._current = n.parent;
     n.parent.children = n.parent.children.filter((c) => c !== n);
-    for (const x of removed) { this.nodes.delete(x.id); this.positions.delete(x.id); this.evalCache.delete(x.id); }
-    this._analysisRevision++;
-    this.bump(true);
+    for (const x of removed) { this.nodes.delete(x.id); this.positions.delete(x.id); }
+    this.commitEdit([...removedIds]);
     return true;
   }
 
@@ -381,9 +489,7 @@ export class Game {
     if (!n) return;
     n.setup = setup;
     this.positions.clear();
-    this.evalCache.clear();
-    this._analysisRevision++;
-    this.bump(true);
+    this.commitEdit();
   }
   /** 修改贴目/规则/棋手信息。贴目或规则变化会清空评估缓存（旧评估已不适用）。 */
   setInfo(patch: Partial<Omit<GameInfo, 'size'>>): void {
@@ -404,11 +510,8 @@ export class Game {
       nextInfo.ruleResolution = nextResolution;
     }
     this._info = nextInfo;
-    if (rulesChanged) {
-      this.evalCache.clear();
-      this._analysisRevision++;
-    }
-    this.bump(true);
+    if (rulesChanged) this.commitEdit();
+    else this.bump(true);
   }
 
   toSgf(): string { return treeToSgf(this._root, this._info); }
@@ -444,8 +547,11 @@ export class Game {
   getSnapshot(): GameSnapshot {
     if (this.snap && this.snap.version === this._version) return this.snap;
     const pos = this.positionAt(this._current);
-    const moveOrder: number[][] = [];
-    for (let y = 0; y < pos.h; y++) {
+    // Share immutable projections only within a single structural generation.
+    const previous = this.snapStructure === this.structureVersion ? this.snap : null;
+    const samePosition = previous && pos === this.snapPosition ? previous : null;
+    const moveOrder: number[][] = samePosition?.moveOrder ?? [];
+    if (!samePosition) for (let y = 0; y < pos.h; y++) {
       const row: number[] = [];
       for (let x = 0; x < pos.w; x++) row.push(pos.order[y * pos.w + x]!);
       moveOrder.push(row);
@@ -455,7 +561,7 @@ export class Game {
       version: this._version,
       info: this._info,
       size: this._info.size,
-      board: positionGrid(pos),
+      board: samePosition?.board ?? positionGrid(pos),
       moveOrder,
       lastMove: pos.last,
       moveNumber: pos.moveNumber,
@@ -464,11 +570,18 @@ export class Game {
       koPoint,
       currentId: this._current.id,
       path: this.pathTo(this._current).map((n) => n.id),
-      line: this.lineThrough().map((n) => ({
-        id: n.id, move: n.move, moveNumber: this.moveNumberOf(n), evaluation: this.evalCache.get(n.id),
-        invalid: this.hasInvalidMove(n),
-        ...(n.untrustedReason !== undefined ? { untrustedReason: n.untrustedReason } : {}),
-      })),
+      line: this.lineThrough().map((n, i) => {
+        const prev = previous?.line[i];
+        const evaluation = this.evalCache.get(n.id);
+        const evaluationRev = evaluation ? this.evalCache.revisionOf(n.id) : undefined;
+        if (prev?.id === n.id && prev.evaluation === evaluation && prev.evaluationRev === evaluationRev) return prev;
+        return {
+          id: n.id, move: n.move, moveNumber: this.moveNumberOf(n), evaluation,
+          ...(evaluation ? { evaluationRev } : {}),
+          invalid: this.hasInvalidMove(n),
+          ...(n.untrustedReason !== undefined ? { untrustedReason: n.untrustedReason } : {}),
+        };
+      }),
       tree: this.buildTreeView(),
       comment: this._current.comment,
       markers: this._current.markers,
@@ -479,6 +592,8 @@ export class Game {
       invalidMoves: this._invalidMoves.map((m) => ({ ...m })),
       trusted: this.pathTo(this._current).every((n) => n.untrustedReason === undefined),
     };
+    this.snapPosition = pos;
+    this.snapStructure = this.structureVersion;
     return this.snap;
   }
 

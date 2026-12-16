@@ -884,6 +884,41 @@ var EvalCache = class {
   map = /* @__PURE__ */ new Map();
   listeners = /* @__PURE__ */ new Set();
   _version = 0;
+  revisions = /* @__PURE__ */ new Map();
+  // Save the independent evidence displaced by automatic analysis, if any.
+  automatic = /* @__PURE__ */ new Map();
+  revisionOf(id) {
+    return this.revisions.get(id) ?? 0;
+  }
+  /** Finish all removals before publishing either the Game or cache change. */
+  invalidateForEdit(ids, commit) {
+    const before = this.map.size;
+    if (ids) {
+      for (const id of ids) {
+        this.automatic.delete(id);
+        this.map.delete(id);
+        this.revisions.delete(id);
+      }
+    } else {
+      this.automatic.clear();
+      this.map.clear();
+      this.revisions.clear();
+    }
+    const changed = this.map.size !== before;
+    if (changed) this._version++;
+    commit();
+    if (changed) for (const l of [...this.listeners]) l(true);
+  }
+  invalidateAutomatic() {
+    if (!this.automatic.size) return;
+    for (const [id, prior] of this.automatic) {
+      if (prior) this.map.set(id, prior);
+      else this.map.delete(id);
+      this.revisions.set(id, this._version + 1);
+    }
+    this.automatic.clear();
+    this.emit();
+  }
   get version() {
     return this._version;
   }
@@ -902,8 +937,12 @@ var EvalCache = class {
       if (old.isFinal && !ev.isFinal) return false;
       if (ev.visits < old.visits && (old.isFinal || !ev.isFinal)) return false;
     }
+    if (opts.automatic) {
+      if (!this.automatic.has(nodeId)) this.automatic.set(nodeId, old);
+    } else this.automatic.delete(nodeId);
+    this.revisions.set(nodeId, this._version + 1);
     this.map.set(nodeId, ev);
-    this.emit();
+    this.emit(true);
     return true;
   }
   /**
@@ -915,11 +954,17 @@ var EvalCache = class {
     return this.set(nodeId, ev);
   }
   delete(nodeId) {
-    if (this.map.delete(nodeId)) this.emit();
+    if (this.map.delete(nodeId)) {
+      this.automatic.delete(nodeId);
+      this.revisions.set(nodeId, this._version + 1);
+      this.emit();
+    }
   }
   clear() {
     if (this.map.size) {
       this.map.clear();
+      this.revisions.clear();
+      this.automatic.clear();
       this.emit();
     }
   }
@@ -932,9 +977,9 @@ var EvalCache = class {
       this.listeners.delete(fn);
     };
   }
-  emit() {
+  emit(put = false) {
     this._version++;
-    for (const l of [...this.listeners]) l();
+    for (const l of [...this.listeners]) l(void 0, put);
   }
 };
 
@@ -1086,23 +1131,40 @@ var Game = class _Game {
   /** 导入时 SGF 自带的棋局信息（贴目/规则），供 UI 对比“棋谱原始值 vs 当前生效值” */
   _sourceInfo;
   _root;
-  _current;
+  // Only navigation uses the atomic publication path. Other edits retain their
+  // existing current/version updates. Both read the same private root.
+  #cursor;
+  get _current() {
+    return this.#cursor.current;
+  }
+  set _current(node) {
+    this.#cursor.current = node;
+  }
+  get _version() {
+    return this.#cursor.version;
+  }
+  set _version(version) {
+    this.#cursor.version = version;
+  }
+  #records = /* @__PURE__ */ new Map();
+  #notices = /* @__PURE__ */ new Map();
   nodes = /* @__PURE__ */ new Map();
   positions = /* @__PURE__ */ new Map();
   idCounter;
-  _version = 0;
   /** 分析配置版本：只在会影响分析结果的编辑后递增；普通导航与缓存更新不变 */
   _analysisRevision = 0;
   structureVersion = 0;
   listeners = /* @__PURE__ */ new Set();
   snap = null;
+  snapPosition;
+  snapStructure = -1;
   treeView = null;
   constructor(parsed, options = {}) {
     const invalidMoves = validateSgfTree(parsed, options.mode ?? "lenient");
     this._info = parsed.info;
     this._sourceInfo = { ...parsed.info, extra: { ...parsed.info.extra } };
     this._root = parsed.root;
-    this._current = parsed.root;
+    this.#cursor = { current: parsed.root, version: 0, fence: 0, serial: 0 };
     this.idCounter = parsed.nextId;
     this.warnings = parsed.warnings;
     const stack = [parsed.root];
@@ -1111,7 +1173,9 @@ var Game = class _Game {
       this.nodes.set(n.id, n);
       stack.push(...n.children);
     }
-    this.evalCache.subscribe(() => this.bump(false));
+    this.evalCache.subscribe((edit, put) => {
+      if (!edit) this.bump(false, put);
+    });
     this._invalidMoves = invalidMoves;
     if (invalidMoves.length) {
       this.warnings.push(...invalidMoves.map((m) => `\u7B2C ${m.moveNumber} \u624B ${m.color} \u975E\u6CD5\uFF08${m.message}\uFF09\uFF0C\u8BE5\u5206\u652F\u4E0D\u53EF\u4FE1`));
@@ -1153,9 +1217,7 @@ var Game = class _Game {
     }
     this.positions.clear();
     this.treeView = null;
-    this.evalCache.clear();
-    this._analysisRevision++;
-    this.bump(true);
+    this.commitEdit();
   }
   /* ───────── 订阅 ───────── */
   subscribe(fn) {
@@ -1164,8 +1226,19 @@ var Game = class _Game {
       this.listeners.delete(fn);
     };
   }
-  bump(structural) {
+  commitEdit(removed) {
+    this.evalCache.invalidateForEdit(removed, () => {
+      this._analysisRevision++;
+      this.bump(true);
+    });
+  }
+  // Every mutation except a successful evaluation put closes the preceding interval.
+  get navigationFence() {
+    return this.#cursor.fence;
+  }
+  bump(structural, put = false) {
     this._version++;
+    if (!put) this.#cursor.fence = this._version;
     if (structural) this.structureVersion++;
     for (const l of [...this.listeners]) l();
   }
@@ -1182,6 +1255,10 @@ var Game = class _Game {
   }
   get current() {
     return this._current;
+  }
+  /** Generation of the immutable tree view, local to this Game. */
+  get treeRevision() {
+    return this.structureVersion;
   }
   get version() {
     return this._version;
@@ -1257,6 +1334,79 @@ var Game = class _Game {
     return this.positionAt(node).moveNumber;
   }
   /* ───────── 导航 ───────── */
+  navigationReceipt(key) {
+    const entry = this.#records.get(key);
+    return entry && entry.serial <= this.#cursor.serial ? entry.receipt : void 0;
+  }
+  navigationPending(key) {
+    return this.#notices.has(key);
+  }
+  // A pending notification pins its record even after consumer confirmation.
+  retireNavigation(key, binding) {
+    if (this.navigationPending(key) || this.navigationReceipt(key)?.binding !== binding) return false;
+    return this.#records.delete(key);
+  }
+  get navigationUsage() {
+    return { receipts: this.#records.size, pending: this.#notices.size };
+  }
+  // Prepare immutable values and listener intent without changing the game.
+  prepareNavigation(key, command) {
+    const current = this.nodes.get(command.nodeId);
+    if (!current || this.#records.has(key)) throw Error("Invalid navigation");
+    const changed = current !== this._current;
+    const version = this._version + Number(changed);
+    const serial = this.#cursor.serial + 1;
+    const receipt = Object.freeze({
+      ...command,
+      treeRev: this.structureVersion,
+      rev: version,
+      ok: true,
+      status: "COMMITTED"
+    });
+    const waiting = new Set(changed ? this.listeners : []);
+    return {
+      cursor: { current, version, serial, fence: changed ? version : this.#cursor.fence },
+      entry: { serial, receipt },
+      notice: { serial, waiting, delivering: false }
+    };
+  }
+  commitNavigation(key, command, limits) {
+    if (this.#records.size >= limits.receipts || this.#notices.size >= limits.pending) return;
+    const { cursor, entry, notice } = this.prepareNavigation(key, command);
+    try {
+      this.#records.set(key, entry);
+      if (notice.waiting.size) this.#notices.set(key, notice);
+    } catch (error) {
+      this.#records.delete(key);
+      this.#notices.delete(key);
+      throw error;
+    }
+    this.#cursor = cursor;
+    this.deliverNavigation(key);
+    return entry.receipt;
+  }
+  // Game subscriptions invalidate the view, not replay old moves. Only retry
+  // failed invalidations. Never restore the cursor captured by an old command.
+  deliverNavigation(key) {
+    const intent = this.#notices.get(key);
+    if (!intent || intent.serial > this.#cursor.serial || intent.delivering) return;
+    intent.delivering = true;
+    try {
+      for (const listener of intent.waiting) {
+        try {
+          if (this.listeners.has(listener)) listener();
+          intent.waiting.delete(listener);
+        } catch {
+        }
+      }
+      if (!intent.waiting.size) this.#notices.delete(key);
+    } finally {
+      intent.delivering = false;
+    }
+  }
+  retryNavigationNotifications() {
+    for (const key of [...this.#notices.keys()]) this.deliverNavigation(key);
+  }
   selectNode(id) {
     const n = this.nodes.get(id);
     if (!n) return false;
@@ -1393,10 +1543,8 @@ var Game = class _Game {
     for (const x of removed) {
       this.nodes.delete(x.id);
       this.positions.delete(x.id);
-      this.evalCache.delete(x.id);
     }
-    this._analysisRevision++;
-    this.bump(true);
+    this.commitEdit([...removedIds]);
     return true;
   }
   /** 把该节点所在分支提升为其父节点的第一变化（主线） */
@@ -1435,9 +1583,7 @@ var Game = class _Game {
     if (!n) return;
     n.setup = setup;
     this.positions.clear();
-    this.evalCache.clear();
-    this._analysisRevision++;
-    this.bump(true);
+    this.commitEdit();
   }
   /** 修改贴目/规则/棋手信息。贴目或规则变化会清空评估缓存（旧评估已不适用）。 */
   setInfo(patch) {
@@ -1457,11 +1603,8 @@ var Game = class _Game {
       nextInfo.ruleResolution = nextResolution;
     }
     this._info = nextInfo;
-    if (rulesChanged) {
-      this.evalCache.clear();
-      this._analysisRevision++;
-    }
-    this.bump(true);
+    if (rulesChanged) this.commitEdit();
+    else this.bump(true);
   }
   toSgf() {
     return treeToSgf(this._root, this._info);
@@ -1506,8 +1649,10 @@ var Game = class _Game {
   getSnapshot() {
     if (this.snap && this.snap.version === this._version) return this.snap;
     const pos = this.positionAt(this._current);
-    const moveOrder = [];
-    for (let y = 0; y < pos.h; y++) {
+    const previous = this.snapStructure === this.structureVersion ? this.snap : null;
+    const samePosition = previous && pos === this.snapPosition ? previous : null;
+    const moveOrder = samePosition?.moveOrder ?? [];
+    if (!samePosition) for (let y = 0; y < pos.h; y++) {
       const row = [];
       for (let x = 0; x < pos.w; x++) row.push(pos.order[y * pos.w + x]);
       moveOrder.push(row);
@@ -1517,7 +1662,7 @@ var Game = class _Game {
       version: this._version,
       info: this._info,
       size: this._info.size,
-      board: positionGrid(pos),
+      board: samePosition?.board ?? positionGrid(pos),
       moveOrder,
       lastMove: pos.last,
       moveNumber: pos.moveNumber,
@@ -1526,14 +1671,21 @@ var Game = class _Game {
       koPoint,
       currentId: this._current.id,
       path: this.pathTo(this._current).map((n) => n.id),
-      line: this.lineThrough().map((n) => ({
-        id: n.id,
-        move: n.move,
-        moveNumber: this.moveNumberOf(n),
-        evaluation: this.evalCache.get(n.id),
-        invalid: this.hasInvalidMove(n),
-        ...n.untrustedReason !== void 0 ? { untrustedReason: n.untrustedReason } : {}
-      })),
+      line: this.lineThrough().map((n, i) => {
+        const prev = previous?.line[i];
+        const evaluation = this.evalCache.get(n.id);
+        const evaluationRev = evaluation ? this.evalCache.revisionOf(n.id) : void 0;
+        if (prev?.id === n.id && prev.evaluation === evaluation && prev.evaluationRev === evaluationRev) return prev;
+        return {
+          id: n.id,
+          move: n.move,
+          moveNumber: this.moveNumberOf(n),
+          evaluation,
+          ...evaluation ? { evaluationRev } : {},
+          invalid: this.hasInvalidMove(n),
+          ...n.untrustedReason !== void 0 ? { untrustedReason: n.untrustedReason } : {}
+        };
+      }),
       tree: this.buildTreeView(),
       comment: this._current.comment,
       markers: this._current.markers,
@@ -1546,6 +1698,8 @@ var Game = class _Game {
       invalidMoves: this._invalidMoves.map((m) => ({ ...m })),
       trusted: this.pathTo(this._current).every((n) => n.untrustedReason === void 0)
     };
+    this.snapPosition = pos;
+    this.snapStructure = this.structureVersion;
     return this.snap;
   }
   hasInvalidMove(node) {
@@ -2353,6 +2507,151 @@ import { EventEmitter as EventEmitter2 } from "node:events";
 // packages/engine/src/config.ts
 import { access } from "node:fs/promises";
 
+// packages/dsh-adapter/src/eval-delta.ts
+function check(value) {
+  if (!value) throw Error("Invalid evaluation baseline");
+}
+function safe(n) {
+  return Number.isSafeInteger(n) && n >= 0;
+}
+async function digest(data) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+function linear(s) {
+  if (!s.tree || !s.line.length || s.line.length > 512) return false;
+  let n = s.tree;
+  for (const row of s.line) {
+    if (!n || n.id !== row.id || row.id.length > 64 || n.children.length > 1) return false;
+    n = n.children[0];
+  }
+  return !n;
+}
+function index(s) {
+  return new Map(s.line.filter((x) => x.evaluation).map((x) => [x.id, x.evaluationRev]));
+}
+function same(a, b) {
+  return a.bootId === b.bootId && a.docEpoch === b.docEpoch && a.treeRev === b.treeRev;
+}
+function project(p, base) {
+  const s = p.snapshot ?? p.snapshotWithoutTree;
+  if (!base.enabled || !s || !same(base.stamp, p.stamp) || s.version !== p.stamp.rev || p.snapshot && !linear(s) || s.line.length > 512) return p;
+  const { tree, evaluation, line, ...board } = s;
+  const ops = [];
+  const rows = line.map(({ evaluation: value, evaluationRev: version, ...row }) => {
+    const prior = base.index.get(row.id) ?? 0;
+    if (value && version !== prior) ops.push({ op: "put", nodeId: row.id, prior, version, value });
+    else if (!value && prior) ops.push({ op: version ? "invalidate" : "delete", nodeId: row.id, prior, version: version ?? s.version });
+    return row;
+  });
+  const { snapshot, snapshotWithoutTree, ...other } = p;
+  return { ...other, snapshot: { ...board, line: rows }, evalPatch: { baseRev: base.stamp.rev, token: base.token, ops } };
+}
+var EvalSender = class {
+  constructor(journal, host) {
+    this.journal = journal;
+    host.subscribe((e) => {
+      if (e.type === "snapshot") return;
+      try {
+        this.notices.set(e, journal.append(e));
+      } catch {
+        this.failed = true;
+      }
+    });
+  }
+  sessions = /* @__PURE__ */ new Map();
+  notices = /* @__PURE__ */ new WeakMap();
+  failed = false;
+  session(id) {
+    const s = this.sessions.get(id);
+    if (!s || Date.now() - s.touched > 12e4) {
+      this.sessions.delete(id);
+      return;
+    }
+    s.touched = Date.now();
+    return s;
+  }
+  accept(s, token) {
+    if (s.sent && s.sent.token === token) {
+      s.ack = s.sent;
+      s.sent = void 0;
+    }
+    return s.ack?.token === token ? s.ack : void 0;
+  }
+  async sign(body, id, head) {
+    return { ...body, delta: { sid: id, head, token: await digest([id, head, body]) } };
+  }
+  async get(q, host, timeout) {
+    const id = q.get("ed");
+    if (q.has("receipt")) return this.sign({ receipt: this.journal.read(JSON.stringify([id, q.get("receipt")])) }, id, 0);
+    if (this.failed) throw Error("Outbox unavailable");
+    const session = this.session(id);
+    if (!session) return { reset: true };
+    if (q.has("notice")) {
+      const n = Number(q.get("notice"));
+      check(safe(n) && n > 0);
+      return this.sign({ notice: this.journal.get(n) }, id, n);
+    }
+    const a = this.accept(session, q.get("ack") ?? "");
+    if (!a || a.seq !== Number(q.get("since")) || a.stamp.bootId !== q.get("boot") || host.streamBoot !== a.stamp.bootId) return { reset: true };
+    const event = await host.waitForEvent(a.seq, timeout);
+    if (!event) return { events: [], bootId: host.streamBoot };
+    if (event.seq !== a.seq + 1 || event.bootId !== a.stamp.bootId || session.ack !== a) return { reset: true };
+    const p = event.type === "snapshot" ? event.payload : void 0;
+    const enabled = p ? !!p.snapshot && linear(p.snapshot) : a.enabled;
+    const wire = p ? { ...event, payload: project(p, a) } : event;
+    const h = p ? 0 : this.notices.get(event);
+    if (h === void 0 || this.failed) throw Error("Missing notification");
+    const r = await this.sign({ events: [wire], bootId: host.streamBoot }, id, h);
+    if (session.ack !== a) return { reset: true };
+    session.sent = { enabled, seq: event.seq, token: r.delta.token, stamp: p?.stamp ?? a.stamp, index: p ? enabled ? index(p.snapshot) : /* @__PURE__ */ new Map() : a.index };
+    return r;
+  }
+  valid(id) {
+    return typeof id === "string" && !!this.session(id) && !this.failed;
+  }
+  original(args, type) {
+    const { ed, ack, ...payload } = args;
+    const session = this.session(String(ed));
+    if (type === "navigate" && (!session || !this.accept(session, String(ack))?.enabled)) {
+      delete payload.knownTreeRev;
+    }
+    return payload;
+  }
+  hasReceipt(id, requestId) {
+    return !!this.journal.read(JSON.stringify([id, requestId]));
+  }
+  async reply(type, requestId, args, r, memoryNavigation = false) {
+    const p = r.payload;
+    if (this.failed) throw Error("Outbox unavailable");
+    if (type === "sync" && args?.evalDelta === 1 && r.ok && p?.snapshot && safe(p.seq)) {
+      const id2 = crypto.randomUUID();
+      const msg = await this.sign(r, id2, this.journal.head());
+      const enabled = linear(p.snapshot);
+      if (this.sessions.size >= 8) this.sessions.delete(this.sessions.keys().next().value);
+      this.sessions.set(id2, { sent: { enabled, stamp: p.stamp, seq: p.seq, index: enabled ? index(p.snapshot) : /* @__PURE__ */ new Map(), token: msg.delta.token }, touched: Date.now() });
+      return msg;
+    }
+    const id = args?.ed;
+    if (typeof id !== "string") return r;
+    const s = this.session(id);
+    const receipt = { requestId, ok: r.ok, error: r.error?.code, stamp: p?.stamp, type };
+    if (!memoryNavigation && r.error?.code !== "DUPLICATE_REQUEST" && !this.hasReceipt(id, requestId)) {
+      try {
+        this.journal.put(JSON.stringify([id, requestId]), receipt);
+      } catch {
+        this.failed = true;
+        throw Error("Outbox unavailable");
+      }
+    }
+    const a = s && this.accept(s, String(args.ack));
+    if (type === "navigate" && a?.enabled && r.ok && p.snapshotWithoutTree) {
+      return this.sign({ ...r, payload: project(p, a) }, id, 0);
+    }
+    return this.sign(r, id, 0);
+  }
+};
+
 // packages/dsh-adapter/src/rpc.ts
 function ok(requestId, payload) {
   return payload === void 0 ? { requestId, ok: true } : { requestId, ok: true, payload };
@@ -2379,6 +2678,8 @@ function readBody(req, limit) {
 }
 function createNodeHttpHandler(host, options = {}) {
   const path11 = options.path ?? "/api/go-rpc";
+  const delta = options.evalDelta ? new EvalSender(options.evalDelta, host) : void 0;
+  const localSubject = delta && !options.navigationSubject ? crypto.randomUUID() : void 0;
   const pollTimeoutMs = options.pollTimeoutMs ?? 25e3;
   const maxBodyBytes = options.maxBodyBytes ?? 1e6;
   const sendJson = (res, status, body) => {
@@ -2392,9 +2693,28 @@ function createNodeHttpHandler(host, options = {}) {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname !== path11) return false;
     if (req.method === "GET") {
+      if (delta && url.searchParams.has("ed")) {
+        try {
+          sendJson(res, 200, await delta.get(url.searchParams, host, pollTimeoutMs));
+        } catch {
+          sendJson(res, 503, { reset: true });
+        }
+        return true;
+      }
       const since = Number(url.searchParams.get("since") ?? "0");
-      const event = await host.waitForEvent(Number.isFinite(since) ? since : 0, pollTimeoutMs);
-      sendJson(res, 200, { events: event ? [event] : [] });
+      const boot = url.searchParams.get("boot");
+      const event = boot && host.streamBoot && boot !== host.streamBoot ? null : await host.waitForEvent(Number.isFinite(since) ? since : 0, pollTimeoutMs);
+      let wire = event;
+      const hint = url.searchParams.get("tree1");
+      if (hint && boot && boot === host.streamBoot && event?.type === "snapshot" && event.bootId === boot) {
+        const p = event.payload;
+        const stamp = p?.stamp;
+        if (stamp?.bootId === boot && stamp.docEpoch === event.docEpoch && Number.isSafeInteger(stamp.treeRev) && hint === `${stamp.docEpoch}.${stamp.treeRev}` && p.snapshot?.tree && p.snapshot.version === stamp.rev) {
+          const { tree, ...snapshot } = p.snapshot;
+          wire = { ...event, payload: { ...p, snapshot, treeRef: 1 } };
+        }
+      }
+      sendJson(res, 200, { ...boot && host.streamBoot ? { bootId: host.streamBoot } : {}, events: wire ? [wire] : [] });
       return true;
     }
     if (req.method === "POST") {
@@ -2404,7 +2724,50 @@ function createNodeHttpHandler(host, options = {}) {
           sendJson(res, 400, fail2(String(body?.requestId ?? ""), "BAD_REQUEST", "requestId/type \u5FC5\u586B"));
           return true;
         }
-        sendJson(res, 200, await host.handle(body));
+        const ed = body.payload?.ed;
+        const lookup = body.type === "navigationReceipt";
+        const command = body.type === "navigate";
+        const requested = command && body.payload?.reliableNav === 1;
+        if (body.type === "navigationAck") {
+          const subject = options.navigationSubject?.(req);
+          if (!subject || !host.navigationCommand) {
+            sendJson(res, 403, fail2(body.requestId, "FORBIDDEN", "\u7F3A\u5C11\u8C03\u7528\u4E3B\u4F53"));
+            return true;
+          }
+          sendJson(res, 200, await host.navigationCommand(subject, body));
+          return true;
+        }
+        if (lookup || requested || command && delta && typeof ed === "string") {
+          const subject = options.navigationSubject ? options.navigationSubject(req) : localSubject;
+          if (!host.navigationCommand) {
+            sendJson(res, 400, fail2(body.requestId, "UNSUPPORTED", "\u5BFC\u822A\u56DE\u6267\u4E0D\u53EF\u7528"));
+            return true;
+          }
+          if (!subject) {
+            sendJson(res, 403, fail2(body.requestId, "FORBIDDEN", "\u7F3A\u5C11\u8C03\u7528\u4E3B\u4F53"));
+            return true;
+          }
+          if (!lookup && delta && ed !== void 0 && !delta.valid(ed)) {
+            sendJson(res, 409, fail2(body.requestId, "STALE_CONNECTION", "\u8FDE\u63A5\u5DF2\u66F4\u65B0"));
+            return true;
+          }
+          const result = await host.navigationCommand(subject, body);
+          const receipt = lookup ? result.payload : result.navigationReceipt;
+          const historical = result.payload;
+          const reply2 = result.ok && receipt && (lookup || historical?.replay || historical?.superseded) ? { ...result, navigationVersion: { rev: receipt.rev, treeRev: receipt.treeRev } } : result;
+          sendJson(res, 200, !lookup && delta && typeof ed === "string" ? await delta.reply(body.type, body.requestId, body.payload, reply2, true) : reply2);
+          return true;
+        }
+        if (delta && ed !== void 0 && !delta.valid(ed)) {
+          sendJson(res, 409, fail2(body.requestId, "STALE_CONNECTION", "\u8FDE\u63A5\u5DF2\u66F4\u65B0"));
+          return true;
+        }
+        if (delta && typeof ed === "string" && delta.hasReceipt(ed, body.requestId)) {
+          sendJson(res, 409, fail2(body.requestId, "DUPLICATE_REQUEST", "\u8BF7\u6838\u5BF9\u539F\u547D\u4EE4\u56DE\u6267"));
+          return true;
+        }
+        const reply = await host.handle(delta && typeof ed === "string" ? { ...body, payload: delta.original(body.payload, body.type) } : body);
+        sendJson(res, 200, delta ? await delta.reply(body.type, body.requestId, body.payload, reply) : reply);
       } catch (error) {
         sendJson(res, 400, fail2("", "BAD_REQUEST", error.message));
       }
@@ -2792,8 +3155,8 @@ function normalizeAnalysis(raw, spec, reportAs, topN, source = {}) {
   if (turn < 0 || turn > spec.moves.length) throw new KataGoError("PROTOCOL", `turnNumber ${turn} out of range`);
   const toPlay = toPlayAt(spec, turn);
   const reporter = root.currentPlayer === "B" || root.currentPlayer === "W" ? root.currentPlayer : toPlay;
-  const sign = reportAs === "BLACK" ? 1 : reportAs === "WHITE" ? -1 : reporter === "B" ? 1 : -1;
-  const wr = (w) => sign > 0 ? w : 1 - w;
+  const sign2 = reportAs === "BLACK" ? 1 : reportAs === "WHITE" ? -1 : reporter === "B" ? 1 : -1;
+  const wr = (w) => sign2 > 0 ? w : 1 - w;
   if (!Array.isArray(raw.moveInfos)) throw new KataGoError("PROTOCOL", "response has no moveInfos");
   const candidates = [];
   for (const mi of raw.moveInfos) {
@@ -2813,16 +3176,16 @@ function normalizeAnalysis(raw, spec, reportAs, topN, source = {}) {
       order: typeof mi.order === "number" ? mi.order : candidates.length,
       visits: num2(mi.visits, "visits"),
       winrate: wr(num2(mi.winrate, "winrate")),
-      scoreLead: sign * num2(mi.scoreLead, "scoreLead"),
+      scoreLead: sign2 * num2(mi.scoreLead, "scoreLead"),
       prior: typeof mi.prior === "number" ? mi.prior : 0,
-      lcb: typeof mi.lcb === "number" ? sign > 0 ? mi.lcb : 1 - mi.lcb : void 0,
+      lcb: typeof mi.lcb === "number" ? sign2 > 0 ? mi.lcb : 1 - mi.lcb : void 0,
       pv
     });
   }
   candidates.sort((a, b) => a.order - b.order);
   let ownership;
   if (Array.isArray(raw.ownership) && raw.ownership.length === spec.size.w * spec.size.h && raw.ownership.every((x) => typeof x === "number")) {
-    ownership = raw.ownership.map((o) => sign * o);
+    ownership = raw.ownership.map((o) => sign2 * o);
   }
   const isFinal = raw.isDuringSearch !== true;
   const visits = typeof root.visits === "number" ? root.visits : Math.max(0, ...candidates.map((c) => c.visits));
@@ -2843,7 +3206,7 @@ function normalizeAnalysis(raw, spec, reportAs, topN, source = {}) {
     toPlay,
     visits,
     winrate: wr(num2(root.winrate, "rootInfo.winrate")),
-    scoreLead: sign * num2(root.scoreLead, "rootInfo.scoreLead"),
+    scoreLead: sign2 * num2(root.scoreLead, "rootInfo.scoreLead"),
     candidates: topN !== void 0 ? candidates.slice(0, Math.max(0, topN)) : candidates,
     ownership,
     isFinal,
@@ -3478,11 +3841,11 @@ var pct = (v2) => Math.round(v2 * 1e3) / 10;
 function candidateSignals(before, move, color) {
   const total = before.candidates.length;
   if (total === 0) return { total };
-  const index = before.candidates.findIndex((c) => samePoint(c.move, move.point));
-  if (index < 0) return { total };
-  const rank = index + 1;
+  const index2 = before.candidates.findIndex((c) => samePoint(c.move, move.point));
+  if (index2 < 0) return { total };
+  const rank = index2 + 1;
   const best = before.candidates[0];
-  const played = before.candidates[index];
+  const played = before.candidates[index2];
   const bestGap = Math.max(0, sgn(color) * (best.scoreLead - played.scoreLead));
   return { rank, bestGap, total };
 }
@@ -4072,17 +4435,17 @@ function createGoCoachTools(deps) {
         const nodeId = spec.nodeIds[t];
         game.evalCache.setIf(nodeId, deep[i], () => nodeStillValid(nodeId));
       });
-      const quickByMove = new Map(picks.map((p, index) => [p.moveNumber, { loss: p, quickOrder: index + 1 }]));
+      const quickByMove = new Map(picks.map((p, index2) => [p.moveNumber, { loss: p, quickOrder: index2 + 1 }]));
       const deepLosses = picks.map((p) => computeLoss(spec, p.moveNumber, deepAt.get(p.moveNumber - 1), deepAt.get(p.moveNumber)));
       const ranked = pickKeyMoves(deepLosses, { count: picks.length, side, includeDecided: a.includeDecided, minLoss: 0 });
-      ranked.forEach((l, index) => {
+      ranked.forEach((l, index2) => {
         const quick = quickByMove.get(l.moveNumber);
         const before = deepAt.get(l.moveNumber - 1), after = deepAt.get(l.moveNumber);
         const s = l.color === "B" ? 1 : -1;
         const played = gtp(l.move.point, size);
         keyMoves.push(keyMoveView(l, quick.loss, before, after, s, played, spec.nodeIds[l.moveNumber], size, {
           quickOrder: quick.quickOrder,
-          deepOrder: index + 1
+          deepOrder: index2 + 1
         }));
       });
       if (a.annotate && game.analysisRevision === revision) {
@@ -4324,6 +4687,7 @@ var LiveAnalysisController = class {
   opts;
   ac = null;
   revision;
+  automatic = false;
   unsubscribe;
   requestAnalysis(req) {
     const node = this.game.getNode(req.nodeId);
@@ -4331,12 +4695,17 @@ var LiveAnalysisController = class {
     const revision = this.revision = this.game.analysisRevision;
     const nodeId = req.nodeId;
     const spec = this.game.exportPosition(node);
-    const stillValid = () => this.game.analysisRevision === revision && this.game.getNode(nodeId) !== void 0;
+    const automatic = req.reason === "navigate" || req.reason === "research-move";
+    const stillValid = () => this.ac === ac && !ac.signal.aborted && this.game.analysisRevision === revision && this.game.getNode(nodeId) !== void 0;
     const store = (ev) => {
-      this.game.evalCache.setIf(nodeId, ev, stillValid);
+      if (stillValid()) this.game.evalCache.set(nodeId, ev, { automatic });
     };
     this.ac?.abort();
+    this.automatic = automatic;
     const ac = this.ac = new AbortController();
+    const clear = () => {
+      if (this.ac === ac) this.ac = null;
+    };
     this.engine.analyze(spec, {
       lane: "live",
       signal: ac.signal,
@@ -4347,14 +4716,25 @@ var LiveAnalysisController = class {
       topN: this.opts.topN,
       reportDuringSearchEvery: this.opts.partialEverySec || void 0,
       onPartial: store
-    }).then(store, (e) => {
+    }).then((ev) => {
+      store(ev);
+      clear();
+    }, (e) => {
+      clear();
       if (!isCancelled(e)) this.hooks.onError?.(e);
     });
   }
   /** 取消当前实时分析（例如用户离开棋盘/切到打谱模式） */
+  cancelAutomatic() {
+    if (this.automatic) this.cancelAnalysis();
+    this.game.evalCache.invalidateAutomatic();
+  }
   cancelAnalysis() {
     this.ac?.abort();
     this.ac = null;
+  }
+  hasActiveAnalysis() {
+    return !!this.ac && !this.ac.signal.aborted;
   }
   /** 运行时更新分析参数（实施书 §5.3）；只影响之后提交的请求 */
   setOptions(next) {
@@ -4373,7 +4753,118 @@ var LiveAnalysisController = class {
   }
 };
 
+// packages/suite/src/rpc/navigation-windows.ts
+var NavigationWindows = class {
+  constructor(game, boot, owners, pages, width, limits) {
+    this.game = game;
+    this.boot = boot;
+    this.width = width;
+    const count = pages * owners.length;
+    if (!owners.length || new Set(owners).size !== owners.length || owners.some((x) => typeof x !== "string" || !x || x.length > 256) || !Number.isSafeInteger(pages) || pages < 1 || !Number.isSafeInteger(width) || width < 1 || count > Math.min(64, limits.pending) || count * width > limits.receipts) throw Error("Invalid navigation quotas");
+    this.pending = Math.floor(limits.pending / count);
+    for (const owner of owners) for (let i = 0; i < pages; i++)
+      this.slots.push({ owner, index: this.slots.length, generation: 0, name: "", sealed: true, floor: 0, entries: /* @__PURE__ */ new Map() });
+  }
+  slots = [];
+  pending;
+  open(owner, evalFence = false) {
+    const s = this.slots.find((x) => x.owner === owner && x.sealed && this.empty(x) && x.generation < Number.MAX_SAFE_INTEGER);
+    if (!s) throw Error("NO_FREE_PAGE");
+    s.name = (evalFence ? "@nav/e1/" : "@nav/") + this.boot + "/" + s.index + "/" + ++s.generation + "/";
+    s.sealed = false;
+    s.floor = 0;
+    return s.name;
+  }
+  empty(s) {
+    this.drain(s);
+    return s.entries.size === 0;
+  }
+  seal(owner, name5) {
+    const s = this.slots.find((x) => name5 && x.name === name5 && x.owner === owner);
+    if (!s) throw Error("SPACE_CLOSED");
+    s.sealed = true;
+    return this.empty(s);
+  }
+  // Read-only preflight used by host capacity hints. Abandon still requires
+  // the generation to be sealed and repeats the checks at mutation time.
+  canAbandon(owner, name5) {
+    const s = this.slots.find((x) => name5 && x.name === name5 && x.owner === owner);
+    return !!s && [...s.entries.values()].every((e) => e.rejected || !this.game.navigationPending(e.key) && this.game.navigationReceipt(e.key)?.binding === e.binding);
+  }
+  // Explicit abandonment is not confirmation. Preflight the whole sealed
+  // generation, including notices, before retiring any receipt. No callbacks
+  // or awaits between validation and revocation.
+  abandon(owner, name5) {
+    const s = this.slots.find((x) => name5 && x.name === name5 && x.owner === owner && x.sealed);
+    if (!s || !this.canAbandon(owner, name5)) return void 0;
+    const records = [...s.entries.values()].filter((e) => !e.rejected);
+    for (const e of records) {
+      if (!this.game.retireNavigation(e.key, e.binding)) throw Error("Invalid abandonment");
+    }
+    const abandoned = records.filter((e) => !e.confirmed).length;
+    s.entries.clear();
+    s.name = "";
+    return abandoned;
+  }
+  // Trusted recovery inventory for a replacement consumer, never an HTTP write.
+  inventory(owner) {
+    return this.slots.filter((s) => s.owner === owner && s.name).map((s) => {
+      this.drain(s);
+      return { name: s.name, sealed: s.sealed, floor: s.floor, entries: [...s.entries].map(([seq, e]) => ({ seq, expectedRev: e.expectedRev, expectedTreeRev: e.expectedTreeRev, confirmed: e.confirmed, rejected: e.rejected, receipt: this.game.navigationReceipt(e.key) })) };
+    });
+  }
+  locate(owner, id) {
+    const slot = this.slots.find((s) => s.owner === owner && s.name && id.startsWith(s.name));
+    if (!slot) return "SPACE_CLOSED";
+    const seq = Number(id.slice(slot.name.length));
+    if (!Number.isSafeInteger(seq) || seq < 1 || id !== slot.name + seq) return "BAD_SEQUENCE";
+    this.drain(slot);
+    return seq <= slot.floor ? "RETIRED" : { slot, seq };
+  }
+  admit({ slot, seq }, key, binding, expectedRev, expectedTreeRev) {
+    if (slot.sealed) return "SPACE_CLOSED";
+    if (seq !== slot.floor + slot.entries.size + 1) return "SEQUENCE_GAP";
+    if (slot.entries.size >= this.width) return "WINDOW_FULL";
+    for (const e of slot.entries.values())
+      if (!e.rejected && !this.game.navigationReceipt(e.key)) return "PAGE_BUSY";
+    slot.entries.set(seq, { key, binding, expectedRev, expectedTreeRev, confirmed: false });
+    return void 0;
+  }
+  canPublish({ slot }) {
+    if (slot.sealed) return false;
+    let n = 0;
+    for (const e of slot.entries.values()) if (this.game.navigationPending(e.key)) n++;
+    return n < this.pending;
+  }
+  finish({ slot, seq }, error) {
+    const e = slot.entries.get(seq);
+    if (e && !this.game.navigationReceipt(e.key)) {
+      e.rejected = error;
+      this.drain(slot);
+    }
+  }
+  confirm({ slot, seq }, proof) {
+    const e = slot.entries.get(seq);
+    const r = e && this.game.navigationReceipt(e.key);
+    if (!e || !r || proof.fence !== r.fence || proof.before !== r.before || proof.proof !== r.proof || proof.binding !== r.binding || proof.rev !== r.rev || proof.treeRev !== r.treeRev || proof.nodeId !== r.nodeId || proof.docEpoch !== r.docEpoch || proof.status !== "COMMITTED" || proof.ok !== true || proof.requestId !== r.requestId || proof.bootId !== r.bootId) return false;
+    e.confirmed = true;
+    this.drain(slot);
+    return true;
+  }
+  drain(s) {
+    for (; ; ) {
+      const n = s.floor + 1;
+      const e = s.entries.get(n);
+      if (!e || !e.confirmed && !e.rejected) return;
+      if (e.confirmed && !this.game.retireNavigation(e.key, e.binding)) return;
+      s.entries.delete(n);
+      s.floor = n;
+    }
+  }
+};
+
 // packages/suite/src/rpc/host.ts
+import * as crypto2 from "node:crypto";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { promises as fs8 } from "node:fs";
 import os3 from "node:os";
@@ -4453,11 +4944,11 @@ import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 async function sha256File(file) {
   return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
+    const hash2 = createHash("sha256");
     const stream = createReadStream(file);
-    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("data", (chunk) => hash2.update(chunk));
     stream.on("error", reject);
-    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("end", () => resolve(hash2.digest("hex")));
   });
 }
 async function verifyFile(file, expectedSha256, expectedSize) {
@@ -4898,7 +5389,7 @@ import { promises as fs6 } from "node:fs";
 import path6 from "node:path";
 init_records();
 init_registry();
-var INSTALLER_VERSION = "0.4.0";
+var INSTALLER_VERSION = "0.7.0-rc.1";
 var MIN_FREE_MB = 64;
 function sanitize(name5) {
   return name5.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "resource";
@@ -5121,8 +5612,8 @@ async function installKataGo(options) {
   }
 }
 async function sha256OfText(text) {
-  const { createHash: createHash3 } = await import("node:crypto");
-  return createHash3("sha256").update(text).digest("hex");
+  const { createHash: createHash4 } = await import("node:crypto");
+  return createHash4("sha256").update(text).digest("hex");
 }
 async function runSelfTest(input) {
   const started = Date.now();
@@ -6021,6 +6512,7 @@ var ReviewReportService = class {
   cancel(targetRequestId) {
     if (!this.activeController) return false;
     if (targetRequestId && this.activeRequestId !== targetRequestId) return false;
+    if (this.activeController.signal.aborted) return false;
     this.activeController.abort();
     return true;
   }
@@ -6041,6 +6533,11 @@ var ReviewReportService = class {
     const onExternalAbort = () => controller.abort();
     opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
     const startRevision = this.game.analysisRevision;
+    const evidence = () => JSON.stringify([
+      this.game.analysisRevision,
+      this.game.lineThrough(targetNode).map((n) => [n.id, this.game.evalCache.has(n.id) ? this.game.evalCache.revisionOf(n.id) : 0])
+    ]);
+    const analysisKey = evidence();
     const startStamp = this.getStamp?.() ?? {
       bootId: "local",
       docEpoch: 0,
@@ -6072,7 +6569,7 @@ var ReviewReportService = class {
         throw new ReviewReportError("CANCELLED", "\u590D\u76D8\u62A5\u544A\u5DF2\u53D6\u6D88");
       }
       const currentStamp = this.getStamp?.();
-      if (this.game.analysisRevision !== startRevision || currentStamp && currentStamp.docEpoch !== startStamp.docEpoch) {
+      if (this.game.analysisRevision !== startRevision || evidence() !== analysisKey || currentStamp && currentStamp.docEpoch !== startStamp.docEpoch) {
         throw new ReviewReportError("STALE_REVISION", "\u751F\u6210\u62A5\u544A\u671F\u95F4\u68CB\u5C40\u914D\u7F6E\u6216\u68CB\u8C31\u5DF2\u53D8\u66F4\uFF0C\u65E7\u62A5\u544A\u5DF2\u4E22\u5F03");
       }
       const payload = buildReviewReportPayload(report);
@@ -6080,6 +6577,7 @@ var ReviewReportService = class {
       return {
         report,
         payload,
+        analysisKey,
         analysisRevision: startRevision,
         stamp: startStamp
       };
@@ -6140,6 +6638,7 @@ var GoRpcHost = class {
   maxEvents;
   maxSeenRequests;
   autoAnalyze;
+  autoVersion = 0;
   liveOptions;
   modelLabel;
   backendLabel;
@@ -6147,8 +6646,14 @@ var GoRpcHost = class {
   deploy;
   commentary;
   bootId = randomUUID();
+  get streamBoot() {
+    return this.bootId;
+  }
+  explanationGeneration = 0;
   docEpoch = 0;
   replacing = false;
+  // Only suppress synchronous intermediate states, never the async library read.
+  stagingSnapshot = false;
   savedRev;
   seq = 0;
   events = [];
@@ -6179,6 +6684,9 @@ var GoRpcHost = class {
     this.commentary = options.commentary;
     this.commentary?.setDocEpochProvider(() => this.docEpoch);
     this.maxEvents = options.maxEvents ?? 500;
+    const limits = options.navigationLimits ?? { receipts: 8192, pending: 128 };
+    if (![limits.receipts, limits.pending].every((n) => Number.isSafeInteger(n) && n > 0)) throw Error("Navigation limits");
+    this.navigationLimits = Object.freeze({ ...limits });
     this.maxSeenRequests = options.maxSeenRequests ?? 2e3;
     this.reviewReportService = new ReviewReportService({
       game: this.game,
@@ -6198,7 +6706,7 @@ var GoRpcHost = class {
     this.engine.on("state", this.onState);
     this.engine.on("log", this.onLog);
     this.unsubscribeGame = this.game.subscribe(() => {
-      this.emit("snapshot", this.snapshotPayload());
+      if (!this.stagingSnapshot) this.emit("snapshot", this.snapshotPayload());
     });
   }
   subscribe(listener) {
@@ -6229,6 +6737,8 @@ var GoRpcHost = class {
     if (typeof request2.type !== "string" || request2.type.length === 0) {
       return fail2(request2.requestId, "BAD_REQUEST", "type \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32");
     }
+    if (request2.type === "navigate" && request2.requestId.startsWith("@nav/"))
+      return fail2(request2.requestId, "SPACE_CLOSED", "\u9700\u8981\u53EF\u9760\u5BFC\u822A\u901A\u9053");
     if (this.seen.has(request2.requestId)) {
       return fail2(request2.requestId, "DUPLICATE_REQUEST", `requestId ${request2.requestId} \u5DF2\u88AB\u4F7F\u7528\uFF0C\u5FC5\u987B\u552F\u4E00`);
     }
@@ -6237,9 +6747,11 @@ var GoRpcHost = class {
     try {
       switch (request2.type) {
         case "snapshot":
-          return ok(request2.requestId, this.snapshotPayload());
-        case "sync":
-          return ok(request2.requestId, await this.syncPayload(isObj4(payload) && typeof payload.sinceSeq === "number" ? payload.sinceSeq : 0));
+          return ok(request2.requestId, { ...this.snapshotPayload(), ...this.replacing ? { replacing: true } : {} });
+        case "sync": {
+          const sync = await this.syncPayload(isObj4(payload) && payload.boardOnly === true);
+          return ok(request2.requestId, isObj4(payload) && payload.eventTree === 1 ? { ...sync, eventTree: 1 } : sync);
+        }
         case "navigate":
           return this.navigate(request2.requestId, payload);
         case "play":
@@ -6258,6 +6770,8 @@ var GoRpcHost = class {
           return await this.analyze(request2.requestId, payload);
         case "cancel":
           return this.cancel(payload);
+        case "cancelAll":
+          return this.cancelAll(request2.requestId);
         case "review":
           return await this.review(request2.requestId, payload);
         case "reviewReport":
@@ -6314,7 +6828,20 @@ var GoRpcHost = class {
         }
         case "commentaryExplainGame": {
           if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
-          return ok(request2.requestId, await this.commentary.explainGame(payload));
+          const data = payload;
+          const matches = () => {
+            if (data?.bootId !== void 0 && data.bootId !== this.bootId) return false;
+            if (data?.analysisKey === void 0) return true;
+            const target = data.targetNodeId && this.game.getNode(data.targetNodeId);
+            return !!target && data.analysisKey === JSON.stringify([
+              this.game.analysisRevision,
+              this.game.lineThrough(target).map((n) => [n.id, this.game.evalCache.has(n.id) ? this.game.evalCache.revisionOf(n.id) : 0])
+            ]);
+          };
+          if (!matches()) return fail2(request2.requestId, "STALE_DOCUMENT", "\u8BC4\u4F30\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u62A5\u544A");
+          const result = await this.commentary.explainGame(payload);
+          if (!matches()) return fail2(request2.requestId, "STALE_DOCUMENT", "\u8BB2\u89E3\u4F9D\u636E\u5DF2\u66F4\u65B0");
+          return ok(request2.requestId, result);
         }
         case "commentaryFollowUp": {
           if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
@@ -6328,7 +6855,12 @@ var GoRpcHost = class {
           if (!this.commentary) return fail2(request2.requestId, "COMMENTARY_UNAVAILABLE", "CommentaryService \u672A\u542F\u7528");
           const p = payload;
           if (p.action === "get") return ok(request2.requestId, { action: "get", config: this.commentary.getLlmConfig() });
-          if (p.action === "set") return ok(request2.requestId, { action: "set", config: this.commentary.saveLlmConfig(p) });
+          if (p.action === "set") {
+            const config = this.commentary.saveLlmConfig(p);
+            this.explanationGeneration++;
+            this.emit("engineStatus", this.statusView());
+            return ok(request2.requestId, { action: "set", config });
+          }
           if (p.action === "test") return ok(request2.requestId, { action: "test", result: await this.commentary.testLlm() });
           return fail2(request2.requestId, "BAD_REQUEST", "action \u5FC5\u987B\u662F get/set/test");
         }
@@ -6367,19 +6899,28 @@ var GoRpcHost = class {
     if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
   }
   stamp() {
-    return { bootId: this.bootId, docEpoch: this.docEpoch, rev: this.game.version };
+    return { bootId: this.bootId, docEpoch: this.docEpoch, rev: this.game.version, treeRev: this.game.treeRevision };
   }
   snapshotPayload() {
     return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision, stamp: this.stamp() };
   }
-  /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
+  /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
   cancelAllInFlight() {
+    const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
-    this.reviewReportService.cancel();
-    for (const controller of this.controllers.values()) controller.abort();
+    const reviewCancelled = this.reviewReportService.cancel();
+    let count = 0;
+    const controllers = [...this.controllers.values()];
+    for (const controller of controllers) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        count++;
+      }
+    }
     this.controllers.clear();
+    return { count, liveCancelled, reviewCancelled };
   }
-  replaceGameLocked(sgf, mode = "lenient", restore = "start") {
+  replaceGameLocked(sgf, mode = "lenient", cursorPath) {
     const old = this.game.getSnapshot();
     const hasMoves = old.line.some((entry) => !!entry.move) || old.variations.some((v2) => !!v2.move);
     if (this.library && this.game.version > this.savedRev && hasMoves) {
@@ -6391,35 +6932,38 @@ var GoRpcHost = class {
       }
     }
     this.cancelAllInFlight();
-    this.docEpoch++;
-    this.game.loadSgf(sgf, { mode });
-    if (restore === "start") this.game.goToStart();
-    this.savedRev = this.game.version;
-    return this.snapshotPayload();
-  }
-  replaceGame(sgf, mode = "lenient", restore = "start") {
-    if (this.replacing) throw new Error("LIBRARY_BUSY: \u53E6\u4E00\u4E2A\u6574\u5C40\u66FF\u6362\u6B63\u5728\u8FDB\u884C");
-    this.replacing = true;
+    this.stagingSnapshot = true;
     try {
-      return this.replaceGameLocked(sgf, mode, restore);
+      this.game.loadSgf(sgf, { mode });
+      this.docEpoch++;
+      syncCanonicalEngineRules(this.game);
+      if (Array.isArray(cursorPath) && cursorPath.length) {
+        let node = this.game.getNode(this.game.getSnapshot().path[0] ?? "");
+        for (const step of cursorPath) {
+          const child = node?.children.find((c) => c.move && c.move.color === step.color && (c.move.point === null ? step.point === null : !!step.point && c.move.point.x === step.point.x && c.move.point.y === step.point.y));
+          if (!child) break;
+          node = child;
+        }
+        if (node) this.game.selectNode(node.id);
+      }
+      this.savedRev = this.game.version;
     } finally {
-      this.replacing = false;
+      this.stagingSnapshot = false;
     }
+    const final = this.snapshotPayload();
+    this.emit("snapshot", final);
+    return final;
   }
-  async syncPayload(sinceSeq) {
+  async syncPayload(boardOnly) {
+    const engine = await this.statusFresh();
+    const base = { ...this.snapshotPayload(), seq: this.seq, sourceInfo: this.game.sourceInfo, engine };
+    if (boardOnly) return base;
     const evaluations = [...this.game.evalCache.entries()].map(([nodeId, evaluation]) => ({
       nodeId,
       evaluation,
       analysisRevision: this.game.analysisRevision
     }));
-    return {
-      ...this.snapshotPayload(),
-      sgf: this.game.toSgf(),
-      seq: this.seq,
-      evaluations,
-      sourceInfo: this.game.sourceInfo,
-      engine: await this.statusFresh()
-    };
+    return { ...base, evaluations, sgf: this.game.toSgf() };
   }
   /** 同步视图：只用缓存信息，不调用引擎（事件推送里用） */
   statusView() {
@@ -6433,6 +6977,8 @@ var GoRpcHost = class {
       ...this.engineVersion ? { version: this.engineVersion } : {},
       recentLogs: [...this.logs],
       autoAnalyze: this.autoAnalyze,
+      autoVersion: this.autoVersion,
+      explanationGeneration: this.explanationGeneration,
       live: { ...this.liveOptions }
     };
   }
@@ -6465,11 +7011,156 @@ var GoRpcHost = class {
       return fail2(requestId, "ENGINE_ERROR", error instanceof Error ? error.message : String(error));
     }
   }
+  navigationLimits;
+  navigationFlights = /* @__PURE__ */ new Map();
+  windows;
+  #navigationKey;
+  // Opt in once at trusted host initialization. No remotely allocated owners.
+  configureNavigationWindows(owners, pages, width) {
+    if (this.windows || this.navigationFlights.size || this.game.navigationUsage.receipts)
+      throw Error("Navigation already active");
+    const windows = new NavigationWindows(this.game, this.bootId, owners, pages, width, this.navigationLimits);
+    this.windows = windows;
+    return {
+      open: (owner) => windows.open(owner),
+      // Only trusted page bootstrap can allocate this distinct command namespace.
+      openEval: (owner) => {
+        this.#navigationKey ??= crypto2.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+        const publicKey = crypto2.createPublicKey(this.#navigationKey).export({ format: "jwk" });
+        return { prefix: windows.open(owner, true), publicKey };
+      },
+      seal: (owner, name5) => windows.seal(owner, name5),
+      inventory: (owner) => windows.inventory(owner),
+      canRecover: () => !this.replacing && this.navigationFlights.size === 0,
+      canAbandon: (owner, name5) => windows.canAbandon(owner, name5),
+      abandon: (owner, name5) => !this.replacing && this.navigationFlights.size === 0 ? windows.abandon(owner, name5) : void 0
+    };
+  }
+  // Trusted in-process entry point. Never obtain the subject from the JSON body.
+  navigationCommand(subject, request2) {
+    const id = request2.requestId;
+    const reject = (code2) => Promise.resolve(fail2(id, code2, code2));
+    const read = request2.type === "navigationReceipt";
+    const p = request2.payload;
+    if (request2.type === "navigationAck") {
+      if (!isObj4(p) || p.bootId !== this.bootId) return reject("STALE_DOCUMENT");
+      if (!this.windows || typeof p.requestId !== "string") return reject("BAD_ACK");
+      const address2 = this.windows.locate(subject, p.requestId);
+      if (typeof address2 === "string") return reject(address2);
+      return this.windows.confirm(address2, p) ? Promise.resolve(ok(id, { confirmed: p.requestId })) : reject("BAD_ACK");
+    }
+    if (!isObj4(p) || !read && request2.type !== "navigate") return reject("BAD_REQUEST");
+    const commandId = read ? p.commandId : id;
+    const { nodeId, bootId, docEpoch, expectedRev, expectedTreeRev, knownTreeRev } = p;
+    const valid = (x) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+    const text = (x) => typeof x === "string" && !!x && x.length <= 256;
+    if (!text(subject) || !text(commandId) || !text(nodeId) || !text(bootId) || !valid(docEpoch) || [expectedRev, expectedTreeRev, knownTreeRev].some((x) => x !== void 0 && !valid(x))) return reject("BAD_REQUEST");
+    if (bootId !== this.bootId) return reject(read ? "OUTCOME_UNKNOWN" : "STALE_DOCUMENT");
+    const windows = this.windows;
+    if (!windows && commandId.startsWith("@nav/")) return reject("SPACE_CLOSED");
+    const address = windows?.locate(subject, commandId);
+    if (typeof address === "string") return reject(address);
+    const extended = commandId.startsWith("@nav/e1/");
+    const fromNode = p.fromNode;
+    if (extended ? !address || !this.#navigationKey || p.evalFence !== 1 || !text(fromNode) || !valid(expectedRev) || !valid(expectedTreeRev) || knownTreeRev !== expectedTreeRev : p.evalFence !== void 0) return reject("BAD_REQUEST");
+    const key = JSON.stringify([bootId, subject, commandId]);
+    const encoded = JSON.stringify([
+      ...extended ? ["navigate/3", commandId, fromNode] : address ? ["navigate/2", commandId] : ["navigate/1"],
+      bootId,
+      docEpoch,
+      expectedTreeRev ?? null,
+      expectedRev ?? null,
+      nodeId
+    ]);
+    const binding = typeof crypto2.hash === "function" ? crypto2.hash("sha256", encoded, "hex") : createHash2("sha256").update(encoded).digest("hex");
+    const existing = address?.slot.entries.get(address.seq);
+    if (existing && existing.binding !== binding) return reject("COMMAND_CONFLICT");
+    if (existing?.rejected) return reject(existing.rejected);
+    const receipt = this.game.navigationReceipt(key);
+    if (receipt) {
+      if (receipt.binding !== binding) return reject("COMMAND_CONFLICT");
+      return Promise.resolve(read ? ok(id, receipt) : { ...ok(id, { replay: true }), navigationReceipt: receipt });
+    }
+    const flight = this.navigationFlights.get(key);
+    if (flight) {
+      if (flight.binding !== binding) return reject("COMMAND_CONFLICT");
+      return read ? reject("IN_PROGRESS") : flight.promise;
+    }
+    if (read) return reject("OUTCOME_UNKNOWN");
+    if (this.navigationFlights.size >= 64) return reject("NAVIGATION_BUSY");
+    if (windows && address) {
+      const refused = windows.admit(
+        address,
+        key,
+        binding,
+        valid(expectedRev) ? expectedRev : void 0,
+        valid(expectedTreeRev) ? expectedTreeRev : void 0
+      );
+      if (refused) return reject(refused);
+    }
+    const execute = () => {
+      if (windows && address && !windows.canPublish(address))
+        return fail2(id, address.slot.sealed ? "SPACE_CLOSED" : "NAVIGATION_BUSY", "\u5BFC\u822A\u672A\u63D0\u4EA4");
+      const before = this.game.version;
+      const fence = this.game.navigationFence;
+      const stale = extended ? !valid(expectedRev) || expectedRev < fence || expectedRev > before || fromNode !== this.game.current.id : expectedRev !== void 0 && expectedRev !== before;
+      if (this.replacing || docEpoch !== this.docEpoch || expectedTreeRev !== void 0 && expectedTreeRev !== this.game.treeRevision || stale) return fail2(id, "STALE_DOCUMENT", "\u68CB\u5C40\u5DF2\u66F4\u65B0");
+      if (!this.game.getNode(nodeId)) return fail2(id, "NOT_FOUND", "\u8282\u70B9\u4E0D\u5B58\u5728");
+      const after = before + Number(nodeId !== fromNode);
+      const witness = extended ? { fence, before, proof: crypto2.sign(
+        "sha256",
+        Buffer.from(JSON.stringify(["nav-proof/1", binding, fence, before, after])),
+        { key: this.#navigationKey, dsaEncoding: "ieee-p1363" }
+      ).toString("base64") } : void 0;
+      const committed = this.game.commitNavigation(key, {
+        ...witness,
+        requestId: commandId,
+        binding,
+        nodeId,
+        bootId,
+        docEpoch
+      }, this.navigationLimits);
+      if (!committed) return fail2(id, "NAVIGATION_BUSY", "\u5BFC\u822A\u8BB0\u5F55\u5BB9\u91CF\u5DF2\u6EE1");
+      if (this.game.version !== committed.rev || this.docEpoch !== committed.docEpoch)
+        return { ...ok(id, { superseded: true }), navigationReceipt: committed };
+      const result = this.snapshotPayload();
+      if (knownTreeRev === committed.treeRev) {
+        const { tree, ...snapshotWithoutTree } = result.snapshot;
+        return {
+          ...ok(id, { stamp: result.stamp, analysisRevision: result.analysisRevision, snapshotWithoutTree }),
+          navigationReceipt: committed
+        };
+      }
+      return { ...ok(id, result), navigationReceipt: committed };
+    };
+    const promise = Promise.resolve().then(() => {
+      let result;
+      try {
+        return result = execute();
+      } finally {
+        if (windows && address && !result?.ok) windows.finish(address, result?.error?.code ?? "INTERNAL_ERROR");
+        this.navigationFlights.delete(key);
+      }
+    });
+    this.navigationFlights.set(key, { binding, promise });
+    return promise;
+  }
   navigate(requestId, payload) {
     if (!payload || typeof payload.nodeId !== "string") return fail2(requestId, "BAD_REQUEST", "nodeId \u5FC5\u586B");
+    if (payload.knownTreeRev !== void 0 && (!Number.isSafeInteger(payload.knownTreeRev) || payload.knownTreeRev < 0)) {
+      return fail2(requestId, "BAD_REQUEST", "\u6811\u7248\u672C\u65E0\u6548");
+    }
+    if ((payload.bootId !== void 0 || payload.docEpoch !== void 0) && (payload.bootId !== this.bootId || payload.docEpoch !== this.docEpoch)) {
+      return fail2(requestId, "STALE_DOCUMENT", "\u68CB\u5C40\u5DF2\u5207\u6362\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u8282\u70B9");
+    }
     if (!this.game.getNode(payload.nodeId)) return fail2(requestId, "NOT_FOUND", `\u8282\u70B9 ${payload.nodeId} \u4E0D\u5B58\u5728`);
     this.game.selectNode(payload.nodeId);
-    return ok(requestId, this.snapshotPayload());
+    const result = this.snapshotPayload();
+    if (payload.bootId === this.bootId && payload.docEpoch === this.docEpoch && payload.knownTreeRev === this.game.treeRevision) {
+      const { tree, ...snapshotWithoutTree } = result.snapshot;
+      return ok(requestId, { stamp: result.stamp, analysisRevision: result.analysisRevision, snapshotWithoutTree });
+    }
+    return ok(requestId, result);
   }
   play(requestId, payload) {
     if (!payload || !("point" in payload)) return fail2(requestId, "BAD_REQUEST", "point \u5FC5\u586B\uFF08pass \u7528 null\uFF09");
@@ -6484,22 +7175,13 @@ var GoRpcHost = class {
   loadSgf(requestId, payload) {
     if (!payload || typeof payload.sgf !== "string") return fail2(requestId, "BAD_REQUEST", "sgf \u5FC5\u586B");
     try {
-      const next = this.replaceGame(payload.sgf, payload.mode ?? "lenient", "start");
-      if (syncCanonicalEngineRules(this.game)) {
-        this.savedRev = this.game.version;
+      if (this.replacing) return fail2(requestId, "LIBRARY_BUSY", "\u5DF2\u6709\u6574\u5C40\u66FF\u6362\u6B63\u5728\u8FDB\u884C");
+      this.replacing = true;
+      try {
+        return ok(requestId, this.replaceGameLocked(payload.sgf, payload.mode, payload.cursorPath));
+      } finally {
+        this.replacing = false;
       }
-      if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
-        let node = this.game.getNode(this.game.getSnapshot().path[0] ?? "");
-        for (const step of payload.cursorPath) {
-          const child = node?.children.find((c) => c.move && c.move.color === step.color && (c.move.point === null ? step.point === null : !!step.point && c.move.point.x === step.point.x && c.move.point.y === step.point.y));
-          if (!child) break;
-          node = child;
-        }
-        if (node) this.game.selectNode(node.id);
-      }
-      const after = this.snapshotPayload();
-      this.emit("snapshot", after);
-      return ok(requestId, after);
     } catch (error) {
       return fail2(requestId, "INVALID_SGF", error instanceof Error ? error.message : String(error));
     }
@@ -6557,16 +7239,13 @@ var GoRpcHost = class {
     return ok(payload.targetRequestId, { cancelled: true });
   }
   cancelAll(requestId) {
-    const count = this.controllers.size;
-    this.cancelAllInFlight();
-    return ok(requestId, { cancelled: true, count });
+    const result = this.cancelAllInFlight();
+    return ok(requestId, { cancelled: result.count > 0 || result.liveCancelled || result.reviewCancelled, count: result.count });
   }
   promoteVariation(requestId, payload) {
     if (!payload || typeof payload.nodeId !== "string") return fail2(requestId, "BAD_REQUEST", "nodeId \u5FC5\u586B");
     if (!this.game.promoteVariation(payload.nodeId)) return fail2(requestId, "MAINLINE", "\u8BE5\u5206\u652F\u4E0D\u5B58\u5728\u6216\u5DF2\u7ECF\u662F\u4E3B\u7EBF");
-    const next = this.snapshotPayload();
-    this.emit("snapshot", next);
-    return ok(requestId, next);
+    return ok(requestId, this.snapshotPayload());
   }
   setInfo(requestId, payload) {
     if (!payload || typeof payload !== "object") return fail2(requestId, "BAD_REQUEST", "\u8BBE\u7F6E\u5185\u5BB9\u5FC5\u586B");
@@ -6654,8 +7333,10 @@ var GoRpcHost = class {
   setAutoAnalyze(requestId, payload) {
     if (typeof payload?.enabled !== "boolean") return fail2(requestId, "BAD_REQUEST", "enabled \u5FC5\u987B\u662F\u5E03\u5C14\u503C");
     this.autoAnalyze = payload.enabled;
+    this.autoVersion++;
+    if (!payload.enabled) this.live?.cancelAutomatic?.();
     this.emit("engineStatus", this.statusView());
-    return ok(requestId, { enabled: this.autoAnalyze });
+    return ok(requestId, { enabled: this.autoAnalyze, autoVersion: this.autoVersion });
   }
   setLiveOptions(requestId, payload) {
     const next = {};
@@ -6748,11 +7429,7 @@ var GoRpcHost = class {
     try {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash2("sha256").update(loaded.sgf, "utf8").digest("hex");
-      const next = this.replaceGameLocked(loaded.sgf, "lenient", payload.restore ?? "start");
-      const changed = syncCanonicalEngineRules(this.game);
-      const normalized = changed ? this.snapshotPayload() : next;
-      this.savedRev = this.game.version;
-      this.emit("snapshot", normalized);
+      const normalized = this.replaceGameLocked(loaded.sgf);
       const result = { ...normalized, stamp: normalized.stamp, entry: loaded.entry, sgfHash };
       return ok(requestId, result);
     } catch (e) {
@@ -6773,8 +7450,13 @@ var GoRpcHost = class {
     if (!this.library) return fail2(requestId, "UNAVAILABLE", "\u68CB\u8C31\u5E93\u672A\u542F\u7528");
     if (!payload || typeof payload.sgf !== "string") return fail2(requestId, "BAD_REQUEST", "sgf \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
     try {
+      const docEpoch = this.docEpoch;
+      const rev = this.game.version;
+      const matchesCurrent = payload.sgf === this.game.toSgf();
       const entry = await this.library.save(payload);
-      this.savedRev = this.game.version;
+      if (matchesCurrent && docEpoch === this.docEpoch && rev === this.game.version) {
+        this.savedRev = rev;
+      }
       return ok(requestId, entry);
     } catch (e) {
       return fail2(requestId, "LIBRARY_ERROR", e instanceof Error ? e.message : String(e));
@@ -6887,7 +7569,7 @@ var GoRpcHost = class {
     }
   }
   emit(type, payload) {
-    const event = { seq: ++this.seq, type, payload, analysisRevision: this.game.analysisRevision };
+    const event = { bootId: this.bootId, docEpoch: this.docEpoch, seq: ++this.seq, type, payload, analysisRevision: this.game.analysisRevision };
     this.events.push(event);
     if (this.events.length > this.maxEvents) this.events.splice(0, this.events.length - this.maxEvents);
     for (const waiter of [...this.waiters]) {
@@ -7391,8 +8073,8 @@ function computeEvidenceLoss(evidence) {
   if (!actual) {
     return { scoreLoss: 0, winrateLoss: 0, reliable: false, reason: "actual-move-not-in-candidates" };
   }
-  const sign = evidence.player === "B" ? 1 : -1;
-  const scoreLoss = Math.max(0, sign * (best.scoreLeadBlack - actual.scoreLeadBlack));
+  const sign2 = evidence.player === "B" ? 1 : -1;
+  const scoreLoss = Math.max(0, sign2 * (best.scoreLeadBlack - actual.scoreLeadBlack));
   const bestWr = evidence.player === "B" ? best.winrateBlack : 1 - best.winrateBlack;
   const actualWr = evidence.player === "B" ? actual.winrateBlack : 1 - actual.winrateBlack;
   const winrateLoss = Math.max(0, bestWr - actualWr);
@@ -8368,23 +9050,23 @@ function candidateViews2(cands, toPlay, size, perspective = "black") {
   const maxVisits = Math.max(1, ...cands.map((c) => c.visits));
   const best = cands[0];
   const out = [];
-  cands.forEach((c, index) => {
+  cands.forEach((c, index2) => {
     if (!c.move) return;
     const loss = Math.max(0, s * best.scoreLead - s * c.scoreLead);
     const wr = perspective === "black" ? c.winrate : toPlay === "B" ? c.winrate : 1 - c.winrate;
     const lead = perspective === "black" ? c.scoreLead : s * c.scoreLead;
     out.push({
-      index,
+      index: index2,
       gtp: pointToGtp(c.move, size),
       x: c.move.x,
       y: c.move.y,
       scale: Math.sqrt(c.visits / maxVisits),
-      fill: RANK_COLORS[Math.min(index, RANK_COLORS.length - 1)],
-      rankLabel: RANK_LABELS[Math.min(index, RANK_LABELS.length - 1)],
+      fill: RANK_COLORS[Math.min(index2, RANK_COLORS.length - 1)],
+      rankLabel: RANK_LABELS[Math.min(index2, RANK_LABELS.length - 1)],
       winrateText: (wr * 100).toFixed(wr >= 0.995 || wr <= 5e-3 ? 0 : 1).replace(/\.0$/, ""),
       scoreText: `${lead >= 0 ? "+" : "\u2212"}${Math.abs(lead).toFixed(1)}`,
-      isBest: index === 0,
-      showLabel: index < 6 && c.visits >= maxVisits * 0.03,
+      isBest: index2 === 0,
+      showLabel: index2 < 6 && c.visits >= maxVisits * 0.03,
       loss
     });
   });
@@ -8505,6 +9187,26 @@ function renderPvOverlay(s, candidateIndex) {
   });
   return out;
 }
+function hitShapes(s) {
+  if (!s.interactive) return "";
+  const ghost = s.nextPlayer === "B" ? "b" : "w";
+  let hits = "";
+  for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    if (s.board[y][x]) continue;
+    hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/><circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
+  }
+  return hits;
+}
+function renderBoardDynamicLayers(s) {
+  return {
+    "gb-layer-own": ownershipShapes(s),
+    "gb-layer-hit": hitShapes(s),
+    "gb-layer-stones": stoneShapes(s),
+    "gb-layer-cand": !isPvActive(s) ? candidateShapes(s) : "",
+    "gb-layer-marks": markerShapes(s) + deadStoneShapes(s),
+    "gb-layer-preview": previewPvShapes(s)
+  };
+}
 function renderBoardSvg(s) {
   const { w, h } = boardPixels(s.size);
   const x1 = px(s.size.w - 1), y1 = px(s.size.h - 1);
@@ -8517,22 +9219,15 @@ function renderBoardSvg(s) {
     for (let i = 0; i < s.size.w; i++) coords += `<text x="${px(i)}" y="${MARGIN - 14}" style="fill:#6b4f1d;font-size:11px;text-anchor:middle">${GTP_COLUMNS_UI[i]}</text><text x="${px(i)}" y="${y1 + 20}" fill="#6b4f1d" font-size="11" text-anchor="middle">${GTP_COLUMNS_UI[i]}</text>`;
     for (let j = 0; j < s.size.h; j++) coords += `<text x="${MARGIN - 16}" y="${px(j)}" fill="#6b4f1d" font-size="11" text-anchor="middle">${s.size.h - j}</text><text x="${x1 + 17}" y="${px(j)}" fill="#6b4f1d" font-size="11" text-anchor="middle">${s.size.h - j}</text>`;
   }
-  let hits = "";
-  if (s.interactive) {
-    const ghost = s.nextPlayer === "B" ? "b" : "w";
-    for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
-      if (s.board[y][x]) continue;
-      hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/><circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
-    }
-  }
+  const hits = hitShapes(s);
   return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}\xD7${s.size.h} \u56F4\u68CB\u68CB\u76D8" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient><radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs><rect class="gb-wood" width="${w}" height="${h}" rx="6" style="fill:#dcb35c"/><path class="gb-grid" d="${grid}" style="stroke:#6b4f1d;stroke-width:1;fill:none"/>${stars}<g class="gb-coords">${coords}</g><g class="gb-layer-own">${ownershipShapes(s)}</g><g class="gb-layer-hit">${hits}</g><g class="gb-layer-stones">${stoneShapes(s)}</g><g class="gb-layer-cand"${s.dimCandidates ? ' opacity="0.45"' : ""}>${!isPvActive(s) ? candidateShapes(s) : ""}</g><g class="gb-layer-marks">${markerShapes(s)}${deadStoneShapes(s)}</g><g class="gb-layer-preview">${previewPvShapes(s)}</g><g class="gb-slot-pv" data-slot="pv">${s.pvIndex !== null && s.pvIndex !== void 0 ? renderPvOverlay(s, s.pvIndex) : ""}</g></svg>`;
 }
 
 // packages/board-ui/src/render-chart.ts
 var LAYOUT = { w: 640, h: 190, l: 38, r: 38, t: 14, b: 22 };
 function chartModel(line, currentId) {
-  const points = line.map((e, index) => ({
-    index,
+  const points = line.map((e, index2) => ({
+    index: index2,
     winrate: e.evaluation?.winrate ?? null,
     scoreLead: e.evaluation?.scoreLead ?? null
   }));
@@ -8707,10 +9402,26 @@ var BoardView = class {
       this.cb.onHoverCandidate?.(null);
     }
   };
+  staticSig = "";
   update(state) {
     this.state = state;
     if (this.hover !== null && !state.candidates[this.hover]) this.hover = null;
-    this.el.innerHTML = renderBoardSvg(state);
+    const staticSig = `${state.size.w}x${state.size.h}|${state.showCoords}|${state.uid}`;
+    if (staticSig !== this.staticSig || !this.el.querySelector("svg.gb")) {
+      this.el.innerHTML = renderBoardSvg(state);
+      this.staticSig = staticSig;
+    } else {
+      const layers = renderBoardDynamicLayers(state);
+      for (const [cls, html] of Object.entries(layers)) {
+        const g = this.el.querySelector(`.${cls}`);
+        if (g) g.innerHTML = html;
+      }
+      const cand = this.el.querySelector(".gb-layer-cand");
+      if (cand) {
+        if (state.dimCandidates) cand.setAttribute("opacity", "0.45");
+        else cand.removeAttribute("opacity");
+      }
+    }
     this.applyPv();
   }
   applyPv() {
@@ -8777,10 +9488,10 @@ var ChartView = class {
 };
 function keyMoveListHtml(chips, selected = null) {
   if (!chips.length) return "";
-  const list = chips.map((chip, index) => {
+  const list = chips.map((chip, index2) => {
     const label = `\u7B2C${chip.moveNumber}\u624B ${chip.color === "B" ? "\u9ED1" : "\u767D"} \u2212${chip.lossScore.toFixed(1)}\u76EE`;
     const rec = chip.recommended ? ` \xB7 \u63A8\u8350${escapeXml(chip.recommended)}` : "";
-    return `<button class="gw-btn ${escapeXml(chip.severity)}" data-act="key" data-index="${index}" aria-pressed="${index === selected}">${label}${rec}</button>`;
+    return `<button class="gw-btn ${escapeXml(chip.severity)}" data-act="key" data-index="${index2}" aria-pressed="${index2 === selected}">${label}${rec}</button>`;
   }).join("");
   return `<p class="gw-h" style="margin-top:10px">\u5173\u952E\u624B\uFF08\u70B9\u51FB\u5B9A\u4F4D\uFF09</p><div class="gw-keys">${list}</div>`;
 }
@@ -9310,6 +10021,9 @@ var GoWorkbench = class {
   message = "";
   lastRequested = "";
   scheduled = false;
+  lastModesHtml = "";
+  lastBtnsHtml = "";
+  lastInfoHtml = "";
   destroyed = false;
   guess;
   reviewMoves = [];
@@ -9429,10 +10143,10 @@ var GoWorkbench = class {
         this.setMessage("\u7EDF\u8BA1\u5DF2\u6E05\u96F6");
         break;
       case "key": {
-        const index = Number(t.dataset.index);
-        const chip = this.reviewChips(g.getSnapshot())[index];
+        const index2 = Number(t.dataset.index);
+        const chip = this.reviewChips(g.getSnapshot())[index2];
         if (!chip) break;
-        this.selectedKey = index;
+        this.selectedKey = index2;
         const entry = g.getSnapshot().line.find((e2) => e2.moveNumber === chip.moveNumber);
         if (entry) g.selectNode(entry.id);
         this.schedule();
@@ -9557,9 +10271,9 @@ var GoWorkbench = class {
   onHover = (e) => {
     const t = e.target.closest("[data-cand]");
     if (!t) return;
-    const index = Number(t.dataset.cand);
-    if (Number.isFinite(index) && index !== this.focusCandidate) {
-      this.focusCandidate = index;
+    const index2 = Number(t.dataset.cand);
+    if (Number.isFinite(index2) && index2 !== this.focusCandidate) {
+      this.focusCandidate = index2;
       this.updateBoard();
     }
   };
@@ -9782,17 +10496,29 @@ var GoWorkbench = class {
     const b = MODE_BEHAVIOR[this.mode];
     const rev = this.game.analysisRevision ?? 0;
     if (s.evaluation) this.lastEval = { evaluation: s.evaluation, revision: rev };
-    this.el.modes.innerHTML = MODES.map((m) => `<button role="tab" data-act="mode" data-mode="${m}" aria-selected="${m === this.mode}">${MODE_LABELS[m]}</button>`).join("");
+    const modesHtml = MODES.map((m) => `<button role="tab" data-act="mode" data-mode="${m}" aria-selected="${m === this.mode}">${MODE_LABELS[m]}</button>`).join("");
+    if (modesHtml !== this.lastModesHtml) {
+      this.el.modes.innerHTML = modesHtml;
+      this.lastModesHtml = modesHtml;
+    }
     const hasPrev = s.currentId !== this.game.root.id, hasNext = this.game.current.children.length > 0;
     const btn = (act, label, text, extra = "", pressed) => `<button class="gw-btn" data-act="${act}" aria-label="${label}" title="${label}" ${pressed === void 0 ? "" : `aria-pressed="${pressed}"`} ${extra}>${text}</button>`;
-    this.el.btns.innerHTML = btn("first", "\u56DE\u5230\u5F00\u5C40", "\u23EE", hasPrev ? "" : "disabled") + btn("prev", "\u4E0A\u4E00\u624B", "\u25C0", hasPrev ? "" : "disabled") + btn("next", "\u4E0B\u4E00\u624B", "\u25B6", hasNext ? "" : "disabled") + btn("last", "\u5230\u672B\u5C3E", "\u23ED", hasNext ? "" : "disabled") + (b.showCandidates ? btn("numbers", "\u5207\u6362\u624B\u6570\u663E\u793A", `\u624B\u6570:${{ off: "\u65E0", last: "\u8FD1", all: "\u5168" }[this.numbers]}`) + btn("ownership", "\u9886\u5730\u663E\u793A", "\u9886\u5730", "", this.showOwnership) + btn("perspective", "\u5207\u6362\u6570\u503C\u89C6\u89D2", this.perspective === "black" ? "\u9ED1\u65B9\u89C6\u89D2" : "\u884C\u68CB\u65B9\u89C6\u89D2") : "") + (this.opts.host?.requestReview && this.mode !== "kifu" ? btn("review", "\u6574\u76D8\u590D\u76D8", "\u6574\u76D8\u590D\u76D8") : "");
+    const btnsHtml = btn("first", "\u56DE\u5230\u5F00\u5C40", "\u23EE", hasPrev ? "" : "disabled") + btn("prev", "\u4E0A\u4E00\u624B", "\u25C0", hasPrev ? "" : "disabled") + btn("next", "\u4E0B\u4E00\u624B", "\u25B6", hasNext ? "" : "disabled") + btn("last", "\u5230\u672B\u5C3E", "\u23ED", hasNext ? "" : "disabled") + (b.showCandidates ? btn("numbers", "\u5207\u6362\u624B\u6570\u663E\u793A", `\u624B\u6570:${{ off: "\u65E0", last: "\u8FD1", all: "\u5168" }[this.numbers]}`) + btn("ownership", "\u9886\u5730\u663E\u793A", "\u9886\u5730", "", this.showOwnership) + btn("perspective", "\u5207\u6362\u6570\u503C\u89C6\u89D2", this.perspective === "black" ? "\u9ED1\u65B9\u89C6\u89D2" : "\u884C\u68CB\u65B9\u89C6\u89D2") : "") + (this.opts.host?.requestReview && this.mode !== "kifu" ? btn("review", "\u6574\u76D8\u590D\u76D8", "\u6574\u76D8\u590D\u76D8") : "");
+    if (btnsHtml !== this.lastBtnsHtml) {
+      this.el.btns.innerHTML = btnsHtml;
+      this.lastBtnsHtml = btnsHtml;
+    }
     this.updateBoard();
     this.el.chartCard.hidden = !b.showChart;
     if (b.showChart) this.chartView.update(chartModel(s.line, s.currentId));
     this.el.status.textContent = s.trusted ? this.message : this.message || "\u26A0 \u5F53\u524D\u5206\u652F\u542B\u975E\u6CD5\u7740\u6CD5\uFF0C\u5C40\u9762\u4E0D\u53EF\u4FE1\uFF0C\u5206\u6790\u5DF2\u505C\u7528";
     this.renderTopbar();
     this.renderLive();
-    this.el.info.innerHTML = this.infoHtml(s);
+    const infoHtml = this.infoHtml(s);
+    if (infoHtml !== this.lastInfoHtml) {
+      this.el.info.innerHTML = infoHtml;
+      this.lastInfoHtml = infoHtml;
+    }
     this.renderSettingsIfNeeded(s);
     if (this.engineStatus !== this.engineRendered) this.renderEngine();
   }
@@ -9954,10 +10680,11 @@ var IDLE = Object.freeze({
 
 // packages/suite/src/plugin.ts
 import { appendFileSync as appendFileSync2 } from "node:fs";
-import { basename } from "node:path";
+import { basename, join as join3 } from "node:path";
+import { homedir as homedir3 } from "node:os";
 
 // packages/suite/src/library.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { mkdirSync as mkdirSync2, promises as fs9, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
 import os4 from "node:os";
 import path9 from "node:path";
@@ -10185,7 +10912,7 @@ var DeployService = class {
         kind: "engine",
         platform: { os: platform.os, arch: platform.arch, abi: platform.abi },
         backend: platform.backend === "unknown" ? "cpu" : platform.backend,
-        license: "MPL-2.0",
+        license: "MIT",
         compatibility: "verified",
         provenance: { project: "KataGo", upstream: "https://github.com/lightvector/KataGo", buildNotes: "one-click local source", acquiredAt: (/* @__PURE__ */ new Date()).toISOString() }
       });
@@ -10250,11 +10977,133 @@ var DeployService = class {
 };
 
 // packages/suite/src/rpc/bridge.ts
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
 import { appendFileSync } from "node:fs";
+
+// packages/suite/src/rpc/navigation-pages.ts
+import { randomBytes } from "node:crypto";
+var PAGE_COUNT = 8;
+var IDLE_MS = 15 * 6e4;
+var NAVIGATION_HEADER = "x-gosoul-navigation";
+var NAVIGATION_OPEN_HEADER = "x-gosoul-navigation-open";
+var NAVIGATION_RECOVER_HEADER = "x-gosoul-navigation-recover";
+var NAVIGATION_REAP_HEADER = "x-gosoul-navigation-reap";
+var aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted").get;
+function peerTerminated(signal) {
+  return aborted.call(signal) === true;
+}
+var registries = /* @__PURE__ */ new WeakMap();
+function existingNavigationPages(host) {
+  return registries.get(host);
+}
+function navigationPages(host) {
+  let pages = registries.get(host);
+  if (!pages) {
+    pages = new NavigationPages(host);
+    registries.set(host, pages);
+  }
+  return pages;
+}
+var NavigationPages = class {
+  constructor(host, now = Date.now) {
+    this.host = host;
+    this.now = now;
+    this.windows = host.configureNavigationWindows(this.owners, 1, 4);
+  }
+  owners = Array.from({ length: PAGE_COUNT }, (_, i) => `web-page-${i}`);
+  windows;
+  pages = /* @__PURE__ */ new Map();
+  seal(p) {
+    p.sealed = true;
+    const empty = this.windows.seal(p.owner, p.prefix);
+    if (empty) this.pages.delete(p.token);
+    return empty;
+  }
+  open(peer) {
+    if (peerTerminated(peer.signal)) return void 0;
+    for (const p of this.pages.values()) {
+      if (p.sealed || this.now() - p.touched >= IDLE_MS) this.seal(p);
+    }
+    const busy = new Set([...this.pages.values()].map((p) => p.owner));
+    const owner = this.owners.find((o) => !busy.has(o));
+    if (!owner) return void 0;
+    const grant = this.windows.openEval(owner);
+    const token = randomBytes(32).toString("hex");
+    this.pages.set(token, { peer, owner, prefix: grant.prefix, token, touched: this.now(), sealed: false });
+    return { ...grant, token, bootId: this.host.streamBoot, idleMs: IDLE_MS };
+  }
+  // Explicit same-Peer recovery, only when capacity is exhausted. A clock
+  // never confirms a command. Recent or notification-pinned pages survive.
+  recover(peer) {
+    const result = { released: 0, abandoned: 0 };
+    if (peerTerminated(peer.signal) || !this.windows.canRecover() || this.pages.size < PAGE_COUNT) return result;
+    const now = this.now();
+    const expired = [...this.pages.values()].filter((p) => p.peer.id === peer.id && p.peer.signal === peer.signal && now - p.touched >= IDLE_MS);
+    for (const p of expired) if (this.seal(p)) result.released++;
+    if (result.released) return result;
+    for (const p of expired) {
+      const n = this.windows.abandon(p.owner, p.prefix);
+      if (n === void 0) continue;
+      this.pages.delete(p.token);
+      result.released++;
+      result.abandoned += n;
+    }
+    return result;
+  }
+  // Pressure-driven, two-step host reclamation. The hint is read-only; the
+  // caller cannot name a target and does not acquire the dead Peer's rights.
+  canReapTerminated() {
+    const now = this.now();
+    return this.pages.size >= PAGE_COUNT && this.windows.canRecover() && [...this.pages.values()].some((p) => this.expiredTerminated(p, now) && this.windows.canAbandon(p.owner, p.prefix));
+  }
+  expiredTerminated(p, now) {
+    return peerTerminated(p.peer.signal) && now - p.touched >= IDLE_MS;
+  }
+  reapTerminated() {
+    const result = { released: 0, abandoned: 0 };
+    if (!this.canReapTerminated()) return result;
+    const now = this.now();
+    const expired = [...this.pages.values()].filter((p) => this.expiredTerminated(p, now));
+    for (const p of this.pages.values()) {
+      if ((p.sealed || now - p.touched >= IDLE_MS) && this.seal(p)) result.released++;
+    }
+    if (result.released) return result;
+    for (const p of expired) {
+      const n = this.windows.abandon(p.owner, p.prefix);
+      if (n === void 0) continue;
+      this.pages.delete(p.token);
+      result.released++;
+      result.abandoned += n;
+    }
+    return result;
+  }
+  subject(req, peer) {
+    const p = this.get(req, peer);
+    if (!p) return void 0;
+    p.touched = this.now();
+    return p.owner;
+  }
+  close(req, peer) {
+    const p = this.get(req, peer);
+    return p ? this.seal(p) : void 0;
+  }
+  sealAll() {
+    for (const p of this.pages.values()) this.seal(p);
+  }
+  get(req, peer) {
+    const token = req.headers[NAVIGATION_HEADER];
+    const page = typeof token === "string" && /^[0-9a-f]{64}$/.test(token) ? this.pages.get(token) : void 0;
+    return page?.peer.id === peer.id && page.peer.signal === peer.signal && !peerTerminated(peer.signal) ? page : void 0;
+  }
+};
+
+// packages/suite/src/rpc/bridge.ts
 var GO_RPC_PATH = "/api/go-katago/rpc";
 var GO_DIAG_PATH = "/api/go-katago/diag";
 var GO_SOUL_RPC_PATH = "/api/gosoul/rpc";
-var DIAG_LOG = process.env.DSH_GO_BOOT_LOG ?? "/root/.dsh-gosoul-boot.log";
+var GO_NAVIGATION_PATH = "/api/gosoul/navigation";
+var DIAG_LOG = process.env.DSH_GO_BOOT_LOG ?? join2(homedir2(), ".dsh-gosoul-boot.log");
 function sameOriginOk(req) {
   try {
     const host = String(req.headers.host || "");
@@ -10271,6 +11120,19 @@ function sameOriginOk(req) {
     } catch {
       return false;
     }
+  } catch {
+    return false;
+  }
+}
+function navigationOriginOk(req) {
+  const peer = req.socket.remoteAddress;
+  const origin = req.headers.origin;
+  if (!peer || !/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(peer) || typeof origin !== "string" || !req.headers.host || !sameOriginOk(req)) return false;
+  const site = req.headers["sec-fetch-site"];
+  if (site !== void 0 && site !== "same-origin") return false;
+  try {
+    const u = new URL(origin);
+    return ["http:", "https:"].includes(u.protocol) && u.origin === origin;
   } catch {
     return false;
   }
@@ -10293,25 +11155,47 @@ function mountGoRpcBridge(ctx, host) {
   if (!webServer || typeof webServer.register !== "function") return void 0;
   const connection = findService(ctx, "connection");
   const handler = createNodeHttpHandler(host, { path: GO_RPC_PATH, pollTimeoutMs: 2e4 });
-  const soulHandler = createNodeHttpHandler(host, { path: GO_SOUL_RPC_PATH, pollTimeoutMs: 2e4 });
-  const rejectOrStatus = (req) => {
-    if (connection && typeof connection.requestRejection === "function") {
-      try {
-        const rejection = connection.requestRejection({ headers: req.headers });
-        if (rejection !== void 0 && rejection !== null && rejection !== false) {
-          if (typeof rejection === "number") return rejection;
-          if (typeof rejection === "object" && typeof rejection.status === "number") {
-            return rejection.status;
-          }
-          return 403;
-        }
-        return 0;
-      } catch {
-        return 403;
-      }
+  let pages = existingNavigationPages(host);
+  const soulHandler = createNodeHttpHandler(host, {
+    path: GO_SOUL_RPC_PATH,
+    pollTimeoutMs: 2e4,
+    navigationSubject: (req) => {
+      if (!navigationOriginOk(req)) return void 0;
+      const admission = navigationAdmission(req);
+      return "peer" in admission ? pages?.subject(req, admission.peer) : void 0;
     }
-    return 0;
+  });
+  const rejectOrStatus = (req) => {
+    try {
+      if (!connection || typeof connection.requestRejection !== "function") return 503;
+      const rejection = connection.requestRejection({ headers: req.headers });
+      if (rejection === void 0) return 0;
+      if (rejection === 401 || rejection === 403) return rejection;
+      return 503;
+    } catch {
+      return 503;
+    }
   };
+  function navigationAdmission(req) {
+    try {
+      if (!connection || typeof connection.admit !== "function") return { status: 503 };
+      const admission = connection.admit({ headers: req.headers });
+      if (!admission || typeof admission !== "object") return { status: 503 };
+      if ("rejection" in admission) {
+        if ("peer" in admission) return { status: 503 };
+        return { status: admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503 };
+      }
+      if (!("peer" in admission)) return { status: 503 };
+      const peer = admission.peer;
+      if (!peer || typeof peer.id !== "string" || !peer.id || peer.id.length > 256 || typeof peer.principal?.kind !== "string") return { status: 503 };
+      if (peer.principal.kind !== "owner") return { status: 403 };
+      if (!(peer.signal instanceof AbortSignal)) return { status: 503 };
+      if (peerTerminated(peer.signal)) return { status: 401 };
+      return { peer: { id: peer.id, signal: peer.signal } };
+    } catch {
+      return { status: 503 };
+    }
+  }
   const send = (res, status, body) => {
     const text = JSON.stringify(body);
     res.statusCode = status;
@@ -10323,9 +11207,9 @@ function mountGoRpcBridge(ctx, host) {
     kind: "exact",
     path: GO_DIAG_PATH,
     handler: async (req, res) => {
-      if (rejectOrStatus(req) !== 0 || !sameOriginOk(req)) {
-        res.statusCode = 403;
-        res.end();
+      const status = rejectOrStatus(req);
+      if (status !== 0 || !sameOriginOk(req)) {
+        send(res, status || 403, { ok: false, error: "\u65E0\u6743\u8BBF\u95EE" });
         return;
       }
       let body = "";
@@ -10342,6 +11226,70 @@ function mountGoRpcBridge(ctx, host) {
         res.statusCode = 204;
         res.end();
       });
+    }
+  });
+  const unmountNavigation = webServer.register({
+    kind: "exact",
+    path: GO_NAVIGATION_PATH,
+    handler: (req, res) => {
+      const status = rejectOrStatus(req);
+      if (status !== 0) {
+        send(res, status, { ok: false, error: "\u65E0\u6743\u8BBF\u95EE" });
+        return;
+      }
+      if (!navigationOriginOk(req)) {
+        send(res, 403, { ok: false, error: "\u5BFC\u822A\u9700\u8981\u672C\u673A\u540C\u6E90\u9875\u9762" });
+        return;
+      }
+      const admission = navigationAdmission(req);
+      if ("status" in admission) {
+        send(res, admission.status, { ok: false, error: "\u65E0\u6CD5\u786E\u8BA4\u5BFC\u822A\u8EAB\u4EFD\u6216\u6743\u9650" });
+        return;
+      }
+      if (req.method === "POST" && req.headers[NAVIGATION_REAP_HEADER] !== void 0) {
+        if (req.headers[NAVIGATION_RECOVER_HEADER] !== void 0 || req.headers[NAVIGATION_OPEN_HEADER] !== void 0 || req.headers[NAVIGATION_HEADER] !== void 0) {
+          send(res, 400, { ok: false, error: "\u65E0\u6548\u56DE\u6536\u8BF7\u6C42" });
+          return;
+        }
+        if (req.headers[NAVIGATION_REAP_HEADER] !== host.streamBoot) {
+          send(res, 409, { ok: false, error: "\u5BBF\u4E3B\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65" });
+          return;
+        }
+        try {
+          const result = pages?.reapTerminated();
+          if (!result?.released) send(res, 409, { ok: false, error: "\u6682\u65E0\u53EF\u5B89\u5168\u56DE\u6536\u7684\u5DF2\u7EC8\u6B62\u9875\u9762" });
+          else send(res, 200, { ok: true, ...result });
+        } catch {
+          send(res, 503, { ok: false, error: "\u9875\u9762\u56DE\u6536\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "POST" && req.headers[NAVIGATION_RECOVER_HEADER] !== void 0) {
+        if (req.headers[NAVIGATION_OPEN_HEADER] !== void 0 || req.headers[NAVIGATION_HEADER] !== void 0) {
+          send(res, 400, { ok: false, error: "\u65E0\u6548\u6062\u590D\u8BF7\u6C42" });
+          return;
+        }
+        if (req.headers[NAVIGATION_RECOVER_HEADER] !== host.streamBoot) {
+          send(res, 409, { ok: false, error: "\u5BBF\u4E3B\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65" });
+          return;
+        }
+        try {
+          const result = pages?.recover(admission.peer);
+          if (!result?.released) send(res, 409, { ok: false, error: "\u5F53\u524D\u8EAB\u4EFD\u6682\u65E0\u53EF\u5B89\u5168\u91CA\u653E\u7684\u8D85\u671F\u9875\u9762" });
+          else send(res, 200, { ok: true, ...result });
+        } catch {
+          send(res, 503, { ok: false, error: "\u9875\u9762\u6062\u590D\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "POST" && req.headers[NAVIGATION_OPEN_HEADER] === "1") {
+        try {
+          pages ??= navigationPages(host);
+          const grant = pages.open(admission.peer);
+          send(res, grant ? 200 : 409, grant ?? { ok: false, error: "\u5BFC\u822A\u9875\u9762\u5BB9\u91CF\u5DF2\u6EE1\uFF0C\u672A\u786E\u8BA4\u8BB0\u5F55\u4E0D\u4F1A\u81EA\u52A8\u6E05\u9664", reapTerminated: pages.canReapTerminated() });
+        } catch {
+          send(res, 503, { ok: false, error: "\u53EF\u9760\u5BFC\u822A\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "DELETE") {
+        const empty = pages?.close(req, admission.peer);
+        send(res, empty === void 0 ? 404 : 200, { ok: empty !== void 0, empty });
+      } else send(res, 400, { ok: false, error: "\u65E0\u6548\u5BFC\u822A\u9875\u9762\u8BF7\u6C42" });
     }
   });
   const unmountSoul = webServer.register({
@@ -10379,6 +11327,8 @@ function mountGoRpcBridge(ctx, host) {
     }
   });
   return () => {
+    pages?.sealAll();
+    unmountNavigation();
     diag();
     unmountSoul();
     unmount();
@@ -10388,7 +11338,7 @@ function mountGoRpcBridge(ctx, host) {
 // packages/suite/src/plugin.ts
 var bootLog = (message) => {
   try {
-    appendFileSync2(process.env.DSH_GO_BOOT_LOG ?? "/root/.dsh-gosoul-boot.log", `${(/* @__PURE__ */ new Date()).toISOString()} ${message}
+    appendFileSync2(process.env.DSH_GO_BOOT_LOG ?? join3(homedir3(), ".dsh-gosoul-boot.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${message}
 `);
   } catch {
   }
@@ -10412,7 +11362,7 @@ var Config3 = {
 async function apply3(ctx, config = {}) {
   const logger = getLogger(ctx, name3);
   bootLog(`apply start pid=${process.pid}`);
-  const cfg = mergeConfig({ katago: {}, coach: {}, live: {}, autoAnalyze: true, komi: 7.5, initialSgf: void 0 }, config);
+  const cfg = mergeConfig({ katago: {}, coach: {}, live: {}, autoAnalyze: true, komi: 7.5, initialSgf: void 0, libraryDir: void 0, deployDir: void 0 }, config);
   await apply(ctx, cfg.katago);
   let game;
   try {
@@ -10471,18 +11421,18 @@ async function apply3(ctx, config = {}) {
   const injectFn = ctx.inject;
   if (typeof injectFn === "function") {
     try {
-      injectFn.call(ctx, ["webServer"], (c) => {
+      injectFn.call(ctx, ["webServer", "connection"], (c) => {
         const effect = c.effect;
         if (typeof effect === "function") effect.call(c, () => mount(c));
         else mount(c);
       });
     } catch (error) {
-      logger.warn(`\u7B49\u5F85 webServer \u5931\u8D25\uFF0C\u6539\u4E3A\u7ACB\u5373\u6302\u8F7D\uFF1A${error.message}`);
+      logger.warn(`\u7B49\u5F85 Web/\u8BA4\u8BC1\u670D\u52A1\u5931\u8D25\uFF0C\u5C1D\u8BD5\u5B89\u5168\u6302\u8F7D\uFF1A${error.message}`);
       mount(ctx);
     }
   } else {
     const unmount = mount(ctx);
-    if (!unmount) logger.warn("\u5BBF\u4E3B\u6CA1\u6709 webServer\uFF0C\u56F4\u68CB\u5DE5\u4F5C\u53F0\u53EA\u80FD\u901A\u8FC7\u5BF9\u8BDD\u5DE5\u5177\u4F7F\u7528");
+    if (!unmount) logger.warn("\u5BBF\u4E3B\u6CA1\u6709 Web \u8DEF\u7531\uFF0C\u56F4\u68CB\u5DE5\u4F5C\u53F0\u53EA\u80FD\u901A\u8FC7\u5BF9\u8BDD\u5DE5\u5177\u4F7F\u7528");
   }
 }
 var plugin3 = { name: name3, inject: inject3, using: using3, Config: Config3, apply: apply3 };

@@ -11,6 +11,7 @@ export interface ReviewReportPanelProps {
     requestId: string;
   } | null;
   currentRevision: number;
+  evidenceStale?: boolean;
   currentTurn?: number;
   loading: boolean;
   progressText: string;
@@ -124,7 +125,7 @@ export function ReviewReportPanel(props: ReviewReportPanelProps) {
   }
 
   const { report, payload, analysisRevision } = result;
-  const stale = analysisRevision !== currentRevision;
+  const stale = props.evidenceStale || analysisRevision !== currentRevision;
   const phaseData = report.byPhase[phase] ?? report.byPhase.all;
   const activeMetrics = evalSide === 'black' ? phaseData.black : phaseData.white;
   const activeStrength = evalSide === 'black' ? payload.strengthDisplay.black : payload.strengthDisplay.white;

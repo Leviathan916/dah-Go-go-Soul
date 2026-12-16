@@ -61,6 +61,7 @@ export interface SnapshotStamp {
   bootId: string;
   docEpoch: number;
   rev: number;
+  treeRev?: number;
 }
 
 export interface SnapshotPayload {
@@ -98,16 +99,21 @@ export interface EngineStatusPayload {
   version?: string;
   recentLogs: EngineLogEntry[];
   autoAnalyze: boolean;
+  autoVersion?: number;
+  explanationGeneration?: number;
   live: LiveOptionsView;
 }
 
-export interface SyncPayload extends SnapshotPayload {
-  sgf: string;
+export interface BoardSyncPayload extends SnapshotPayload {
   seq: number;
-  evaluations: Array<{ nodeId: string; analysisRevision: number; evaluation: Evaluation }>;
   /** SGF 自带的原始贴目/规则，用于“棋谱原始值 vs 当前生效值”提示 */
   sourceInfo: GameInfo;
   engine: EngineStatusPayload;
+}
+
+export interface SyncPayload extends BoardSyncPayload {
+  sgf: string;
+  evaluations: Array<{ nodeId: string; analysisRevision: number; evaluation: Evaluation }>;
 }
 
 export interface SetInfoPayload {
@@ -146,7 +152,13 @@ export interface SetLiveOptionsPayload {
   debounceMs?: number;
 }
 
-export interface NavigatePayload { nodeId: string }
+export interface NavigatePayload {
+  nodeId: string;
+  /** Older clients omit both. A guarded navigation must match the active document. */
+  bootId?: string;
+  docEpoch?: number;
+  knownTreeRev?: number;
+}
 export interface SetNamePayload { nodeId: string; name: string }
 export interface DeleteNodePayload { nodeId: string }
 export interface PlayPayload { point: Point | null; color?: Color }

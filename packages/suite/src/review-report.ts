@@ -41,6 +41,7 @@ export interface ReviewReportBuildOptions {
 }
 
 export interface ReviewReportBuildResult {
+  analysisKey: string;
   report: EvaluationReport;
   payload: ReviewUiReportPayload;
   analysisRevision: number;
@@ -83,6 +84,7 @@ export class ReviewReportService {
   cancel(targetRequestId?: string): boolean {
     if (!this.activeController) return false;
     if (targetRequestId && this.activeRequestId !== targetRequestId) return false;
+    if (this.activeController.signal.aborted) return false;
     this.activeController.abort();
     return true;
   }
@@ -111,6 +113,9 @@ export class ReviewReportService {
     opts.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
     const startRevision = this.game.analysisRevision;
+    const evidence = () => JSON.stringify([this.game.analysisRevision,
+      this.game.lineThrough(targetNode).map(n => [n.id, this.game.evalCache.has(n.id) ? this.game.evalCache.revisionOf(n.id) : 0])]);
+    const analysisKey = evidence();
     const startStamp: SnapshotStamp = this.getStamp?.() ?? {
       bootId: 'local',
       docEpoch: 0,
@@ -151,7 +156,7 @@ export class ReviewReportService {
 
       const currentStamp = this.getStamp?.();
       if (
-        this.game.analysisRevision !== startRevision ||
+        this.game.analysisRevision !== startRevision || evidence() !== analysisKey ||
         (currentStamp && currentStamp.docEpoch !== startStamp.docEpoch)
       ) {
         throw new ReviewReportError('STALE_REVISION', '生成报告期间棋局配置或棋谱已变更，旧报告已丢弃');
@@ -163,7 +168,7 @@ export class ReviewReportService {
       return {
         report,
         payload,
-        analysisRevision: startRevision,
+        analysisKey, analysisRevision: startRevision,
         stamp: startStamp,
       };
     } catch (error) {

@@ -1,5 +1,5 @@
 /** 棋谱库：把打谱/复盘产生的 SGF 持久化到宿主私有目录，UI 只通过 RPC 访问。 */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -187,4 +187,41 @@ export class GameLibrary {
       throw new LibraryError('IO_ERROR', '删除棋谱失败');
     }
   }
+}
+
+/** Offline upgrade check. Do not auto-discover any other home or expose over RPC. */
+export async function preflightLibrarySwitch(root: string, sourceDir: string, targetDir: string) {
+  const base = await fs.realpath(root);
+  if (base !== path.resolve(root) || base === path.parse(base).root) throw Error('需要独立的环境根目录');
+  const inventory = async (dir: string) => {
+    const rel = path.relative(base, path.resolve(dir));
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw Error('目录越界');
+    let current = base;
+    for (const part of rel.split(path.sep)) {
+      current = path.join(current, part);
+      const stat = await fs.lstat(current).catch(e => {
+        if (e.code === 'ENOENT') return undefined;
+        throw e;
+      });
+      if (!stat) return [];
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('需要无链接的独立目录');
+    }
+    const rows: { name: string; sha256: string }[] = [];
+    for (const name of (await fs.readdir(current)).sort()) {
+      if (!/\.(sgf|json)$/i.test(name)) continue;
+      const file = path.join(current, name);
+      const stat = await fs.lstat(file);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_BYTES) throw Error('需人工核对库文件');
+      rows.push({ name, sha256: createHash('sha256').update(await fs.readFile(file)).digest('hex') });
+    }
+    return rows;
+  };
+  const a = await inventory(sourceDir);
+  const b = await inventory(targetDir);
+  const byName = new Map(b.map(x => [x.name, x.sha256]));
+  const conflicts = a.filter(x => byName.has(x.name) && byName.get(x.name) !== x.sha256).map(x => x.name);
+  const hold = path.resolve(sourceDir) !== path.resolve(targetDir) && a.some(x => x.sha256 !== byName.get(x.name));
+  return { decision: hold ? 'hold' : 'unchanged', conflicts,
+    source: a.filter(x => x.name.endsWith('.sgf')), target: b.filter(x => x.name.endsWith('.sgf')),
+    sourceManifest: a, targetManifest: b };
 }

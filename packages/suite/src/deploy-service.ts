@@ -85,7 +85,7 @@ export class DeployService {
         kind: 'engine',
         platform: { os: platform.os, arch: platform.arch, abi: platform.abi },
         backend: platform.backend === 'unknown' ? 'cpu' : platform.backend,
-        license: 'MPL-2.0',
+        license: 'MIT',
         compatibility: 'verified',
         provenance: { project: 'KataGo', upstream: 'https://github.com/lightvector/KataGo', buildNotes: 'one-click local source', acquiredAt: new Date().toISOString() },
       }) as EngineManifest;

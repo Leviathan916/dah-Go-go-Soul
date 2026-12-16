@@ -104,6 +104,9 @@ export class GoWorkbench {
   private message = '';
   private lastRequested = '';
   private scheduled = false;
+  private lastModesHtml = '';
+  private lastBtnsHtml = '';
+  private lastInfoHtml = '';
   private destroyed = false;
   private guess: KifuGuessSession;
   private reviewMoves: ReviewKeyMoveChip[] = [];
@@ -532,18 +535,20 @@ export class GoWorkbench {
     const rev = this.game.analysisRevision ?? 0;
     if (s.evaluation) this.lastEval = { evaluation: s.evaluation, revision: rev };
 
-    this.el.modes.innerHTML = MODES.map((m) =>
+    const modesHtml = MODES.map((m) =>
       `<button role="tab" data-act="mode" data-mode="${m}" aria-selected="${m === this.mode}">${MODE_LABELS[m]}</button>`).join('');
+    if (modesHtml !== this.lastModesHtml) { this.el.modes.innerHTML = modesHtml; this.lastModesHtml = modesHtml; }
     const hasPrev = s.currentId !== this.game.root.id, hasNext = this.game.current.children.length > 0;
     const btn = (act: string, label: string, text: string, extra = '', pressed?: boolean) =>
       `<button class="gw-btn" data-act="${act}" aria-label="${label}" title="${label}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} ${extra}>${text}</button>`;
-    this.el.btns.innerHTML =
+    const btnsHtml =
       btn('first', '回到开局', '⏮', hasPrev ? '' : 'disabled') + btn('prev', '上一手', '◀', hasPrev ? '' : 'disabled') +
       btn('next', '下一手', '▶', hasNext ? '' : 'disabled') + btn('last', '到末尾', '⏭', hasNext ? '' : 'disabled') +
       (b.showCandidates ? btn('numbers', '切换手数显示', `手数:${{ off: '无', last: '近', all: '全' }[this.numbers]}`) +
         btn('ownership', '领地显示', '领地', '', this.showOwnership) +
         btn('perspective', '切换数值视角', this.perspective === 'black' ? '黑方视角' : '行棋方视角') : '') +
       (this.opts.host?.requestReview && this.mode !== 'kifu' ? btn('review', '整盘复盘', '整盘复盘') : '');
+    if (btnsHtml !== this.lastBtnsHtml) { this.el.btns.innerHTML = btnsHtml; this.lastBtnsHtml = btnsHtml; }
 
     this.updateBoard();
     this.el.chartCard.hidden = !b.showChart;
@@ -552,7 +557,8 @@ export class GoWorkbench {
 
     this.renderTopbar();
     this.renderLive();
-    this.el.info.innerHTML = this.infoHtml(s);
+    const infoHtml = this.infoHtml(s);
+    if (infoHtml !== this.lastInfoHtml) { this.el.info.innerHTML = infoHtml; this.lastInfoHtml = infoHtml; }
     this.renderSettingsIfNeeded(s);
     if (this.engineStatus !== this.engineRendered) this.renderEngine();
   }

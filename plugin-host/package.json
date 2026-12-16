@@ -1,6 +1,6 @@
 {
   "name": "dsh-gosoul",
-  "version": "0.6.0",
+  "version": "0.7.0-rc.1",
   "private": true,
   "type": "module",
   "description": "棋魂（dah-Go-go Soul）：让 AI 成为你的围棋研究伙伴（本地 KataGo 分析、复盘与变化研究）",
@@ -8,6 +8,9 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.3.0"
     }
   },
   "files": [
@@ -15,7 +18,9 @@
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",
-    "docs"
+    "docs",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "exports": {
     ".": "./index.js",
@@ -37,7 +42,8 @@
   },
   "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
   "license": "MIT",
-  "dependencies": {
-    "@gosoul/kifu-adapter": "*"
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
   }
 }

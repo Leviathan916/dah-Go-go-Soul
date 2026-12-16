@@ -1,13 +1,14 @@
+import { LatestNavigation } from './navigation';
 /**
  * GoSoul UI：侧栏「棋魂」入口 + 涨棋网式四页产品生态（首页 / 棋谱库 / 复盘 / 我的）。
  *
  * 入口沿用 DSH 稳定模式：main 面板 + sidebar.panellist + settings.section。
  * 只消费 /api/gosoul/rpc 现有契约，不重算算法，不伪造未实现能力。
  */
-import { createHttpTransport } from '@gosoul/dsh-adapter';
+import { ReliableNavigation } from './reliable-navigation';
 import {
   MODES, MODE_BEHAVIOR, MODE_LABELS, RULES_OPTIONS, SETTINGS_PRESETS, RANK_COLORS, RemoteGame, assessTerritory, buildPvPreview, classifyPlayedMove, defaultKomiForRules, deriveAnalysisStatus, displayRulesLabel, listBranches, nextKomiOnRuleSwitch, parseKomi, pickEvaluation, renderBoardSvg, rulesLabel, shouldAcceptEvaluation, isBranchRoute, nearestTrunkNode,
-  type EvalIdentity, type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type StoredEvaluation, type TerritoryAssessment,
+  type RemoteSnapshotStamp, type EvalIdentity, type MoveQuality, type BoardViewState, type EngineStatusView, type Mode, type StoredEvaluation, type TerritoryAssessment,
 } from '@gosoul/board-ui';
 import { gtpToPoint, pointToGtp, type Evaluation, type GameInfo, type GameSnapshot, type Point } from '@gosoul/core';
 import type { GamePhase, ReviewUiReportPayload } from '@gosoul/evaluator';
@@ -34,12 +35,20 @@ type TopPage = 'home' | 'library' | 'review' | 'tsumego' | 'mine';
 
 interface UiRpc {
   call<T>(type: string, payload?: unknown): Promise<T>;
-  subscribe(listener: (event: { seq: number; type: string; payload: unknown; analysisRevision: number }) => void): () => void;
+  subscribe(listener: (event: { bootId?: string; docEpoch?: number; seq: number; type: string; payload: unknown; analysisRevision: number }) => void): () => void;
 }
 
 interface EvaluationEvent { nodeId: string; analysisRevision: number; docEpoch?: number; evaluation: Evaluation }
 interface ReviewProgressEvent { requestId?: string; phase?: string; done?: number; total?: number }
+interface Replacement {
+  snapshot: GameSnapshot;
+  stamp: RemoteSnapshotStamp;
+  analysisRevision: number;
+  entry?: { black?: string; white?: string };
+}
 interface ReviewReportRpcResult {
+  analysisKey?: string;
+  targetNodeId?: string;
   report: ReviewUiReportPayload['report'];
   payload: ReviewUiReportPayload;
   analysisRevision: number;
@@ -191,6 +200,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       function Workbench(props: { onClose: () => void }) {
         const [page, setPage] = React.useState<TopPage>('review');
         const [snap, setSnap] = React.useState<GameSnapshot | null>(null);
+        const [dragTurn, setDragTurn] = React.useState<number | null>(null);
         const [storedEval, setStoredEval] = React.useState<StoredEvaluation<Evaluation> | null>(null);
         const [analysisRevision, setAnalysisRevision] = React.useState(0);
         const [docEpoch, setDocEpoch] = React.useState(0);
@@ -200,7 +210,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
         const [mode, setMode] = React.useState<Mode>('review');
         const [reviewTab, setReviewTab] = React.useState<'analysis' | 'report' | 'notes' | 'commentary'>('analysis');
-        const [auto, setAuto] = React.useState(true);
+        const updateEngine = (next: EngineStatusView): void => {
+          setEngine((prev) => prev && (prev.autoVersion ?? 0) > (next.autoVersion ?? 0)
+            ? { ...next, autoVersion: prev.autoVersion, autoAnalyze: prev.autoAnalyze } : next);
+        };
+        const auto = engine?.autoAnalyze === true;
+        const [changingAuto, setChangingAuto] = React.useState(false);
         const [error, setError] = React.useState('');
         const [message, setMessage] = React.useState('');
         const [komiDraft, setKomiDraft] = React.useState('7.5');
@@ -257,6 +272,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const fileRef = React.useRef<HTMLInputElement | null>(null);
         const rpcRef = React.useRef<UiRpc | null>(null);
         const requestedRef = React.useRef('');
+        const replacementId = React.useRef(0);
+        const reportId = React.useRef(0);
+        const navigation = React.useMemo(() =>
+          new LatestNavigation(() => gameRef.current, setDragTurn, setMessage), []);
+        const cancelNavigation = (): void => navigation.cancel();
+        const flushJump = (): void => navigation.release();
         const dirtyRef = React.useRef(false);
         dirtyRef.current = dirty;
 
@@ -271,20 +292,45 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         React.useEffect(() => {
           let disposed = false;
           let offSnapshot: (() => void) | undefined;
-          const transport = createHttpTransport({ endpoint: API, pollMs: 220 });
+          const reliable = new ReliableNavigation({
+            endpoint: API, pollMs: 220, startAfterSync: true,
+            eventTree: () => gameRef.current?.eventTreeBase(),
+            onResync: (raw) => {
+              const game = gameRef.current;
+              if (disposed || !game) throw Error('棋局未连接');
+              const data = raw as Replacement & { engine: EngineStatusView };
+              cancelNavigation();
+              game.resync(data);
+              replacementId.current++;
+              setEngine(data.engine);
+              setMessage('已重新同步棋局');
+            },
+            onSyncError: () => setMessage('棋局未同步，正在重试'),
+          }, '/api/gosoul/navigation', text => { if (!disposed) { setError(text); diag('navigation-error', text); } });
+          const transport = reliable.transport;
+          const closePage = (event: PageTransitionEvent) => { if (!event.persisted) reliable.close(); };
+          window.addEventListener('pagehide', closePage);
           let seq = 0;
           const rpc: UiRpc = {
             async call<T>(type: string, payload?: unknown): Promise<T> {
               const requestId = `ui-${Date.now().toString(36)}-${++seq}`;
-              const response = await transport.call({ requestId, type, payload });
+              const response = await transport.call({ requestId, type,
+                payload: type === 'sync' ? { sinceSeq: 0, boardOnly: true } : payload });
               if (!response.ok) throw new Error(response.error?.message ?? `RPC ${type} 失败`);
+              if (type === 'sync' && !disposed) {
+                const status = (response.payload as { engine?: EngineStatusView }).engine;
+                if (status) updateEngine(status);
+              }
               return response.payload as T;
             },
             subscribe: transport.subscribe,
           };
           rpcRef.current = rpc;
           const offEvents = rpc.subscribe((event) => {
-            if (event.type === 'engineStatus') setEngine(event.payload as EngineStatusView);
+            const stamp = gameRef.current?.stamp;
+            if (disposed || (stamp && event.bootId && event.bootId !== stamp.bootId)) return;
+            if (stamp && event.type !== 'engineStatus' && event.docEpoch !== undefined && event.docEpoch !== stamp.docEpoch) return;
+            if (event.type === 'engineStatus') updateEngine(event.payload as EngineStatusView);
             else if (event.type === 'evaluation') {
               const ev = event.payload as EvaluationEvent;
               const game = gameRef.current;
@@ -309,7 +355,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             }
           });
           diag('panel-open');
-          RemoteGame.connect(rpc, { onError: (e) => diag('rpc-error', String(e)) })
+          RemoteGame.connect(rpc, { onError: (e) => diag('rpc-error', String(e)),
+            reliableNavigate: (game, node) => reliable.navigate(game, node) })
             .then((game) => {
               if (disposed) { game.dispose(); return; }
               gameRef.current = game;
@@ -335,9 +382,36 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               setKomiDraft(String(s.info.komi));
               setRulesDraft(s.info.rules);
               setManualKomiDraft(Boolean(s.info.ruleResolution?.manualKomi));
+              let activeEpoch = initEpoch;
+              let activeTree = game.stamp?.treeRev;
+              let activeBoot = game.stamp?.bootId;
               offSnapshot = game.subscribe(() => {
                 const next = game.getSnapshot();
                 const nextEpoch = game.stamp?.docEpoch ?? 0;
+                if (activeTree !== game.stamp?.treeRev) {
+                  activeTree = game.stamp?.treeRev;
+                  cancelNavigation();
+                }
+                if (activeEpoch !== nextEpoch || activeBoot !== game.stamp?.bootId) {
+                  activeBoot = game.stamp?.bootId;
+                  activeEpoch = nextEpoch;
+                  cancelNavigation();
+                  reportId.current++;
+                  reportReqIdRef.current = null;
+                  setReportLoading(false);
+                  setReportProgress('');
+                  setReportError('');
+                  setReportResult(null);
+                  requestedRef.current = '';
+                  setMatchMeta({});
+                  setPreviewPv(null);
+                  setEditingMatch(false);
+                  setEditingRules(false);
+                  setSavePromptOpen(false);
+                  setMessage('');
+                  dirtyRef.current = false;
+                  setDirty(false);
+                }
                 setSnap(next);
                 setDocEpoch(nextEpoch);
                 setAnalysisRevision(game.analysisRevision);
@@ -349,7 +423,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   setManualKomiDraft(Boolean(next.info.ruleResolution?.manualKomi));
                 }
               });
-              void rpc.call<EngineStatusView>('engineStatus').then(setEngine).catch(() => {});
+
               void rpc.call<DeployStatusView>('deployStatus').then(setDeploy).catch(() => {});
               void rpc.call<{ entries: LibraryEntryItem[] }>('libraryList').then((r) => setLibEntries(r.entries)).catch(() => {});
               diag('panel-sync-ok');
@@ -367,12 +441,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
             });
           return () => {
             disposed = true;
+            navigation.cancel(true);
+            reportId.current++;
+            replacementId.current++;
             offEvents();
             offSnapshot?.();
             gameRef.current?.dispose();
             gameRef.current = null;
             rpcRef.current = null;
-            transport.close?.();
+            window.removeEventListener('pagehide', closePage);
+            reliable.close();
           };
         }, []);
 
@@ -396,7 +474,20 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           }
         };
 
-        const navigate = async (kind: 'prev' | 'next' | 'start' | 'end'): Promise<void> => {
+        const changeAuto = async (enabled: boolean): Promise<void> => {
+          if (changingAuto || !engine) return;
+          setChangingAuto(true);
+          try {
+            const result = await call<{ enabled: boolean; autoVersion?: number }>('setAutoAnalyze', { enabled });
+            if (result) {
+              requestedRef.current = '';
+              setEngine((prev) => prev && (prev.autoVersion ?? 0) <= (result.autoVersion ?? 0)
+                ? { ...prev, autoAnalyze: result.enabled, autoVersion: result.autoVersion } : prev);
+            }
+          } finally { setChangingAuto(false); }
+        };
+
+        const navigate = (kind: 'prev' | 'next' | 'start' | 'end'): void => {
           const game = gameRef.current;
           if (!game || !snap) return;
           const target = kind === 'prev'
@@ -406,19 +497,22 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               : kind === 'end'
                 ? snap.line[snap.line.length - 1]?.id
                 : snap.variations[0]?.id;
-          if (!target) return;
-          const ok = await game.navigateTo(target);
-          if (!ok) setMessage('翻谱失败，请重试');
+          if (target) navigation.select(target);
         };
 
-        const jumpToTurn = async (turn: number): Promise<void> => {
-          const game = gameRef.current;
-          if (!game || !snap) return;
-          const entry = snap.line[turn];
-          if (!entry) { setMessage(`没有第 ${turn} 手可跳转`); return; }
-          const ok = await game.navigateTo(entry.id);
-          setMessage(ok ? `已跳转到第 ${turn} 手` : `跳转到第 ${turn} 手失败`);
-        };
+        const jumpToTurn = (turn: number): void => navigation.jump(turn);
+        React.useEffect(() => {
+          if (page !== 'review') navigation.cancel();
+          const release = () => { if (navigation.dragging) navigation.release(); };
+          window.addEventListener('blur', release);
+          window.addEventListener('pointerup', release);
+          window.addEventListener('pointercancel', cancelNavigation);
+          return () => {
+            window.removeEventListener('blur', release);
+            window.removeEventListener('pointerup', release);
+            window.removeEventListener('pointercancel', cancelNavigation);
+          };
+        }, [page, navigation]);
 
         React.useEffect(() => {
           if (page !== 'review') return;
@@ -443,7 +537,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const returnToTrunk = (): void => {
           if (!snap || !gameRef.current) return;
           const target = nearestTrunkNode(snap);
-          if (target) gameRef.current.selectNode(target);
+          if (target) navigation.select(target);
           setMessage('已回到主干');
         };
 
@@ -464,38 +558,47 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
         const generateReport = async (): Promise<void> => {
           if (!snap || !rpcRef.current || reportLoading) return;
+          const id = ++reportId.current;
           setReportLoading(true);
           setReportError('');
           setReportProgress('准备生成…');
           try {
             const res = await rpcRef.current.call<ReviewReportRpcResult>('reviewReport', { targetNodeId: snap.currentId });
+            if (id !== reportId.current) return;
             reportReqIdRef.current = res.requestId;
-            setReportResult(res);
+            setReportResult({ ...res, targetNodeId: snap.currentId });
             setReportProgress('已生成');
           } catch (e) {
+            if (id !== reportId.current) return;
             setReportError(e instanceof Error ? e.message : String(e));
             setReportProgress('');
-          } finally { setReportLoading(false); }
+          } finally { if (id === reportId.current) setReportLoading(false); }
         };
 
         const fullScanAndReport = async (): Promise<void> => {
           if (!snap || !rpcRef.current || reportLoading) return;
+          const id = ++reportId.current;
           setReportLoading(true);
           setReportError('');
           setReportProgress('正在取消旧扫描并启动全盘扫描…');
           try {
             await rpcRef.current.call('cancelAll').catch(() => {});
+            if (id !== reportId.current) return;
             await rpcRef.current.call('cancelReviewReport', reportReqIdRef.current ? { targetRequestId: reportReqIdRef.current } : {}).catch(() => {});
+            if (id !== reportId.current) return;
             await rpcRef.current.call('review', {});
+            if (id !== reportId.current) return;
             setReportProgress('正在汇总复盘报告…');
             const res = await rpcRef.current.call<ReviewReportRpcResult>('reviewReport', { targetNodeId: snap.currentId });
+            if (id !== reportId.current) return;
             reportReqIdRef.current = res.requestId;
-            setReportResult(res);
+            setReportResult({ ...res, targetNodeId: snap.currentId });
             setReportProgress('全盘扫描并生成完成');
           } catch (e) {
+            if (id !== reportId.current) return;
             setReportError(e instanceof Error ? e.message : String(e));
             setReportProgress('');
-          } finally { setReportLoading(false); }
+          } finally { if (id === reportId.current) setReportLoading(false); }
         };
 
         const cancelReport = async (): Promise<void> => {
@@ -508,7 +611,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         };
 
         const engineAction = (action: 'engineStart' | 'engineStop' | 'engineRestart'): void => {
-          void call(action).then((status) => { if (status) setEngine(status as EngineStatusView); });
+          void call(action).then((status) => { if (status) updateEngine(status as EngineStatusView); });
         };
 
         const refreshDeploy = async (): Promise<void> => {
@@ -523,20 +626,64 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           if (d) { setDeploy(d); setMessage(d.message); }
         };
 
+        // Opening, importing and creating share the same intent and document boundary.
+        const beginReplacement = (): number => {
+          cancelNavigation();
+          setLibBusy('');
+          return ++replacementId.current;
+        };
+        const replace = async (id: number, type: 'loadSgf' | 'libraryOpen', payload: unknown) => {
+          const game = gameRef.current;
+          const rpc = rpcRef.current;
+          if (!game || !rpc || id !== replacementId.current) return;
+          try {
+            const result = await rpc.call<Replacement>(type, payload);
+            if (game !== gameRef.current || id !== replacementId.current) return;
+            // Same-document metadata is still needed if the event arrived first.
+            game.adoptSnapshot(result);
+            const current = game.stamp;
+            if (current && (current.bootId !== result.stamp?.bootId ||
+                current.docEpoch !== result.stamp.docEpoch)) return;
+            if (current && current.rev !== result.stamp.rev) {
+              // The intended document opened and was edited before the reply.
+              // Complete the page transition without applying stale metadata or resetting analysis.
+              if (current.rev > result.stamp.rev) setPage('review');
+              return;
+            }
+            return result;
+          } catch (error) {
+            if (id !== replacementId.current) return;
+            setMessage(error instanceof Error ? error.message : String(error));
+            // A concurrent replacement might have committed even if this one failed.
+            // A BUSY response can precede the other writer's commit.
+            let latest = await rpc.call<Replacement & { replacing?: boolean }>('snapshot').catch(() => undefined);
+            for (const ms of [25, 50, 100, 250, 500]) {
+              if (!latest?.replacing || id !== replacementId.current) break;
+              await new Promise(resolve => setTimeout(resolve, ms));
+              latest = await rpc.call<Replacement & { replacing?: boolean }>('snapshot').catch(() => undefined);
+            }
+            if (latest?.replacing && id === replacementId.current) setMessage('切换仍在进行，棋局未同步');
+            if (latest && id === replacementId.current) game.adoptSnapshot(latest);
+          } finally {
+            if (id === replacementId.current) setLibBusy('');
+          }
+        };
+
         const newGame = async (): Promise<void> => {
           if (!snap) return;
           if (typeof window !== 'undefined' && !window.confirm('新建空棋局会清空当前变化树，确定？')) return;
           // 新局使用正常默认贴目，绝不再继承异常 KM[375] 之类的脏值。
           const blank = '(;GM[1]FF[4]CA[UTF-8]AP[dsh-go:0.1]SZ[19]KM[7.5]RU[chinese])';
-          const result = await call('loadSgf', { sgf: blank });
+          const result = await replace(beginReplacement(), 'loadSgf', { sgf: blank });
           if (result) { requestedRef.current = ''; setReportResult(null); setMatchMeta({}); setEditingMatch(false); setSavePromptOpen(false); resetAnalysisState(); setKomiDraft('7.5'); setRulesDraft('chinese'); setDirty(false); setMessage('已新建空棋局'); setPage('review'); }
         };
 
         const importSgf = async (file: File): Promise<void> => {
           if (file.size > 5 * 1024 * 1024) { setMessage('SGF 超过 5MB'); return; }
           try {
+            const id = beginReplacement();
             const text = await file.text();
-            const result = await call('loadSgf', { sgf: text, mode: 'lenient', defaultRules: 'chinese' });
+            const result = await replace(id, 'loadSgf', { sgf: text, mode: 'lenient', defaultRules: 'chinese' });
             if (result) {
               const title = file.name.replace(/\.sgf$/i, '').trim();
               const parsed = splitMatchTitle(title);
@@ -611,24 +758,22 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         };
 
         const openFromLibrary = async (id: string, title: string): Promise<void> => {
+          const intent = beginReplacement();
           setLibBusy(id);
           setMessage(`正在打开「${title}」…`);
-          const res = await call('libraryOpen', { id, restore: 'start' });
-          setLibBusy('');
-          if (res) {
+          const res = await replace(intent, 'libraryOpen', { id, restore: 'start' });
+          if (res && intent === replacementId.current) {
             const parsed = splitMatchTitle(title);
-            const entry = (res as { entry?: { black?: string; white?: string } }).entry;
+            const entry = res.entry;
             setMatchMeta({
-              ...(entry?.black ? { black: entry.black } : {}),
-              ...(entry?.white ? { white: entry.white } : {}),
-              fallbackBlack: parsed.black, fallbackWhite: parsed.white, title,
+              fallbackBlack: entry?.black || parsed.black, fallbackWhite: entry?.white || parsed.white, title,
             });
             setEditingMatch(false);
             setSavePromptOpen(false);
             requestedRef.current = '';
             setReportResult(null);
             resetAnalysisState();
-            setMessage(`已打开「${title}」（第 0 手主干）`);
+            setMessage(`已打开「${title}」（第 ${gameRef.current?.getSnapshot().moveNumber ?? 0} 手主干）`);
             setPage('review');
             setReviewTab('analysis');
           }
@@ -694,14 +839,26 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const showAi = mode !== 'kifu';
         const candidateList = showAi && evaluation && analysisStatus.showCandidates ? evaluation.candidates.slice(0, 5) : [];
 
+        // Only an analysis input change creates work. A gesture can pause an
+        // outstanding timer, but ending it cannot re-arm a dispatched request.
+        const autoPending = React.useRef(false);
         React.useEffect(() => {
-          if (!snap || !auto || mode === 'kifu' || page !== 'review') return;
+          autoPending.current = true;
+        }, [docEpoch, snap?.currentId, analysisRevision, auto, changingAuto, mode, engine?.state, page, stale]);
+        React.useEffect(() => {
+          if (dragTurn !== null || !snap || changingAuto || !auto || mode === 'kifu' || page !== 'review') return;
           if (!engine || engine.state !== 'ready') return;
           const key = `${docEpoch}:${snap.currentId}:${analysisRevision}:${mode}:${stale ? 'stale' : 'fresh'}`;
-          if (requestedRef.current === key) return;
+          if (!autoPending.current || requestedRef.current === key) return;
           let cancelled = false;
-          const timer = setTimeout(() => {
-            if (cancelled || !rpcRef.current) return;
+          const dispatch = (): void => {
+            if (cancelled || !rpcRef.current || requestedRef.current === key) return;
+            // Pointer down without a value change does not update dragTurn.
+            if (navigation.dragging) {
+              timer = setTimeout(dispatch, 180);
+              return;
+            }
+            autoPending.current = false;
             void rpcRef.current.call<{ queued?: boolean }>('requestAnalysis', { nodeId: snap.currentId, reason: 'navigate', mode })
               .then((res) => {
                 if (!cancelled && res?.queued) requestedRef.current = key;
@@ -709,15 +866,32 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               .catch((e: Error) => {
                 if (!cancelled) setMessage(`分析请求失败：${e.message}`);
               });
-          }, 180);
+          };
+          let timer = setTimeout(dispatch, 180);
           return () => { cancelled = true; clearTimeout(timer); };
-        }, [docEpoch, snap?.currentId, analysisRevision, auto, mode, engine?.state, page, stale]);
-        const currentIndex = snap ? snap.line.findIndex((e) => e.id === snap.currentId) : -1;
-        const currentEntry = snap && currentIndex >= 0 ? snap.line[currentIndex] : undefined;
-        const parentEntry = snap && currentIndex > 0 ? snap.line[currentIndex - 1] : undefined;
-        const quality = currentEntry?.move?.point
-          ? classifyPlayedMove(parentEntry?.evaluation, currentEntry?.evaluation, currentEntry.move.color)
-          : undefined;
+        }, [dragTurn, docEpoch, snap?.currentId, analysisRevision, auto, changingAuto, mode, engine?.state, page, stale]);
+        // Slider feedback, engine logs and report progress do not change the board.
+        const analysisKey = React.useMemo(() => snap && (reviewTab === 'report' || reviewTab === 'commentary')
+          ? JSON.stringify([analysisRevision, snap.line.map(n => [n.id, n.evaluationRev ?? 0])]) : undefined,
+          [snap, reviewTab, analysisRevision]);
+        const board = React.useMemo(() => {
+          if (!snap || page !== 'review') return null;
+          const i = snap.line.findIndex((entry) => entry.id === snap.currentId);
+          const current = snap.line[i];
+          const quality = current?.move
+            ? classifyPlayedMove(snap.line[i - 1]?.evaluation, current.evaluation, current.move.color)
+            : undefined;
+          const territory = showTerritory && evaluation?.ownership
+            ? assessTerritory({
+                size: snap.size, board: snap.board, ownership: evaluation.ownership,
+                rules: snap.info.rules, komi: snap.info.komi, captures: snap.captures,
+              })
+            : null;
+          const html = boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined,
+            'gosoul-main-board', quality, pvIndex, showTerritory, territory, previewPv, stale));
+          return { territory, quality, markup: { __html: html } };
+        }, [snap, page, mode, evaluation, pvIndex, showTerritory, previewPv, stale]);
+        const quality = board?.quality;
         const turn = snap?.nextPlayer === 'W' ? '白' : '黑';
         const engineState = engine?.state ?? 'stopped';
         const isDesktop = uiMode === 'desktop' && wideViewport;
@@ -733,7 +907,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 disabled: !(engine && engine.queue.pending + engine.queue.inFlight > 0),
               }, '取消'),
               h('label', { style: { fontSize: 12, opacity: 0.78, display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 'auto' } },
-                h('input', { type: 'checkbox', checked: auto, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setAuto(e.target.checked) }), '自动分析')),
+                h('input', { type: 'checkbox', checked: auto, disabled: !engine || changingAuto, onChange: (e: React.ChangeEvent<HTMLInputElement>) => void changeAuto(e.target.checked) }), '自动分析')),
           ];
           if (!showAi) {
             parts.push(h('div', { style: { ...glassCard, marginTop: 10, fontSize: 13, opacity: 0.78 } }, '打谱模式：AI 候选与胜率已隐藏，防止剧透。'));
@@ -785,7 +959,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               h('strong', { style: { fontSize: 13, display: 'block', marginBottom: 6 } }, `棋谱树（${Math.max(0, (snap?.line.length ?? 1) - 1)} 手）`),
               h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 220, overflowY: 'auto' } },
                 ...near.map((nd) => h('button', {
-                  key: nd.id, type: 'button', onClick: () => gameRef.current?.selectNode(nd.id),
+                  key: nd.id, type: 'button', onClick: () => navigation.select(nd.id),
                   style: {
                     textAlign: 'left', padding: '4px 7px', borderRadius: 5, fontSize: 11, cursor: 'pointer',
                     border: nd.id === snap?.currentId ? `1px solid ${THEME_TOKENS.accent}` : '1px solid transparent',
@@ -804,7 +978,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
                     ...branches.map((b) => h('div', { key: b.nodeId, style: { display: 'flex', gap: 4 } },
                       h('button', {
-                        type: 'button', onClick: () => gameRef.current?.selectNode(b.nodeId),
+                        type: 'button', onClick: () => navigation.select(b.nodeId),
                         style: { ...miniButton, flex: 1, minHeight: 32, textAlign: 'left', fontSize: 11 },
                       }, `${b.name ?? '分支'} · 第 ${b.anchorMoveNumber} 手后 · ${b.move ? pointToGtp(b.move.point, snap!.size) : '?'} · ${b.length} 手`),
                       h('button', {
@@ -830,7 +1004,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                   ...treeNodes.map((nd) => {
                     const active = nd.id === snap.currentId;
                     return h('button', {
-                      key: nd.id, type: 'button', onClick: () => gameRef.current?.selectNode(nd.id),
+                      key: nd.id, type: 'button', onClick: () => navigation.select(nd.id),
                       style: {
                         textAlign: 'left', padding: '5px 8px', borderRadius: 6, fontSize: 12, cursor: 'pointer',
                         border: active ? `1px solid ${THEME_TOKENS.accent}` : '1px solid transparent',
@@ -844,7 +1018,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       h('div', { style: { fontSize: 12, opacity: 0.72, marginBottom: 4 } }, '后续分支'),
                       ...snap.variations.map((v, idx) => h('div', { key: v.id, style: { display: 'flex', gap: 4, marginBottom: 4 } },
                         h('button', {
-                          type: 'button', onClick: () => gameRef.current?.selectNode(v.id),
+                          type: 'button', onClick: () => navigation.select(v.id),
                           style: { ...miniButton, flex: 1, minHeight: 32, textAlign: 'left', fontSize: 11 },
                         }, v.name || `分支 ${String.fromCharCode(65 + idx)}`),
                         h('button', {
@@ -991,18 +1165,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               isDesktop ? h('span', { style: { fontSize: 10, opacity: 0.52, marginLeft: 4 }, title: '快捷键：左右键翻谱，Home/End 首末手' }, '←/→ 翻谱') : null),
 
             (() => {
-              const territoryInfo = showTerritory && evaluation?.ownership
-                ? assessTerritory({
-                    size: snap.size, board: snap.board, ownership: evaluation.ownership,
-                    rules: snap.info.rules, komi: snap.info.komi, captures: snap.captures,
-                  })
-                : null;
+              const territoryInfo = board?.territory;
               return h(React.Fragment, null,
                 h('div', {
                   className: 'gosoul-board',
                   onClick: playAt,
                   style: { width: '100%', maxWidth: isDesktop ? 720 : 560, margin: '0 auto', background: '#d8b46a', borderRadius: 8, padding: 6, boxSizing: 'border-box', boxShadow: '0 8px 24px rgba(0,0,0,0.35)' },
-                  dangerouslySetInnerHTML: { __html: boardHtmlForUi(boardState(snap, mode, evaluation ?? undefined, 'gosoul-main-board', quality, pvIndex, showTerritory, territoryInfo, previewPv, stale)) },
+                  dangerouslySetInnerHTML: board?.markup,
                 }),
                 showTerritory
                   ? (territoryInfo
@@ -1019,7 +1188,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 h('div', { style: { ...glassCard, display: 'flex', alignItems: 'center', gap: 7, padding: '8px 10px' } },
                   h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.85, flexShrink: 0 } }, '全局'),
                   h('input', {
-                    type: 'range', min: 0, max: totalMoves, value: snap.moveNumber, disabled: totalMoves === 0,
+                    type: 'range', min: 0, max: totalMoves, value: dragTurn ?? snap.moveNumber, disabled: totalMoves === 0,
+                    onPointerDown: () => navigation.begin(),
+                    onPointerUp: flushJump,
+                    onLostPointerCapture: flushJump,
+                    onBlur: () => { if (navigation.dragging) flushJump(); },
+                    onPointerCancel: cancelNavigation,
                     onChange: (e: React.ChangeEvent<HTMLInputElement>) => void jumpToTurn(Number(e.target.value)),
                     style: { flex: 1, minWidth: 70, accentColor: THEME_TOKENS.accent, cursor: 'pointer' },
                   }),
@@ -1094,7 +1268,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               ? renderAnalysisTab()
               : reviewTab === 'report'
                 ? h(ReviewReportPanel, {
-                    React, h, result: reportResult, currentRevision: analysisRevision, currentTurn: snap.moveNumber,
+                    React, h, evidenceStale: !!reportResult?.analysisKey && reportResult.analysisKey !== analysisKey, result: reportResult, currentRevision: analysisRevision, currentTurn: snap.moveNumber,
                     loading: reportLoading, progressText: reportProgress, error: reportError,
                     phase: reportPhase, onPhaseChange: setReportPhase,
                     onGenerate: () => void generateReport(),
@@ -1113,7 +1287,11 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                       currentTurn: snap.moveNumber,
                       currentRevision: analysisRevision,
                       ...(gameRef.current?.stamp?.docEpoch !== undefined ? { docEpoch: gameRef.current.stamp.docEpoch } : {}),
-                      report: reportResult ? { report: reportResult.report } : null,
+                      bootId: gameRef.current?.stamp?.bootId,
+                      analysisKey,
+                      explanationContext: JSON.stringify(['game-v1', 'zh', 8, engine?.explanationGeneration,
+                        engine?.model, engine?.backend, engine?.version, engine?.live]),
+                      report: reportResult ? { report: reportResult.report, analysisKey: reportResult.analysisKey, targetNodeId: reportResult.targetNodeId } : null,
                       onCall: (type: string, payload?: unknown) => rpcRef.current!.call(type, payload),
                       onJumpToTurn: jumpToTurn,
                       onPreviewPv: setPreviewPv,

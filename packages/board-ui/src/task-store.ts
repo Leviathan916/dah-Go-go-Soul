@@ -92,7 +92,9 @@ export class TaskStore<T> {
           this.patch(key, { status: 'error', progress: null, error: { code: err?.code, message: err?.message ?? String(e) } });
         }
       }
-      return this.entries.get(key)?.state ?? (IDLE as TaskState<T>);
+      // The key may already refer to another generation.
+      if (entry.state.status === 'running') return { ...entry.state, status: 'cancelled', progress: null };
+      return entry.state;
     })();
 
     this.evict();
@@ -126,6 +128,7 @@ export class TaskStore<T> {
     const e = this.entries.get(key);
     if (!e) return;
     e.state = { ...e.state, ...change };
+    this.evict();
     this.emit();
   }
 

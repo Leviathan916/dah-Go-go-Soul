@@ -1,7 +1,9 @@
+import { NavigationWindows } from './navigation-windows';
 /**
  * 宿主侧 RPC 实现：唯一权威棋局 + 引擎 + 教练工具。
  * 前端永远拿不到引擎对象，只能通过请求/事件访问。
  */
+import * as crypto from 'node:crypto';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -24,7 +26,7 @@ import type {
   AnalyzePayload, AnalyzeResult, CancelPayload, EngineLogEntry, EngineStatusPayload, EvaluationEventPayload,
   ExportSgfPayload, LiveOptionsView, LoadSgfPayload, NavigatePayload, PlayPayload, RequestAnalysisPayload,
   RequestAnalysisResult, ReviewPayload, SetAutoAnalyzePayload, SetInfoPayload, SetInfoResult,
-  SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
+  SetLiveOptionsPayload, SetNamePayload, DeleteNodePayload, SnapshotPayload, BoardSyncPayload, SyncPayload, LibraryOpenPayload, LibraryOpenResult, SnapshotStamp,
   ReviewReportPayload, CancelReviewReportPayload, ReviewReportResult,
   CommentaryExplainMovePayload, CommentaryExplainResultPayload, CommentaryExplainGamePayload, CommentaryExplainGameResultPayload,
   CommentaryFollowUpPayload, CommentaryFollowUpResultPayload, CommentaryApplyPvPayload, CommentaryLlmConfigPayload, CommentaryLlmConfigResult,
@@ -34,6 +36,9 @@ import type {
 export interface RpcLiveController {
   requestAnalysis(req: { nodeId: string; reason: 'navigate' | 'research-move' | 'manual' | 'settings'; mode: Mode }): void;
   cancelAnalysis(): void;
+  /** 是否存在在途的实时分析；用于 cancelAll 报告是否真的取消了任务 */
+  hasActiveAnalysis?(): boolean;
+  cancelAutomatic?(): void;
   setOptions?(opts: Partial<LiveOptionsView>): void;
 }
 
@@ -55,6 +60,7 @@ export interface GoRpcHostOptions {
   backendLabel?: string;
   /** 事件缓冲区大小（断线重连回放用） */
   maxEvents?: number;
+  navigationLimits?: { receipts: number; pending: number };
   /** 已处理 requestId 的记忆上限（重复请求会被拒绝） */
   maxSeenRequests?: number;
   /** 棋谱库；不传时 library* 方法明确报不可用 */
@@ -108,6 +114,7 @@ export class GoRpcHost implements RpcPollHostLike {
   private readonly maxEvents: number;
   private readonly maxSeenRequests: number;
   private autoAnalyze: boolean;
+  private autoVersion = 0;
   private liveOptions: LiveOptionsView;
   private readonly modelLabel?: string;
   private readonly backendLabel?: string;
@@ -115,8 +122,12 @@ export class GoRpcHost implements RpcPollHostLike {
   private readonly deploy?: DeployService;
   private readonly commentary?: CommentaryService;
   private readonly bootId = randomUUID();
+  get streamBoot(): string { return this.bootId; }
+  private explanationGeneration = 0;
   private docEpoch = 0;
   private replacing = false;
+  // Only suppress synchronous intermediate states, never the async library read.
+  private stagingSnapshot = false;
   private savedRev: number;
   private seq = 0;
   private events: GoRpcEvent[] = [];
@@ -148,6 +159,9 @@ export class GoRpcHost implements RpcPollHostLike {
     this.commentary = options.commentary;
     this.commentary?.setDocEpochProvider(() => this.docEpoch);
     this.maxEvents = options.maxEvents ?? 500;
+    const limits = options.navigationLimits ?? { receipts: 8192, pending: 128 };
+    if (![limits.receipts, limits.pending].every(n => Number.isSafeInteger(n) && n > 0)) throw Error('Navigation limits');
+    this.navigationLimits = Object.freeze({ ...limits });
     this.maxSeenRequests = options.maxSeenRequests ?? 2000;
     this.reviewReportService = new ReviewReportService({
       game: this.game,
@@ -168,7 +182,7 @@ export class GoRpcHost implements RpcPollHostLike {
     this.engine.on('state', this.onState);
     this.engine.on('log', this.onLog);
     this.unsubscribeGame = this.game.subscribe(() => {
-      this.emit('snapshot', this.snapshotPayload());
+      if (!this.stagingSnapshot) this.emit('snapshot', this.snapshotPayload());
     });
   }
 
@@ -197,6 +211,8 @@ export class GoRpcHost implements RpcPollHostLike {
     if (typeof request.type !== 'string' || request.type.length === 0) {
       return fail(request.requestId, 'BAD_REQUEST', 'type 必须是非空字符串');
     }
+    if (request.type === 'navigate' && request.requestId.startsWith('@nav/'))
+      return fail(request.requestId, 'SPACE_CLOSED', '需要可靠导航通道');
     if (this.seen.has(request.requestId)) {
       return fail(request.requestId, 'DUPLICATE_REQUEST', `requestId ${request.requestId} 已被使用，必须唯一`);
     }
@@ -205,8 +221,11 @@ export class GoRpcHost implements RpcPollHostLike {
     const payload = request.payload;
     try {
       switch (request.type) {
-        case 'snapshot': return ok(request.requestId, this.snapshotPayload());
-        case 'sync': return ok(request.requestId, await this.syncPayload(isObj(payload) && typeof payload.sinceSeq === 'number' ? payload.sinceSeq : 0));
+        case 'snapshot': return ok(request.requestId, { ...this.snapshotPayload(), ...(this.replacing ? { replacing: true } : {}) });
+        case 'sync': {
+          const sync = await this.syncPayload(isObj(payload) && payload.boardOnly === true);
+          return ok(request.requestId, isObj(payload) && payload.eventTree === 1 ? { ...sync, eventTree: 1 } : sync);
+        }
         case 'navigate': return this.navigate(request.requestId, payload as unknown as NavigatePayload);
         case 'play': return this.play(request.requestId, payload as unknown as PlayPayload);
         case 'loadSgf': return this.loadSgf(request.requestId, payload as unknown as LoadSgfPayload);
@@ -216,6 +235,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'exportSgf': return ok(request.requestId, { sgf: this.game.toSgf() } satisfies ExportSgfPayload);
         case 'analyze': return await this.analyze(request.requestId, payload as unknown as AnalyzePayload);
         case 'cancel': return this.cancel(payload as unknown as CancelPayload);
+        case 'cancelAll': return this.cancelAll(request.requestId);
         case 'review': return await this.review(request.requestId, payload as unknown as ReviewPayload);
         case 'reviewReport': return await this.handleReviewReport(request.requestId, payload as unknown as ReviewReportPayload);
         case 'cancelReviewReport': return this.handleCancelReviewReport(request.requestId, payload as unknown as CancelReviewReportPayload);
@@ -247,7 +267,18 @@ export class GoRpcHost implements RpcPollHostLike {
         }
         case 'commentaryExplainGame': {
           if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
-          return ok(request.requestId, await this.commentary.explainGame(payload as unknown as CommentaryExplainGamePayload) satisfies CommentaryExplainGameResultPayload);
+          const data = payload as { bootId?: string; targetNodeId?: string; analysisKey?: string };
+          const matches = () => {
+            if (data?.bootId !== undefined && data.bootId !== this.bootId) return false;
+            if (data?.analysisKey === undefined) return true;
+            const target = data.targetNodeId && this.game.getNode(data.targetNodeId);
+            return !!target && data.analysisKey === JSON.stringify([this.game.analysisRevision,
+              this.game.lineThrough(target).map(n => [n.id, this.game.evalCache.has(n.id) ? this.game.evalCache.revisionOf(n.id) : 0])]);
+          };
+          if (!matches()) return fail(request.requestId, 'STALE_DOCUMENT', '评估已变化，请刷新报告');
+          const result = await this.commentary.explainGame(payload as unknown as CommentaryExplainGamePayload);
+          if (!matches()) return fail(request.requestId, 'STALE_DOCUMENT', '讲解依据已更新');
+          return ok(request.requestId, result satisfies CommentaryExplainGameResultPayload);
         }
         case 'commentaryFollowUp': {
           if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
@@ -261,7 +292,12 @@ export class GoRpcHost implements RpcPollHostLike {
           if (!this.commentary) return fail(request.requestId, 'COMMENTARY_UNAVAILABLE', 'CommentaryService 未启用');
           const p = payload as unknown as CommentaryLlmConfigPayload;
           if (p.action === 'get') return ok(request.requestId, { action: 'get', config: this.commentary.getLlmConfig() } satisfies CommentaryLlmConfigResult);
-          if (p.action === 'set') return ok(request.requestId, { action: 'set', config: this.commentary.saveLlmConfig(p) } satisfies CommentaryLlmConfigResult);
+          if (p.action === 'set') {
+            const config = this.commentary.saveLlmConfig(p);
+            this.explanationGeneration++;
+            this.emit('engineStatus', this.statusView());
+            return ok(request.requestId, { action: 'set', config } satisfies CommentaryLlmConfigResult);
+          }
           if (p.action === 'test') return ok(request.requestId, { action: 'test', result: await this.commentary.testLlm() } satisfies CommentaryLlmConfigResult);
           return fail(request.requestId, 'BAD_REQUEST', 'action 必须是 get/set/test');
         }
@@ -300,21 +336,30 @@ export class GoRpcHost implements RpcPollHostLike {
     if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
   }
 
-  private stamp(): SnapshotStamp { return { bootId: this.bootId, docEpoch: this.docEpoch, rev: this.game.version }; }
+  private stamp(): SnapshotStamp { return { bootId: this.bootId, docEpoch: this.docEpoch, rev: this.game.version, treeRev: this.game.treeRevision }; }
 
   private snapshotPayload(): SnapshotPayload {
     return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision, stamp: this.stamp() };
   }
 
-  /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
-  private cancelAllInFlight(): void {
+  /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
+  private cancelAllInFlight(): { count: number; liveCancelled: boolean; reviewCancelled: boolean } {
+    const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
-    this.reviewReportService.cancel();
-    for (const controller of this.controllers.values()) controller.abort();
+    const reviewCancelled = this.reviewReportService.cancel();
+    let count = 0;
+    const controllers = [...this.controllers.values()];
+    for (const controller of controllers) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        count++;
+      }
+    }
     this.controllers.clear();
+    return { count, liveCancelled, reviewCancelled };
   }
 
-  private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
+  private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', cursorPath?: LoadSgfPayload['cursorPath']): SnapshotPayload {
     // 旧局有未保存变更时，先写单槽 autosave；失败不阻塞换局。
     const old = this.game.getSnapshot();
     const hasMoves = old.line.some((entry) => !!entry.move) || old.variations.some((v) => !!v.move);
@@ -323,32 +368,40 @@ export class GoRpcHost implements RpcPollHostLike {
       catch (e) { this.pushLog('warn', `autosave 失败：${e instanceof Error ? e.message : String(e)}`); }
     }
     this.cancelAllInFlight();
-    this.docEpoch++;
-    this.game.loadSgf(sgf, { mode });
-    if (restore === 'start') this.game.goToStart();
-    this.savedRev = this.game.version;
-    return this.snapshotPayload();
+    this.stagingSnapshot = true;
+    try {
+      // loadSgf validates before mutating and initializes the cursor at the root.
+      this.game.loadSgf(sgf, { mode });
+      this.docEpoch++;
+      syncCanonicalEngineRules(this.game);
+      if (Array.isArray(cursorPath) && cursorPath.length) {
+        let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
+        for (const step of cursorPath) {
+          const child = node?.children.find((c) => c.move && c.move.color === step.color &&
+            (c.move.point === null ? step.point === null : !!step.point && c.move.point.x === step.point.x && c.move.point.y === step.point.y));
+          if (!child) break;
+          node = child;
+        }
+        if (node) this.game.selectNode(node.id);
+      }
+      this.savedRev = this.game.version;
+    } finally {
+      this.stagingSnapshot = false;
+    }
+    const final = this.snapshotPayload();
+    this.emit('snapshot', final);
+    return final;
   }
 
-  private replaceGame(sgf: string, mode: 'strict' | 'lenient' = 'lenient', restore: 'start' = 'start'): SnapshotPayload {
-    if (this.replacing) throw new Error('LIBRARY_BUSY: 另一个整局替换正在进行');
-    this.replacing = true;
-    try { return this.replaceGameLocked(sgf, mode, restore); }
-    finally { this.replacing = false; }
-  }
-
-  private async syncPayload(sinceSeq: number): Promise<SyncPayload> {
+  private async syncPayload(boardOnly: boolean): Promise<SyncPayload | BoardSyncPayload> {
+    const engine = await this.statusFresh();
+    // Read state and event cursor together after the last asynchronous operation.
+    const base = { ...this.snapshotPayload(), seq: this.seq, sourceInfo: this.game.sourceInfo, engine };
+    if (boardOnly) return base;
     const evaluations = [...this.game.evalCache.entries()].map(([nodeId, evaluation]) => ({
       nodeId, evaluation, analysisRevision: this.game.analysisRevision,
     }));
-    return {
-      ...this.snapshotPayload(),
-      sgf: this.game.toSgf(),
-      seq: this.seq,
-      evaluations,
-      sourceInfo: this.game.sourceInfo,
-      engine: await this.statusFresh(),
-    };
+    return { ...base, evaluations, sgf: this.game.toSgf() };
   }
 
   /** 同步视图：只用缓存信息，不调用引擎（事件推送里用） */
@@ -362,7 +415,8 @@ export class GoRpcHost implements RpcPollHostLike {
       ...(this.backendLabel ? { backend: this.backendLabel } : {}),
       ...(this.engineVersion ? { version: this.engineVersion } : {}),
       recentLogs: [...this.logs],
-      autoAnalyze: this.autoAnalyze,
+      autoAnalyze: this.autoAnalyze, autoVersion: this.autoVersion,
+      explanationGeneration: this.explanationGeneration,
       live: { ...this.liveOptions },
     };
   }
@@ -397,11 +451,155 @@ export class GoRpcHost implements RpcPollHostLike {
     }
   }
 
+  private readonly navigationLimits: { receipts: number; pending: number };
+  private readonly navigationFlights = new Map<string, { binding: string; promise: Promise<GoRpcResponse> }>();
+
+  private windows?: NavigationWindows;
+  #navigationKey?: crypto.KeyObject;
+  // Opt in once at trusted host initialization. No remotely allocated owners.
+  configureNavigationWindows(owners: string[], pages: number, width: number) {
+    if (this.windows || this.navigationFlights.size || this.game.navigationUsage.receipts)
+      throw Error('Navigation already active');
+    const windows = new NavigationWindows(this.game, this.bootId, owners, pages, width, this.navigationLimits);
+    this.windows = windows;
+    return {
+      open: (owner: string) => windows.open(owner),
+      // Only trusted page bootstrap can allocate this distinct command namespace.
+      openEval: (owner: string) => {
+        this.#navigationKey ??= crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
+        const publicKey = crypto.createPublicKey(this.#navigationKey).export({ format: 'jwk' });
+        return { prefix: windows.open(owner, true), publicKey };
+      },
+      seal: (owner: string, name: string) => windows.seal(owner, name),
+      inventory: (owner: string) => windows.inventory(owner),
+      canRecover: () => !this.replacing && this.navigationFlights.size === 0,
+      canAbandon: (owner: string, name: string) => windows.canAbandon(owner, name),
+      abandon: (owner: string, name: string) => !this.replacing && this.navigationFlights.size === 0
+        ? windows.abandon(owner, name) : undefined,
+    };
+  }
+
+  // Trusted in-process entry point. Never obtain the subject from the JSON body.
+  navigationCommand(subject: string, request: GoRpcRequest): Promise<GoRpcResponse> {
+    const id = request.requestId;
+    const reject = (code: string) => Promise.resolve(fail(id, code, code));
+    const read = request.type === 'navigationReceipt';
+    const p = request.payload;
+    if (request.type === 'navigationAck') {
+      if (!isObj(p) || p.bootId !== this.bootId) return reject('STALE_DOCUMENT');
+      if (!this.windows || typeof p.requestId !== 'string') return reject('BAD_ACK');
+      const address = this.windows.locate(subject, p.requestId);
+      if (typeof address === 'string') return reject(address);
+      return this.windows.confirm(address, p) ? Promise.resolve(ok(id, { confirmed: p.requestId })) : reject('BAD_ACK');
+    }
+    if (!isObj(p) || (!read && request.type !== 'navigate')) return reject('BAD_REQUEST');
+    const commandId = read ? p.commandId : id;
+    const { nodeId, bootId, docEpoch, expectedRev, expectedTreeRev, knownTreeRev } = p;
+    const valid = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
+    const text = (x: unknown): x is string => typeof x === 'string' && !!x && x.length <= 256;
+    if (!text(subject) || !text(commandId) || !text(nodeId) || !text(bootId) || !valid(docEpoch) ||
+        [expectedRev, expectedTreeRev, knownTreeRev].some(x => x !== undefined && !valid(x))) return reject('BAD_REQUEST');
+    if (bootId !== this.bootId) return reject(read ? 'OUTCOME_UNKNOWN' : 'STALE_DOCUMENT');
+    const windows = this.windows;
+    if (!windows && commandId.startsWith('@nav/')) return reject('SPACE_CLOSED');
+    const address = windows?.locate(subject, commandId);
+    if (typeof address === 'string') return reject(address);
+    const extended = commandId.startsWith('@nav/e1/');
+    const fromNode = p.fromNode;
+    if (extended ? (!address || !this.#navigationKey || p.evalFence !== 1 || !text(fromNode) ||
+        !valid(expectedRev) || !valid(expectedTreeRev) || knownTreeRev !== expectedTreeRev)
+      : p.evalFence !== undefined) return reject('BAD_REQUEST');
+    const key = JSON.stringify([bootId, subject, commandId]);
+    const encoded = JSON.stringify([...(extended ? ['navigate/3', commandId, fromNode] : address ? ['navigate/2', commandId] : ['navigate/1']), bootId, docEpoch,
+      expectedTreeRev ?? null, expectedRev ?? null, nodeId]);
+    // Node 20.12+ provides one-shot SHA-256. Keep older Node 20 supported.
+    const binding = typeof crypto.hash === 'function' ? crypto.hash('sha256', encoded, 'hex')
+      : createHash('sha256').update(encoded).digest('hex');
+    const existing = address?.slot.entries.get(address.seq);
+    if (existing && existing.binding !== binding) return reject('COMMAND_CONFLICT');
+    if (existing?.rejected) return reject(existing.rejected);
+    const receipt = this.game.navigationReceipt(key);
+    if (receipt) {
+      if (receipt.binding !== binding) return reject('COMMAND_CONFLICT');
+      // A historical receipt can never supply a snapshot to be adopted again.
+      return Promise.resolve(read ? ok(id, receipt) : { ...ok(id, { replay: true }), navigationReceipt: receipt });
+    }
+    const flight = this.navigationFlights.get(key);
+    if (flight) {
+      if (flight.binding !== binding) return reject('COMMAND_CONFLICT');
+      return read ? reject('IN_PROGRESS') : flight.promise;
+    }
+    if (read) return reject('OUTCOME_UNKNOWN');
+    if (this.navigationFlights.size >= 64) return reject('NAVIGATION_BUSY');
+    if (windows && address) {
+      const refused = windows.admit(address, key, binding,
+        valid(expectedRev) ? expectedRev : undefined, valid(expectedTreeRev) ? expectedTreeRev : undefined);
+      if (refused) return reject(refused);
+    }
+    const execute = (): GoRpcResponse => {
+      if (windows && address && !windows.canPublish(address))
+        return fail(id, address.slot.sealed ? 'SPACE_CLOSED' : 'NAVIGATION_BUSY', '导航未提交');
+      // Recheck the original conditions after admission, immediately before commit.
+      const before = this.game.version;
+      const fence = this.game.navigationFence;
+      const stale = extended
+        ? !valid(expectedRev) || expectedRev < fence || expectedRev > before || fromNode !== this.game.current.id
+        : expectedRev !== undefined && expectedRev !== before;
+      if (this.replacing || docEpoch !== this.docEpoch ||
+          (expectedTreeRev !== undefined && expectedTreeRev !== this.game.treeRevision) ||
+          stale) return fail(id, 'STALE_DOCUMENT', '棋局已更新');
+      if (!this.game.getNode(nodeId)) return fail(id, 'NOT_FOUND', '节点不存在');
+      // Synchronous prepare. A proof becomes visible only through the committed Game record.
+      const after = before + Number(nodeId !== fromNode);
+      const witness = extended ? { fence, before, proof: crypto.sign('sha256',
+        Buffer.from(JSON.stringify(['nav-proof/1', binding, fence, before, after])),
+        { key: this.#navigationKey!, dsaEncoding: 'ieee-p1363' }).toString('base64') } : undefined;
+      const committed = this.game.commitNavigation(key, { ...witness, requestId: commandId, binding,
+        nodeId, bootId, docEpoch }, this.navigationLimits);
+      if (!committed) return fail(id, 'NAVIGATION_BUSY', '导航记录容量已满');
+      // A reentrant listener may already have moved on. Never label its view as this result.
+      if (this.game.version !== committed.rev || this.docEpoch !== committed.docEpoch)
+        return { ...ok(id, { superseded: true }), navigationReceipt: committed };
+      const result = this.snapshotPayload();
+      if (knownTreeRev === committed.treeRev) {
+        const { tree, ...snapshotWithoutTree } = result.snapshot;
+        return { ...ok(id, { stamp: result.stamp, analysisRevision: result.analysisRevision, snapshotWithoutTree }),
+          navigationReceipt: committed };
+      }
+      return { ...ok(id, result), navigationReceipt: committed };
+    };
+    const promise = Promise.resolve().then(() => {
+      let result: GoRpcResponse | undefined;
+      try { return result = execute(); }
+      finally {
+        if (windows && address && !result?.ok) windows.finish(address, result?.error?.code ?? 'INTERNAL_ERROR');
+        this.navigationFlights.delete(key);
+      }
+    });
+    this.navigationFlights.set(key, { binding, promise });
+    return promise;
+  }
+
   private navigate(requestId: string, payload: NavigatePayload): GoRpcResponse {
     if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
+    // Legacy navigation stays full even if it supplies a numeric tree hint.
+    if (payload.knownTreeRev !== undefined &&
+        (!Number.isSafeInteger(payload.knownTreeRev) || payload.knownTreeRev < 0)) {
+      return fail(requestId, 'BAD_REQUEST', '树版本无效');
+    }
+    if ((payload.bootId !== undefined || payload.docEpoch !== undefined) &&
+        (payload.bootId !== this.bootId || payload.docEpoch !== this.docEpoch)) {
+      return fail(requestId, 'STALE_DOCUMENT', '棋局已切换，请重新选择节点');
+    }
     if (!this.game.getNode(payload.nodeId)) return fail(requestId, 'NOT_FOUND', `节点 ${payload.nodeId} 不存在`);
     this.game.selectNode(payload.nodeId);
-    return ok(requestId, this.snapshotPayload());
+    const result = this.snapshotPayload();
+    if (payload.bootId === this.bootId && payload.docEpoch === this.docEpoch &&
+        payload.knownTreeRev === this.game.treeRevision) {
+      const { tree, ...snapshotWithoutTree } = result.snapshot;
+      return ok(requestId, { stamp: result.stamp, analysisRevision: result.analysisRevision, snapshotWithoutTree });
+    }
+    return ok(requestId, result);
   }
 
   private play(requestId: string, payload: PlayPayload): GoRpcResponse {
@@ -418,23 +616,11 @@ export class GoRpcHost implements RpcPollHostLike {
   private loadSgf(requestId: string, payload: LoadSgfPayload): GoRpcResponse {
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必填');
     try {
-      const next = this.replaceGame(payload.sgf, payload.mode ?? 'lenient', 'start');
-      if (syncCanonicalEngineRules(this.game)) {
-        this.savedRev = this.game.version;
-      }
-      if (Array.isArray(payload.cursorPath) && payload.cursorPath.length) {
-        let node = this.game.getNode(this.game.getSnapshot().path[0] ?? '');
-        for (const step of payload.cursorPath) {
-          const child = node?.children.find((c) => c.move && c.move.color === step.color &&
-            (c.move.point === null ? step.point === null : !!step.point && c.move.point.x === step.point.x && c.move.point.y === step.point.y));
-          if (!child) break;
-          node = child;
-        }
-        if (node) this.game.selectNode(node.id);
-      }
-      const after = this.snapshotPayload();
-      this.emit('snapshot', after);
-      return ok(requestId, after);
+      if (this.replacing) return fail(requestId, 'LIBRARY_BUSY', '已有整局替换正在进行');
+      this.replacing = true;
+      try {
+        return ok(requestId, this.replaceGameLocked(payload.sgf, payload.mode, payload.cursorPath));
+      } finally { this.replacing = false; }
     } catch (error) {
       return fail(requestId, 'INVALID_SGF', error instanceof Error ? error.message : String(error));
     }
@@ -498,17 +684,14 @@ export class GoRpcHost implements RpcPollHostLike {
   }
 
   private cancelAll(requestId: string): GoRpcResponse {
-    const count = this.controllers.size;
-    this.cancelAllInFlight();
-    return ok(requestId, { cancelled: true, count });
+    const result = this.cancelAllInFlight();
+    return ok(requestId, { cancelled: result.count > 0 || result.liveCancelled || result.reviewCancelled, count: result.count });
   }
 
   private promoteVariation(requestId: string, payload: { nodeId: string }): GoRpcResponse {
     if (!payload || typeof payload.nodeId !== 'string') return fail(requestId, 'BAD_REQUEST', 'nodeId 必填');
     if (!this.game.promoteVariation(payload.nodeId)) return fail(requestId, 'MAINLINE', '该分支不存在或已经是主线');
-    const next = this.snapshotPayload();
-    this.emit('snapshot', next);
-    return ok(requestId, next);
+    return ok(requestId, this.snapshotPayload());
   }
 
   private setInfo(requestId: string, payload: SetInfoPayload): GoRpcResponse {
@@ -602,8 +785,10 @@ export class GoRpcHost implements RpcPollHostLike {
   private setAutoAnalyze(requestId: string, payload: SetAutoAnalyzePayload): GoRpcResponse {
     if (typeof payload?.enabled !== 'boolean') return fail(requestId, 'BAD_REQUEST', 'enabled 必须是布尔值');
     this.autoAnalyze = payload.enabled;
+    this.autoVersion++;
+    if (!payload.enabled) this.live?.cancelAutomatic?.();
     this.emit('engineStatus', this.statusView());
-    return ok(requestId, { enabled: this.autoAnalyze });
+    return ok(requestId, { enabled: this.autoAnalyze, autoVersion: this.autoVersion });
   }
 
   private setLiveOptions(requestId: string, payload: SetLiveOptionsPayload): GoRpcResponse {
@@ -701,12 +886,7 @@ export class GoRpcHost implements RpcPollHostLike {
     try {
       const loaded = await this.library.load(payload.id);
       const sgfHash = createHash('sha256').update(loaded.sgf, 'utf8').digest('hex');
-      const next = this.replaceGameLocked(loaded.sgf, 'lenient', payload.restore ?? 'start');
-      const changed = syncCanonicalEngineRules(this.game);
-      const normalized = changed ? this.snapshotPayload() : next;
-      // 规则/贴目规范化也算本次打开的一部分，不能让下一次 libraryOpen 把它误当成未保存脏局。
-      this.savedRev = this.game.version;
-      this.emit('snapshot', normalized);
+      const normalized = this.replaceGameLocked(loaded.sgf);
       const result: LibraryOpenResult = { ...normalized, stamp: normalized.stamp!, entry: loaded.entry, sgfHash };
       return ok(requestId, result);
     } catch (e) {
@@ -724,8 +904,15 @@ export class GoRpcHost implements RpcPollHostLike {
     if (!this.library) return fail(requestId, 'UNAVAILABLE', '棋谱库未启用');
     if (!payload || typeof payload.sgf !== 'string') return fail(requestId, 'BAD_REQUEST', 'sgf 必须是字符串');
     try {
+      // The exported SGF may already be stale when librarySave arrives.
+      // Only a successful write of the same document and revision is clean.
+      const docEpoch = this.docEpoch;
+      const rev = this.game.version;
+      const matchesCurrent = payload.sgf === this.game.toSgf();
       const entry = await this.library.save(payload);
-      this.savedRev = this.game.version;
+      if (matchesCurrent && docEpoch === this.docEpoch && rev === this.game.version) {
+        this.savedRev = rev;
+      }
       return ok(requestId, entry);
     }
     catch (e) { return fail(requestId, 'LIBRARY_ERROR', e instanceof Error ? e.message : String(e)); }
@@ -823,7 +1010,7 @@ export class GoRpcHost implements RpcPollHostLike {
   }
 
   private emit(type: string, payload: unknown): void {
-    const event: GoRpcEvent = { seq: ++this.seq, type, payload, analysisRevision: this.game.analysisRevision };
+    const event: GoRpcEvent = { bootId: this.bootId, docEpoch: this.docEpoch, seq: ++this.seq, type, payload, analysisRevision: this.game.analysisRevision };
     this.events.push(event);
     if (this.events.length > this.maxEvents) this.events.splice(0, this.events.length - this.maxEvents);
     for (const waiter of [...this.waiters]) {

@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.7.0-rc.1] — 2026-12-16
+
+### Added
+
+- 版本统一为 `0.7.0-rc.1`（Foundation 预发布候选）。
+- 发布文档：RELEASE-NOTES、INSTALL、UPGRADE、KNOWN-ISSUES、DISCLAIMER、THIRD_PARTY_NOTICES.md。
+
+### Fixed
+
+- `cancelAll` RPC dispatch 缺失（曾返回未知 RPC type）。
+- `cancelAll` 重复取消/无任务/已完成分析误报取消成功；只统计本次新中止的 controller。
+- `LiveAnalysisController` 正常完成/失败后未清 controller；旧任务迟到结算不得清掉新 controller。
+- `ReviewReportService` 对已中止任务重复报告取消成功，同时保留任务结算前 busy 保护。
+- 原有跨局一致性、可靠导航、自动分析等既有修复保留并回归通过。
+
+### Compliance
+
+- 修正 KataGo v1.18.2 许可证标注为 MIT（Copyright 2025 David J Wu 及/或其他作者），保留完整上游 LICENSE 文本与派生模板版权说明。
+- 两个插件包加入 LICENSE 与 THIRD_PARTY_NOTICES.md。
+- 七张历史界面截图因公开分发授权无法确认，移出公开发行资产；保留内部备份。
+- 修正 INSTALL.md 的 packages/ 路径与 THIRD_PARTY_NOTICES.md 文件名引用。
+- 旧 v0.7.0-rc.1 标签与提交保留；最终发布标签待确认。
+
+### Host requirements
+
+- 声明 `engines.dsh` / `dsh.engines.dsh`：`>=0.2.2-rc.5 <0.3.0`（根组合包、host、UI、bundle）。
+- 当前验收宿主：DSH 0.2.2-rc.5。
+
+### Verification
+
+- Typecheck、474 项全量测试、58 项定向回归。
+- 双插件构建、标准离线安装、真实 DSH 认证/加载/导航/KataGo 分析/取消/重分析。
+- 独立源码归档与 Git bundle 恢复校验。
+
+### Known limitations
+
+- 真实 Chromium/DSH Web UI、真实 LLM、云端 F6 同形性能对照、耐久/Android PSS 未完成；见 `KNOWN-ISSUES.md`。
+- 不包含 R8 OBSIDIAN UI；不包含 KataGo 二进制/模型/第三方资源。
+- 不宣称性能提升百分比。
+
+
 ## [0.6.0] — 2026-12-09
 
 ### Added

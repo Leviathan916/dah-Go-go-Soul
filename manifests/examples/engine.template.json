@@ -10,7 +10,7 @@
   "size": 1,
   "sha256": "REPLACE_WITH_VERIFIED_SHA256",
   "source": { "kind": "https", "url": "OFFICIAL_RELEASE_URL" },
-  "license": "MPL-2.0",
+  "license": "MIT",
   "provenance": {
     "project": "KataGo",
     "upstream": "https://github.com/lightvector/KataGo"

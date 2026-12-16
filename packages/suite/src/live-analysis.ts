@@ -29,6 +29,7 @@ export class LiveAnalysisController implements WorkbenchHost {
   private opts: LiveOptions;
   private ac: AbortController | null = null;
   private revision: number;
+  private automatic = false;
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -53,13 +54,17 @@ export class LiveAnalysisController implements WorkbenchHost {
     const revision = (this.revision = this.game.analysisRevision);
     const nodeId = req.nodeId;
     const spec = this.game.exportPosition(node);
+    const automatic = req.reason === 'navigate' || req.reason === 'research-move';
     const stillValid = (): boolean =>
+      this.ac === ac && !ac.signal.aborted &&
       this.game.analysisRevision === revision && this.game.getNode(nodeId) !== undefined;
     const store = (ev: Parameters<Game['evalCache']['set']>[1]): void => {
-      this.game.evalCache.setIf(nodeId, ev, stillValid);
+      if (stillValid()) this.game.evalCache.set(nodeId, ev, { automatic });
     };
     this.ac?.abort(); // 与 lane 顶替互为保险：确保任何时刻最多一个实时请求
+    this.automatic = automatic;
     const ac = (this.ac = new AbortController());
+    const clear = (): void => { if (this.ac === ac) this.ac = null; };
     this.engine.analyze(spec, {
       lane: 'live',
       signal: ac.signal,
@@ -70,11 +75,17 @@ export class LiveAnalysisController implements WorkbenchHost {
       topN: this.opts.topN,
       reportDuringSearchEvery: this.opts.partialEverySec || undefined,
       onPartial: store,
-    }).then(store, (e) => { if (!isCancelled(e)) this.hooks.onError?.(e); });
+    }).then((ev) => { store(ev); clear(); }, (e) => { clear(); if (!isCancelled(e)) this.hooks.onError?.(e); });
   }
 
   /** 取消当前实时分析（例如用户离开棋盘/切到打谱模式） */
+  cancelAutomatic(): void {
+    if (this.automatic) this.cancelAnalysis();
+    this.game.evalCache.invalidateAutomatic();
+  }
+
   cancelAnalysis(): void { this.ac?.abort(); this.ac = null; }
+  hasActiveAnalysis(): boolean { return !!this.ac && !this.ac.signal.aborted; }
 
   /** 运行时更新分析参数（实施书 §5.3）；只影响之后提交的请求 */
   setOptions(next: Partial<LiveOptionsView>): void {

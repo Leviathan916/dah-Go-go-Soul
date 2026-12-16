@@ -1,6 +1,6 @@
 import type { Point } from '@gosoul/core';
 import { chartSize, renderChartSvg, xToIndex, type ChartModel } from './render-chart';
-import { renderBoardSvg, renderPvOverlay, type BoardViewState } from './render-board';
+import { renderBoardSvg, renderBoardDynamicLayers, renderPvOverlay, type BoardViewState } from './render-board';
 
 export interface BoardCallbacks { onPlay?(p: Point): void; onHoverCandidate?(index: number | null): void }
 
@@ -25,10 +25,28 @@ export class BoardView {
     el.addEventListener('mouseleave', this.onLeave);
   }
 
+  private staticSig = '';
+
   update(state: BoardViewState): void {
     this.state = state;
     if (this.hover !== null && !state.candidates[this.hover]) this.hover = null;
-    this.el.innerHTML = renderBoardSvg(state);
+    const staticSig = `${state.size.w}x${state.size.h}|${state.showCoords}|${state.uid}`;
+    if (staticSig !== this.staticSig || !this.el.querySelector('svg.gb')) {
+      this.el.innerHTML = renderBoardSvg(state);
+      this.staticSig = staticSig;
+    } else {
+      // 静态层（网格/坐标/星位/木纹）保持节点身份，只重写动态层
+      const layers = renderBoardDynamicLayers(state);
+      for (const [cls, html] of Object.entries(layers)) {
+        const g = this.el.querySelector(`.${cls}`);
+        if (g) g.innerHTML = html;
+      }
+      const cand = this.el.querySelector('.gb-layer-cand');
+      if (cand) {
+        if (state.dimCandidates) cand.setAttribute('opacity', '0.45');
+        else cand.removeAttribute('opacity');
+      }
+    }
     this.applyPv();
   }
 

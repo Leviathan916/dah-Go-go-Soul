@@ -153,6 +153,30 @@ export function renderPvOverlay(s: BoardViewState, candidateIndex: number | null
   return out;
 }
 
+function hitShapes(s: BoardViewState): string {
+  if (!s.interactive) return '';
+  const ghost = s.nextPlayer === 'B' ? 'b' : 'w';
+  let hits = '';
+  for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
+    if (s.board[y]![x]) continue;
+    hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/>` +
+      `<circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
+  }
+  return hits;
+}
+
+/** 各动态层内容：局面更新时只重写这些层，静态层（网格/坐标/星位）保持节点身份。 */
+export function renderBoardDynamicLayers(s: BoardViewState): Record<string, string> {
+  return {
+    'gb-layer-own': ownershipShapes(s),
+    'gb-layer-hit': hitShapes(s),
+    'gb-layer-stones': stoneShapes(s),
+    'gb-layer-cand': !isPvActive(s) ? candidateShapes(s) : '',
+    'gb-layer-marks': markerShapes(s) + deadStoneShapes(s),
+    'gb-layer-preview': previewPvShapes(s),
+  };
+}
+
 export function renderBoardSvg(s: BoardViewState): string {
   const { w, h } = boardPixels(s.size);
   const x1 = px(s.size.w - 1), y1 = px(s.size.h - 1);
@@ -165,15 +189,7 @@ export function renderBoardSvg(s: BoardViewState): string {
     for (let i = 0; i < s.size.w; i++) coords += `<text x="${px(i)}" y="${MARGIN - 14}" style="fill:#6b4f1d;font-size:11px;text-anchor:middle">${GTP_COLUMNS_UI[i]}</text><text x="${px(i)}" y="${y1 + 20}" fill="#6b4f1d" font-size="11" text-anchor="middle">${GTP_COLUMNS_UI[i]}</text>`;
     for (let j = 0; j < s.size.h; j++) coords += `<text x="${MARGIN - 16}" y="${px(j)}" fill="#6b4f1d" font-size="11" text-anchor="middle">${s.size.h - j}</text><text x="${x1 + 17}" y="${px(j)}" fill="#6b4f1d" font-size="11" text-anchor="middle">${s.size.h - j}</text>`;
   }
-  let hits = '';
-  if (s.interactive) {
-    const ghost = s.nextPlayer === 'B' ? 'b' : 'w';
-    for (let y = 0; y < s.size.h; y++) for (let x = 0; x < s.size.w; x++) {
-      if (s.board[y]![x]) continue;
-      hits += `<g class="gb-pt" data-x="${x}" data-y="${y}"><rect x="${px(x) - CELL / 2}" y="${px(y) - CELL / 2}" width="${CELL}" height="${CELL}"/>` +
-        `<circle class="gb-ghost gb-${ghost}" cx="${px(x)}" cy="${px(y)}" r="${R}"/></g>`;
-    }
-  }
+  const hits = hitShapes(s);
   return `<svg class="gb" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.size.w}×${s.size.h} 围棋棋盘" xmlns="http://www.w3.org/2000/svg">` +
     `<defs><radialGradient id="${s.uid}-b" cx="35%" cy="32%" r="75%"><stop offset="0" stop-color="#5b606c"/><stop offset="1" stop-color="#0c0e13"/></radialGradient>` +
     `<radialGradient id="${s.uid}-w" cx="35%" cy="32%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cdd2da"/></radialGradient></defs>` +

@@ -14,7 +14,7 @@ import type {
   DeployState, EngineInstance, InstallOptions, InstallResult, InstallationRecord, SelfTestResult,
 } from './types';
 
-const INSTALLER_VERSION = '0.4.0';
+const INSTALLER_VERSION = '0.7.0-rc.1';
 const MIN_FREE_MB = 64;
 
 function sanitize(name: string): string {

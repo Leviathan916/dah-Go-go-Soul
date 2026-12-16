@@ -1,8 +1,8 @@
 # GoSoul
 
-Let AI become your Go study partner. Local KataGo analysis, full-game review, variation study, and tsumego training stay on your device.
+> 注：历史界面截图因公开分发授权无法确认，未随公开发行资产提供；原始内部备份见发布备份记录。
 
-![GoSoul workbench: board, territory, candidates, winrate and variations](screenshots/01-workbench.jpg)
+Let AI become your Go study partner. Local KataGo analysis, full-game review, variation study, and tsumego training stay on your device.
 
 ## Review workbench
 
@@ -11,21 +11,17 @@ Board, player cards, winrate chart, candidate moves and AI commentary in one pag
 <table>
 <tr>
 <td width="50%">
-<img src="screenshots/02-review-report.jpg" alt="Review report: winrate chart, problem moves and move-quality distribution">
 <br><sub>Review report: winrate chart, problem moves and move-quality distribution</sub>
 </td>
 <td width="50%">
-<img src="screenshots/03-global-problem-moves.jpg" alt="Global problem moves: both colors, blunder/vulgar/inaccuracy">
 <br><sub>Global problem moves: both colors, blunder / vulgar / inaccuracy</sub>
 </td>
 </tr>
 <tr>
 <td width="50%">
-<img src="screenshots/04-move-commentary.jpg" alt="AI commentary: evidence, recommended variation and PV">
 <br><sub>AI commentary: evidence, recommended variation and PV</sub>
 </td>
 <td width="50%">
-<img src="screenshots/05-rules-komi.jpg" alt="Rules and komi: Chinese 2002, Japanese/Korean 6.5, handicap and custom">
 <br><sub>Rules and komi: Chinese 2002, Japanese/Korean 6.5, handicap and custom</sub>
 </td>
 </tr>
@@ -36,11 +32,9 @@ Board, player cards, winrate chart, candidate moves and AI commentary in one pag
 <table>
 <tr>
 <td width="50%">
-<img src="screenshots/06-home.jpg" alt="Home: current game, KataGo engine and recent reviews">
 <br><sub>Home: current game, KataGo engine and recent reviews</sub>
 </td>
 <td width="50%">
-<img src="screenshots/07-library.jpg" alt="Game library: SGF import, URL import and search">
 <br><sub>Game library: SGF import, URL import and search</sub>
 </td>
 </tr>

@@ -1,5 +1,7 @@
 # 棋魂 · dah-Go-go Soul
 
+> 注：历史界面截图因公开分发授权无法确认，未随公开发行资产提供；原始内部备份见发布备份记录。
+
 > This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 >
 > GitHub 仓库：`dah-Go-go-Soul`（正式名）；包名与代码中的 `@gosoul/*` 保留为历史命名空间，不影响使用。
@@ -14,8 +16,6 @@
 - **数据留在本机**：不依赖远程围棋分析服务，棋谱与分析不出设备；
 - **结果可追溯**：每个评估带 `requestId / gameRevision / analysisRevision`，旧结果不会覆盖新局面。
 
-![棋魂 GoSoul 工作台：棋盘、领地形势、候选着法、胜率与变化图](plugin-host/docs/screenshots/01-workbench.jpg)
-
 <sub>复盘工作台：棋盘、棋手信息、胜率走势、候选着法与 AI 讲解。</sub>
 
 ## 界面展示
@@ -23,31 +23,25 @@
 <table>
 <tr>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/02-review-report.jpg" alt="复盘报告：胜率走势、问题手与着手质量分布">
 <br><sub>复盘报告：胜率走势、问题手与着手质量分布</sub>
 </td>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/03-global-problem-moves.jpg" alt="全局问题手：黑白双方、恶手/俗手/疑问手">
 <br><sub>全局问题手：黑白双方、恶手 / 俗手 / 疑问手</sub>
 </td>
 </tr>
 <tr>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/04-move-commentary.jpg" alt="AI 讲解：证据、推荐变化与 PV">
 <br><sub>AI 讲解：证据、推荐变化与 PV</sub>
 </td>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/05-rules-komi.jpg" alt="规则与贴目：中国 2002、日韩 6.5、让子与自定义">
 <br><sub>规则与贴目：中国 2002、日韩 6.5、让子与自定义</sub>
 </td>
 </tr>
 <tr>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/06-home.jpg" alt="首页：当前棋局、KataGo 引擎与最近复盘">
 <br><sub>首页：当前棋局、KataGo 引擎与最近复盘</sub>
 </td>
 <td width="50%">
-<img src="plugin-host/docs/screenshots/07-library.jpg" alt="棋谱库：SGF 导入、链接导入与检索">
 <br><sub>棋谱库：SGF 导入、链接导入与检索</sub>
 </td>
 </tr>
@@ -173,7 +167,7 @@ scripts/gosoul-service.sh status
 
 ```bash
 curl -s http://127.0.0.1:34102/health
-# {"ok":true,"state":"ready","version":"0.6.0"}
+# {"ok":true,"state":"ready","version":"0.7.0-rc.1"}
 ```
 
 ## 一键部署 KataGo（Runtime Installer）
@@ -243,15 +237,15 @@ KATAGO_BIN=/path/katago KATAGO_MODEL=/path/model.bin.gz \
 ## 开源状态与协议
 
 - **许可证**：MIT，见 [LICENSE](LICENSE)。版权所有 (c) 2026 DeepSeekHorseshoes。
-- **版本**：0.6.0 开源预览。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
-- **第三方**：KataGo（MPL-2.0）、模型权重、DSH、MakaGO/题库数据分别遵循自身许可；本项目不重新授权，也不在本仓库分发 KataGo/模型/MakaGO 原始题集。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **版本**：0.7.0-rc.1 预发布候选（Foundation）。未完成的能力（多棋局宿主边界、分支生命周期、Fox 真实分享页、Human SL 等）作为后续版本更新，不作为本版本的既成承诺。
+- **第三方**：KataGo（MIT）、模型权重、DSH、MakaGO/题库数据分别遵循自身许可；本项目不重新授权，也不在本仓库分发 KataGo/模型/MakaGO 原始题集。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **安全问题**：请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交可复现的漏洞。
 - **贡献**：见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 - **内置死活题**：仅作为开箱自检示例，不是职业题库；高段/海量训练请导入用户有权使用的 MakaGO 题集。
 
 ## 与上游项目的关系
 
-- **KataGo**：本项目的计算引擎，遵循 **MPL-2.0**。GoSoul 不修改、不重新分发 KataGo 二进制；请从 [KataGo 官方仓库](https://github.com/lightvector/KataGo) 获取，并遵循其许可证。
+- **KataGo**：本项目的计算引擎，遵循 **MIT**。GoSoul 不修改、不重新分发 KataGo 二进制；请从 [KataGo 官方仓库](https://github.com/lightvector/KataGo) 获取，并遵循其许可证。
 - **模型权重**：如 `g170-b6c96` 等由 KataGo 社区发布，使用前请确认模型自身的许可与使用条款；本项目不分发模型文件。
 - **DeepSeek Harness (DSH)**：插件宿主与 Agent 运行时，遵循其自身许可证。
 - GoSoul 与上述项目**没有隶属关系**；感谢 KataGo 作者与社区，让本地围棋 AI 成为可能。

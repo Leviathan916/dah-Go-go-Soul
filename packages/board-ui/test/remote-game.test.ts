@@ -80,3 +80,72 @@ test('RemoteGame: navigateTo applies the authoritative response snapshot', async
   assert.equal(notified, 1);
   remote.dispose();
 });
+
+test('RemoteGame: adoptSnapshot applies an authoritative response payload and notifies', async () => {
+  const source = Game.fromSgf(sgf(5));
+  const rpc = new FakeRpc(source.getSnapshot());
+  const remote = await RemoteGame.connect(rpc);
+  let notified = 0;
+  remote.subscribe(() => { notified++; });
+
+  const next = Game.fromSgf(sgf(3));
+  next.goToMove(2);
+  const stamp = { bootId: 'host-b', docEpoch: 4, rev: 12 };
+  const applied = remote.adoptSnapshot({ snapshot: next.getSnapshot(), analysisRevision: 7, stamp });
+
+  assert.equal(applied, true);
+  assert.equal(remote.getSnapshot().moveNumber, 2);
+  assert.equal(remote.analysisRevision, 7);
+  assert.deepEqual(remote.stamp, stamp);
+  assert.equal(notified, 1);
+  remote.dispose();
+});
+
+test('RemoteGame: adoptSnapshot without a snapshot leaves state untouched', async () => {
+  const source = Game.fromSgf(sgf(5));
+  const rpc = new FakeRpc(source.getSnapshot());
+  const remote = await RemoteGame.connect(rpc);
+  let notified = 0;
+  remote.subscribe(() => { notified++; });
+
+  const applied = remote.adoptSnapshot({ analysisRevision: 9 });
+
+  assert.equal(applied, false);
+  assert.equal(remote.getSnapshot().moveNumber, 0);
+  assert.equal(remote.analysisRevision, 0);
+  assert.equal(notified, 0);
+  remote.dispose();
+});
+
+test('RemoteGame: navigateTo 只采纳最新请求的响应，旧响应后到不得覆盖新手数', async () => {
+  const source = Game.fromSgf(sgf(5));
+  const target1 = Game.fromSgf(sgf(2));
+  target1.goToMove(2);
+  const target2 = Game.fromSgf(sgf(4));
+  target2.goToMove(4);
+  const pending: Array<{ resolve: (v: any) => void }> = [];
+  const rpc: RemoteRpc = {
+    call<T>(type: string): Promise<T> {
+      if (type === 'sync') return Promise.resolve({ snapshot: source.getSnapshot() } as T);
+      if (type === 'navigate') return new Promise<T>((resolve) => { pending.push({ resolve }); });
+      return Promise.resolve({} as T);
+    },
+    subscribe: () => () => {},
+  };
+  const remote = await RemoteGame.connect(rpc);
+
+  const p1 = remote.navigateTo(target1.getSnapshot().currentId);
+  const p2 = remote.navigateTo(target2.getSnapshot().currentId);
+  assert.equal(pending.length, 2);
+
+  // 新请求先返回
+  pending[1]!.resolve({ snapshot: target2.getSnapshot() });
+  await p2;
+  assert.equal(remote.getSnapshot().moveNumber, 4);
+
+  // 旧请求后返回：不得覆盖
+  pending[0]!.resolve({ snapshot: target1.getSnapshot() });
+  await p1;
+  assert.equal(remote.getSnapshot().moveNumber, 4, '旧响应不得覆盖新手数');
+  remote.dispose();
+});

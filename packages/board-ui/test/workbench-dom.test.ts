@@ -187,3 +187,21 @@ test('workbench DOM: 销毁后不再接收棋局/引擎更新', () => {
   assert.equal(app.innerHTML, '');
   assert.doesNotThrow(() => { game.goToMove(2); listener?.({ ...engineStatus(), state: 'stopped' }); });
 });
+
+test('workbench DOM: 无变化的模式/工具栏区块在重渲染时保持节点身份', async () => {
+  const { app, wb, game } = setup();
+  try {
+    game.goToMove(3);
+    await flush();
+    const modeBtn = app.querySelector('.gw-modes button');
+    const toolBtn = app.querySelector('.gw-btns button');
+    assert.ok(modeBtn && toolBtn, '模式与工具栏按钮已渲染');
+    const stonesBefore = app.querySelectorAll('.gb-stone').length;
+
+    game.goToMove(5);
+    await flush();
+    assert.notEqual(app.querySelectorAll('.gb-stone').length, stonesBefore, '局面确实更新并触发了重渲染');
+    assert.equal(app.querySelector('.gw-modes button'), modeBtn, '模式区块无变化，不应重建');
+    assert.equal(app.querySelector('.gw-btns button'), toolBtn, '工具栏无变化，不应重建');
+  } finally { wb.destroy(); }
+});

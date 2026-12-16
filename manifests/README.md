@@ -12,7 +12,7 @@ Manifest 是安装器识别资源的唯一依据。每个资源至少包含：
 ## 生成
 
 ```bash
-node --import tsx packages/deploy/src/cli.ts manifest-engine --file /path/katago --version 1.18.2 --os linux --arch arm64 --abi gnu --backend cpu --license MPL-2.0 --out engine.json
+node --import tsx packages/deploy/src/cli.ts manifest-engine --file /path/katago --version 1.18.2 --os linux --arch arm64 --abi gnu --backend cpu --license MIT --out engine.json
 node --import tsx packages/deploy/src/cli.ts manifest-model --file /path/model.bin.gz --id my-model --version 1 --license "see upstream" --out model.json
 ```
 
