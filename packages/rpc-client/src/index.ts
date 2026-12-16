@@ -48,7 +48,7 @@ let counter = 0;
 
 export function createGosoulClient(options: GosoulClientOptions = {}): GosoulClient {
   const endpoint = options.endpoint ?? '/api/gosoul/rpc';
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
   const pollMs = options.pollMs ?? 40;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const headers: Record<string, string> = { 'content-type': 'application/json' };

@@ -256,7 +256,7 @@
   function createHttpTransport(options) {
     const verified = /* @__PURE__ */ new WeakMap();
     const endpoint = options.endpoint;
-    const fetchImpl = options.fetchImpl ?? fetch;
+    const fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
     const pollMs = options.pollMs ?? 250;
     let disposed = false;
     let polling = false;
@@ -590,7 +590,7 @@
       __publicField(this, "negotiated", false);
       __publicField(this, "legacy", false);
       __publicField(this, "recoverySync", false);
-      this.fetchImpl = options.fetchImpl ?? fetch;
+      this.fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
       this.options = { ...options, fetchImpl: (input, init) => {
         if (this.grant && init?.method === "POST") {
           const headers = new Headers(init.headers);

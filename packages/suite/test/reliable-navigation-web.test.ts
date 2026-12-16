@@ -625,3 +625,22 @@ test('dual recovery: document replacement blocks reclamation until the replaceme
   assert.deepEqual(pages.reapTerminated(),{released:8,abandoned:8});assert.equal(game.navigationUsage.receipts,0);assert.deepEqual(game.getSnapshot(),afterReplace);
  }finally{release();await opening?.catch(()=>undefined);host.close();await engine.stop();await rm(dir,{recursive:true,force:true});}
 });
+
+test('reliable web: default fetch is bound to the global window object', async () => {
+  const f = await fixture();
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      if (this !== globalThis) throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      return original(input, init);
+    } as typeof fetch;
+    const nav = new ReliableNavigation({ endpoint: f.origin + GO_SOUL_RPC_PATH, pollMs: 20, startAfterSync: false }, f.origin + GO_NAVIGATION_PATH, () => {});
+    try {
+      const r = await nav.transport.call({ requestId: `fetch-binding-${++run}`, type: 'snapshot' });
+      assert.equal(r.ok, true);
+    } finally { nav.close(); }
+  } finally {
+    globalThis.fetch = original;
+    await f.dispose();
+  }
+});

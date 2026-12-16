@@ -27,7 +27,7 @@ export class ReliableNavigation {
 
   constructor(options: HttpTransportOptions, private readonly grantEndpoint: string,
       private readonly report: (message: string) => void) {
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
     this.options = { ...options, fetchImpl: (input, init) => {
       if (this.grant && init?.method === 'POST') {
         const headers = new Headers(init.headers);

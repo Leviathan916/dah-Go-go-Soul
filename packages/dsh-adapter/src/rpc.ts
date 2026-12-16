@@ -132,7 +132,7 @@ export function createHttpTransport(options: HttpTransportOptions): NavigationHt
   // Weak identity, not a log. A deserialized copy must go through a fresh lookup.
   const verified = new WeakMap<NavigationReceipt, { processed?: Promise<boolean> }>();
   const endpoint = options.endpoint;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
   const pollMs = options.pollMs ?? 250;
   let disposed = false;
   let polling = false;
