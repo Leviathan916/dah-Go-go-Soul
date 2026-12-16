@@ -1401,12 +1401,34 @@ jobs:
           echo "NETWORK_NAMESPACE_NO_DEFAULT_ROUTE" | tee "$OUT/network-isolation.log"
           echo "loopback_only=true" >> "$OUT/network-isolation.log"
           cd "$R/app"
-          node --version | tee "$OUT/f6-node-version.txt"
-          npm --version | tee "$OUT/f6-npm-version.txt"
-          test "$(node --version)" = "v24.22.3"
-          test "$(npm --version)" = "11.19.1"
-          test "$(pnpm --version)" = "12.29.0"
-          test "$(dsh --version)" = "0.2.2-rc.5"
+          # G2.1/R4 restore F6 dependencies before using its CLI tools; G2.4 had omitted this step.
+          npm ci --offline --omit=dev --no-audit --no-fund 2>&1 | tee "$OUT/f6-npm-offline.log"
+          version_probe() {
+            name=$1; shift
+            set +e
+            out=$(timeout 20 "$@" 2>"$OUT/version-$name.stderr")
+            rc=$?
+            set -e
+            printf '%s\n' "$out" > "$OUT/version-$name.stdout"
+            path=$(command -v "$1" 2>/dev/null || true)
+            {
+              echo "name=$name"
+              echo "path=$path"
+              echo "stdout=$out"
+              echo "stderr=$(cat "$OUT/version-$name.stderr")"
+              echo "rc=$rc"
+            } > "$OUT/version-$name.txt"
+          }
+          version_probe node "$R/node/bin/node" --version
+          version_probe npm "$R/node/bin/npm" --version
+          version_probe pnpm "$R/app/node_modules/.bin/pnpm" --version
+          version_probe dsh "$R/app/node_modules/.bin/dsh" --version
+          cp "$OUT/version-node.stdout" "$OUT/f6-node-version.txt"
+          cp "$OUT/version-npm.stdout" "$OUT/f6-npm-version.txt"
+          test "$(cat "$OUT/version-node.stdout")" = "v24.22.3"
+          test "$(cat "$OUT/version-npm.stdout")" = "11.19.1"
+          test "$(cat "$OUT/version-pnpm.stdout")" = "12.29.0"
+          test "$(cat "$OUT/version-dsh.stdout")" = "0.2.2-rc.5"
           PORT=39782
           CHROME=/usr/bin/google-chrome
           test -x "$CHROME"
