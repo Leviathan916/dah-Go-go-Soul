@@ -36,8 +36,5 @@
     "url": "https://github.com/Leviathan916/dah-Go-go-soul.git"
   },
   "homepage": "https://github.com/Leviathan916/dah-Go-go-soul",
-  "license": "MIT",
-  "dependencies": {
-    "@gosoul/kifu-adapter": "*"
-  }
+  "license": "MIT"
 }
