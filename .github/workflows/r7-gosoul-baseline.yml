@@ -144,6 +144,7 @@ jobs:
           gzip -t "$RES/model/g170-b6c96.bin.gz"
           readelf -h "$RES/engine/katago" | grep -q 'Advanced Micro Devices X86-64'
           if ldd "$RES/engine/katago" 2>&1 | grep -q 'not found'; then echo 'KATAGO_LDD_MISSING'; ldd "$RES/engine/katago"; exit 1; fi
+          chmod 755 "$RES/engine/katago"
           "$RES/engine/katago" version > "$OUT/katago-version.txt" 2>&1
           cat "$OUT/katago-version.txt"
           grep -q 'KataGo v1.18.1' "$OUT/katago-version.txt"
