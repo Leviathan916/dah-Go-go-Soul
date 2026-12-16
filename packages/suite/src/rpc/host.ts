@@ -36,6 +36,8 @@ import type {
 export interface RpcLiveController {
   requestAnalysis(req: { nodeId: string; reason: 'navigate' | 'research-move' | 'manual' | 'settings'; mode: Mode }): void;
   cancelAnalysis(): void;
+  /** 是否存在在途的实时分析；用于 cancelAll 报告是否真的取消了任务 */
+  hasActiveAnalysis?(): boolean;
   cancelAutomatic?(): void;
   setOptions?(opts: Partial<LiveOptionsView>): void;
 }
@@ -233,6 +235,7 @@ export class GoRpcHost implements RpcPollHostLike {
         case 'exportSgf': return ok(request.requestId, { sgf: this.game.toSgf() } satisfies ExportSgfPayload);
         case 'analyze': return await this.analyze(request.requestId, payload as unknown as AnalyzePayload);
         case 'cancel': return this.cancel(payload as unknown as CancelPayload);
+        case 'cancelAll': return this.cancelAll(request.requestId);
         case 'review': return await this.review(request.requestId, payload as unknown as ReviewPayload);
         case 'reviewReport': return await this.handleReviewReport(request.requestId, payload as unknown as ReviewReportPayload);
         case 'cancelReviewReport': return this.handleCancelReviewReport(request.requestId, payload as unknown as CancelReviewReportPayload);
@@ -339,12 +342,15 @@ export class GoRpcHost implements RpcPollHostLike {
     return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision, stamp: this.stamp() };
   }
 
-  /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
-  private cancelAllInFlight(): void {
+  /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
+  private cancelAllInFlight(): { count: number; liveCancelled: boolean; reviewCancelled: boolean } {
+    const count = this.controllers.size;
+    const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
-    this.reviewReportService.cancel();
+    const reviewCancelled = this.reviewReportService.cancel();
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
+    return { count, liveCancelled, reviewCancelled };
   }
 
   private replaceGameLocked(sgf: string, mode: 'strict' | 'lenient' = 'lenient', cursorPath?: LoadSgfPayload['cursorPath']): SnapshotPayload {
@@ -672,9 +678,8 @@ export class GoRpcHost implements RpcPollHostLike {
   }
 
   private cancelAll(requestId: string): GoRpcResponse {
-    const count = this.controllers.size;
-    this.cancelAllInFlight();
-    return ok(requestId, { cancelled: true, count });
+    const result = this.cancelAllInFlight();
+    return ok(requestId, { cancelled: result.count > 0 || result.liveCancelled || result.reviewCancelled, count: result.count });
   }
 
   private promoteVariation(requestId: string, payload: { nodeId: string }): GoRpcResponse {

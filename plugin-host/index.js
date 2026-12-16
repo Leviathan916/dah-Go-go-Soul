@@ -4726,6 +4726,9 @@ var LiveAnalysisController = class {
     this.ac?.abort();
     this.ac = null;
   }
+  hasActiveAnalysis() {
+    return !!this.ac && !this.ac.signal.aborted;
+  }
   /** 运行时更新分析参数（实施书 §5.3）；只影响之后提交的请求 */
   setOptions(next) {
     this.opts = { ...this.opts, ...next };
@@ -6759,6 +6762,8 @@ var GoRpcHost = class {
           return await this.analyze(request2.requestId, payload);
         case "cancel":
           return this.cancel(payload);
+        case "cancelAll":
+          return this.cancelAll(request2.requestId);
         case "review":
           return await this.review(request2.requestId, payload);
         case "reviewReport":
@@ -6891,12 +6896,15 @@ var GoRpcHost = class {
   snapshotPayload() {
     return { snapshot: this.game.getSnapshot(), analysisRevision: this.game.analysisRevision, stamp: this.stamp() };
   }
-  /** 整局替换的唯一入口：换局时递增 docEpoch，取消在途分析；调用方负责返回/广播。 */
+  /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
   cancelAllInFlight() {
+    const count = this.controllers.size;
+    const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
-    this.reviewReportService.cancel();
+    const reviewCancelled = this.reviewReportService.cancel();
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
+    return { count, liveCancelled, reviewCancelled };
   }
   replaceGameLocked(sgf, mode = "lenient", cursorPath) {
     const old = this.game.getSnapshot();
@@ -7217,9 +7225,8 @@ var GoRpcHost = class {
     return ok(payload.targetRequestId, { cancelled: true });
   }
   cancelAll(requestId) {
-    const count = this.controllers.size;
-    this.cancelAllInFlight();
-    return ok(requestId, { cancelled: true, count });
+    const result = this.cancelAllInFlight();
+    return ok(requestId, { cancelled: result.count > 0 || result.liveCancelled || result.reviewCancelled, count: result.count });
   }
   promoteVariation(requestId, payload) {
     if (!payload || typeof payload.nodeId !== "string") return fail2(requestId, "BAD_REQUEST", "nodeId \u5FC5\u586B");

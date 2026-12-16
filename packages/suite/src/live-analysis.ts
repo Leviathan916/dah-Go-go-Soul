@@ -84,6 +84,7 @@ export class LiveAnalysisController implements WorkbenchHost {
   }
 
   cancelAnalysis(): void { this.ac?.abort(); this.ac = null; }
+  hasActiveAnalysis(): boolean { return !!this.ac && !this.ac.signal.aborted; }
 
   /** 运行时更新分析参数（实施书 §5.3）；只影响之后提交的请求 */
   setOptions(next: Partial<LiveOptionsView>): void {
