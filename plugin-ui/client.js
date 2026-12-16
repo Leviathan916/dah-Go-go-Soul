@@ -570,6 +570,246 @@
     };
   }
 
+  // plugin-ui/src/reliable-navigation.ts
+  var HEADER = "x-gosoul-navigation";
+  var REJECTED = /* @__PURE__ */ new Set(["STALE_DOCUMENT", "NOT_FOUND", "NAVIGATION_BUSY", "WINDOW_FULL", "SEQUENCE_GAP", "PAGE_BUSY", "BAD_REQUEST", "SPACE_CLOSED"]);
+  var ReliableNavigation = class {
+    constructor(options, grantEndpoint, report) {
+      this.grantEndpoint = grantEndpoint;
+      this.report = report;
+      __publicField(this, "transport");
+      __publicField(this, "options");
+      __publicField(this, "fetchImpl");
+      __publicField(this, "grant");
+      __publicField(this, "pending");
+      __publicField(this, "seq", 0);
+      __publicField(this, "readSeq", 0);
+      __publicField(this, "lastUse", 0);
+      __publicField(this, "busy", false);
+      __publicField(this, "closed", false);
+      __publicField(this, "negotiated", false);
+      __publicField(this, "legacy", false);
+      __publicField(this, "recoverySync", false);
+      this.fetchImpl = options.fetchImpl ?? fetch;
+      this.options = { ...options, fetchImpl: (input, init) => {
+        if (this.grant && init?.method === "POST") {
+          const headers = new Headers(init.headers);
+          headers.set(HEADER, this.grant.token);
+          return this.fetchImpl(input, { ...init, headers, redirect: "error" });
+        }
+        return this.fetchImpl(input, init);
+      } };
+      this.transport = createHttpTransport(this.options);
+    }
+    async seal(grant) {
+      try {
+        await this.fetchImpl(this.grantEndpoint, { method: "DELETE", headers: { [HEADER]: grant.token }, keepalive: true, redirect: "error" });
+      } catch {
+      }
+    }
+    async release() {
+      const grant = this.grant;
+      this.grant = void 0;
+      this.options.navigationKey = void 0;
+      if (grant) await this.seal(grant);
+    }
+    async syncAfterRecovery(game) {
+      const read = await this.transport.call({ requestId: `nav-recovery-${crypto.randomUUID()}`, type: "snapshot" });
+      const data = read.payload;
+      if (this.closed || !read.ok || !data?.stamp || !data.snapshot?.tree || data.replacing || data.snapshot.version !== data.stamp.rev || data.stamp.bootId !== game.stamp?.bootId) {
+        throw Error("\u9875\u9762\u6062\u590D\u540E\u5C1A\u672A\u540C\u6B65\uFF0C\u8BF7\u91CD\u8BD5");
+      }
+      game.adoptSnapshot(data);
+      const at = game.stamp;
+      if (!at || at.bootId !== data.stamp.bootId || game.getSnapshot().version !== at.rev || !(at.docEpoch > data.stamp.docEpoch || at.docEpoch === data.stamp.docEpoch && (at.rev > data.stamp.rev || at.rev === data.stamp.rev && at.treeRev === data.stamp.treeRev && game.current.id === data.snapshot.currentId))) throw Error("\u9875\u9762\u6062\u590D\u540E\u5C1A\u672A\u540C\u6B65\uFF0C\u8BF7\u91CD\u8BD5");
+      this.recoverySync = false;
+      this.report("\u5DF2\u91CD\u65B0\u8BFB\u53D6\u6743\u5A01\u68CB\u5C40\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u5BFC\u822A\u4F4D\u7F6E");
+    }
+    async open(game) {
+      const stamp = game.stamp;
+      if (!stamp?.bootId || stamp.treeRev === void 0) return this.negotiated ? false : void 0;
+      if (!Number.isSafeInteger(stamp.rev) || !Number.isSafeInteger(stamp.treeRev)) return false;
+      if (this.legacy && !this.negotiated) return void 0;
+      if (this.grant && this.grant.bootId === stamp.bootId && Date.now() - this.lastUse < this.grant.idleMs / 2) return true;
+      if (this.grant) await this.release();
+      if (this.closed) return false;
+      const response = await this.fetchImpl(this.grantEndpoint, { method: "POST", headers: { "x-gosoul-navigation-open": "1" }, cache: "no-store", redirect: "error" });
+      if (response.status === 404 && !this.negotiated) {
+        this.legacy = true;
+        return void 0;
+      }
+      if (response.status === 409) {
+        this.negotiated = true;
+        const pressure = await response.json().catch(() => void 0);
+        if (pressure?.reapTerminated === true) {
+          if (this.closed) return false;
+          this.recoverySync = true;
+          const reaped = await this.fetchImpl(this.grantEndpoint, {
+            method: "POST",
+            headers: { "x-gosoul-navigation-reap": stamp.bootId },
+            cache: "no-store",
+            redirect: "error"
+          });
+          if (!reaped.ok) throw Error(`\u5DF2\u7EC8\u6B62\u9875\u9762\u56DE\u6536\u672A\u5B8C\u6210\uFF08HTTP ${reaped.status}\uFF09\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65`);
+          await this.syncAfterRecovery(game);
+          return false;
+        }
+        if (this.closed || typeof globalThis.confirm !== "function" || !globalThis.confirm("\u5BFC\u822A\u9875\u9762\u5DF2\u6EE1\u3002\u662F\u5426\u653E\u5F03\u5F53\u524D DSH \u8EAB\u4EFD\u4E0B\u7A7A\u95F2\u81F3\u5C1115\u5206\u949F\u3001\u53EF\u5B89\u5168\u91CA\u653E\u9875\u9762\u7684\u672A\u786E\u8BA4\u5BFC\u822A\u56DE\u6267\uFF08DSH \u5171\u4EAB\u6D4F\u89C8\u5668 owner \u7684\u5176\u4ED6\u9875\u9762\u4E5F\u53EF\u80FD\u53D7\u5F71\u54CD\uFF09\uFF1F\u65E7\u5BFC\u822A\u4E0D\u91CD\u53D1\uFF0C\u68CB\u5C40\u4E0D\u56DE\u6EDA\uFF1B\u6062\u590D\u540E\u8BF7\u91CD\u65B0\u9009\u62E9\u3002")) {
+          this.report("\u5BFC\u822A\u9875\u9762\u5BB9\u91CF\u5DF2\u6EE1\uFF0C\u672A\u653E\u5F03\u4EFB\u4F55\u56DE\u6267");
+          return false;
+        }
+        if (this.closed) return false;
+        this.recoverySync = true;
+        const recovered = await this.fetchImpl(this.grantEndpoint, {
+          method: "POST",
+          headers: { "x-gosoul-navigation-recover": stamp.bootId },
+          cache: "no-store",
+          redirect: "error"
+        });
+        if (!recovered.ok) throw Error(`\u9875\u9762\u6062\u590D\u672A\u5B8C\u6210\uFF08HTTP ${recovered.status}\uFF09\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65`);
+        await this.syncAfterRecovery(game);
+        return false;
+      }
+      if (!response.ok) throw Error(`\u53EF\u9760\u5BFC\u822A\u521D\u59CB\u5316\u5931\u8D25\uFF08HTTP ${response.status}\uFF09`);
+      const g = await response.json();
+      if (!g || typeof g.token !== "string" || !/^[0-9a-f]{64}$/.test(g.token) || typeof g.prefix !== "string" || typeof g.bootId !== "string" || !g.prefix.startsWith(`@nav/e1/${g.bootId}/`) || !Number.isSafeInteger(g.idleMs) || g.idleMs <= 0 || !g.publicKey) throw Error("\u65E0\u6548\u5BFC\u822A\u6388\u6743");
+      this.negotiated = true;
+      if (this.closed || g.bootId !== stamp.bootId || game.stamp?.bootId !== g.bootId) {
+        await this.seal(g);
+        return false;
+      }
+      try {
+        const key = await crypto.subtle.importKey("jwk", g.publicKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+        if (this.closed || game.stamp?.bootId !== g.bootId) {
+          await this.seal(g);
+          return false;
+        }
+        this.options.navigationKey = Promise.resolve(key);
+      } catch (e) {
+        await this.seal(g);
+        throw e;
+      }
+      this.grant = g;
+      this.seq = 0;
+      this.lastUse = Date.now();
+      return true;
+    }
+    target(game, r) {
+      const at = game.stamp;
+      return !!at && at.bootId === r.bootId && at.docEpoch === r.docEpoch && at.rev >= r.rev && game.getSnapshot().version === at.rev && game.current.id === r.nodeId;
+    }
+    covers(game, r) {
+      const at = game.stamp;
+      return !!at && at.bootId === r.bootId && game.getSnapshot().version === at.rev && (at.docEpoch > r.docEpoch || at.docEpoch === r.docEpoch && (at.rev > r.rev || at.rev === r.rev && at.treeRev === r.treeRev && game.current.id === r.nodeId));
+    }
+    async settle(game, p, reply, tree) {
+      if (this.closed) return false;
+      if (!p.receipt) {
+        p.receipt = reply?.navigationReceipt;
+        if (!p.receipt) {
+          const read = await this.transport.call({
+            requestId: `${p.id}/read/${++this.readSeq}`,
+            type: "navigationReceipt",
+            payload: { ...p.payload, commandId: p.id }
+          });
+          if (read.ok) p.receipt = read.payload;
+        }
+      }
+      const r = p.receipt;
+      if (!r || this.closed) {
+        this.report("\u5BFC\u822A\u7ED3\u679C\u672A\u77E5\uFF1B\u53EA\u5141\u8BB8\u67E5\u8BE2\uFF0C\u4E0D\u81EA\u52A8\u91CD\u53D1");
+        return false;
+      }
+      if (!p.consumed) {
+        const data = reply?.ok ? reply.payload : void 0;
+        const snapshot = data?.snapshot ?? (data?.snapshotWithoutTree && tree ? { ...data.snapshotWithoutTree, tree } : void 0);
+        if (snapshot && data?.stamp && data.stamp.bootId === r.bootId && data.stamp.docEpoch === r.docEpoch && data.stamp.rev === r.rev && data.stamp.treeRev === r.treeRev && snapshot.currentId === r.nodeId) {
+          game.adoptSnapshot({ ...data, snapshot });
+        }
+        if (!this.covers(game, r)) {
+          const read = await this.transport.call({ requestId: `${p.id}/state/${++this.readSeq}`, type: "snapshot" });
+          if (read.ok && !this.closed) game.adoptSnapshot(read.payload);
+        }
+      }
+      const consume = (actual) => {
+        if (this.closed || actual !== r || !Object.isFrozen(r) || r.requestId !== p.id || !this.covers(game, r)) return false;
+        p.consumed = true;
+        return true;
+      };
+      let ack = await this.transport.confirmNavigation(r, consume);
+      if (!this.closed && ack.error?.code === "ACK_UNKNOWN") ack = await this.transport.confirmNavigation(r, consume);
+      if (!this.closed && p.consumed && (ack.ok || ack.error?.code === "RETIRED")) {
+        this.pending = void 0;
+        return this.target(game, r);
+      }
+      if (!this.closed) this.report("\u5BFC\u822A\u786E\u8BA4\u672A\u5B8C\u6210\uFF1B\u4FDD\u7559\u539F\u56DE\u6267\uFF0C\u4E0B\u4E00\u6B21\u64CD\u4F5C\u5148\u67E5\u8BE2\u6216\u786E\u8BA4");
+      return false;
+    }
+    async navigate(game, node) {
+      if (this.closed || this.busy) return false;
+      this.busy = true;
+      try {
+        if (this.recoverySync) {
+          await this.syncAfterRecovery(game);
+          return false;
+        }
+        if (this.pending) {
+          if (this.grant?.bootId !== game.stamp?.bootId) {
+            this.pending = void 0;
+            await this.release();
+            this.report("\u5BBF\u4E3B\u5DF2\u91CD\u542F\uFF0C\u65E7\u5BFC\u822A\u7ED3\u679C\u672A\u77E5\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9");
+            return false;
+          }
+          this.lastUse = Date.now();
+          await this.settle(game, this.pending);
+          return false;
+        }
+        const before = game.stamp;
+        const ready = await this.open(game);
+        if (this.closed) return false;
+        const s = game.stamp;
+        if (ready === void 0 && !before && !s) return void 0;
+        if (!before || !s || s.bootId !== before.bootId || s.docEpoch !== before.docEpoch || s.treeRev !== before.treeRev) return false;
+        if (ready !== true) return ready;
+        if (!this.grant || this.grant.bootId !== s.bootId || !Number.isSafeInteger(s.treeRev) || !Number.isSafeInteger(s.rev)) return false;
+        const tree = game.getSnapshot().tree;
+        const p = { id: this.grant.prefix + ++this.seq, payload: {
+          nodeId: node,
+          bootId: s.bootId,
+          docEpoch: s.docEpoch,
+          knownTreeRev: s.treeRev,
+          expectedTreeRev: s.treeRev,
+          expectedRev: s.rev,
+          evalFence: 1,
+          fromNode: game.current.id
+        } };
+        this.pending = p;
+        this.lastUse = Date.now();
+        const reply = await this.transport.call({ requestId: p.id, type: "navigate", payload: p.payload });
+        if (this.closed) return false;
+        if (!reply.ok && !reply.navigationReceipt && REJECTED.has(reply.error?.code ?? "")) {
+          this.pending = void 0;
+          await this.release();
+          this.report(reply.error?.message ?? "\u5BFC\u822A\u88AB\u62D2\u7EDD");
+          return false;
+        }
+        return await this.settle(game, p, reply, tree);
+      } catch (e) {
+        if (!this.closed) this.report(e instanceof Error ? e.message : String(e));
+        return false;
+      } finally {
+        this.busy = false;
+      }
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.transport.close?.();
+      const g = this.grant;
+      if (g) void this.seal(g);
+    }
+  };
+
   // packages/board-ui/src/geometry.ts
   var CELL = 32;
   var MARGIN = 30;
@@ -2423,6 +2663,12 @@
     async navigateTo(nodeId) {
       const seq = ++this.navSeq;
       try {
+        if (this.disposed) return false;
+        if (this.options.reliableNavigate) {
+          const result = await this.options.reliableNavigate(this, nodeId);
+          if (result !== void 0) return result;
+          if (seq !== this.navSeq || this.disposed) return false;
+        }
         const base = this.stampState;
         const tree = this.snapshotState.tree;
         const payload = await this.rpc.call("navigate", {
@@ -2499,7 +2745,13 @@
       this.listeners.clear();
     }
     fire(type, payload) {
-      if (type === "navigate") payload = this.navigation(payload.nodeId);
+      if (type === "navigate") {
+        if (this.options.reliableNavigate) {
+          void this.navigateTo(payload.nodeId);
+          return;
+        }
+        payload = this.navigation(payload.nodeId);
+      }
       void this.rpc.call(type, payload).catch((error) => this.options.onError?.(error));
     }
     notify() {
@@ -5781,7 +6033,7 @@ C[\u9ED1\u5148\u6740\u767D]
           React.useEffect(() => {
             let disposed = false;
             let offSnapshot;
-            const transport = createHttpTransport({
+            const reliable = new ReliableNavigation({
               endpoint: API,
               pollMs: 220,
               startAfterSync: true,
@@ -5797,7 +6049,17 @@ C[\u9ED1\u5148\u6740\u767D]
                 setMessage("\u5DF2\u91CD\u65B0\u540C\u6B65\u68CB\u5C40");
               },
               onSyncError: () => setMessage("\u68CB\u5C40\u672A\u540C\u6B65\uFF0C\u6B63\u5728\u91CD\u8BD5")
+            }, "/api/gosoul/navigation", (text) => {
+              if (!disposed) {
+                setError(text);
+                diag2("navigation-error", text);
+              }
             });
+            const transport = reliable.transport;
+            const closePage = (event) => {
+              if (!event.persisted) reliable.close();
+            };
+            window.addEventListener("pagehide", closePage);
             let seq = 0;
             const rpc = {
               async call(type, payload) {
@@ -5846,7 +6108,10 @@ C[\u9ED1\u5148\u6740\u767D]
               }
             });
             diag2("panel-open");
-            RemoteGame.connect(rpc, { onError: (e) => diag2("rpc-error", String(e)) }).then((game) => {
+            RemoteGame.connect(rpc, {
+              onError: (e) => diag2("rpc-error", String(e)),
+              reliableNavigate: (game, node) => reliable.navigate(game, node)
+            }).then((game) => {
               if (disposed) {
                 game.dispose();
                 return;
@@ -5944,7 +6209,8 @@ C[\u9ED1\u5148\u6740\u767D]
               gameRef.current?.dispose();
               gameRef.current = null;
               rpcRef.current = null;
-              transport.close?.();
+              window.removeEventListener("pagehide", closePage);
+              reliable.close();
             };
           }, []);
           const previousNodeIdRef = React.useRef(null);

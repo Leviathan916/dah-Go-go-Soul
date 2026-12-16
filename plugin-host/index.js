@@ -4775,6 +4775,27 @@ var NavigationWindows = class {
     s.sealed = true;
     return this.empty(s);
   }
+  // Read-only preflight used by host capacity hints. Abandon still requires
+  // the generation to be sealed and repeats the checks at mutation time.
+  canAbandon(owner, name5) {
+    const s = this.slots.find((x) => name5 && x.name === name5 && x.owner === owner);
+    return !!s && [...s.entries.values()].every((e) => e.rejected || !this.game.navigationPending(e.key) && this.game.navigationReceipt(e.key)?.binding === e.binding);
+  }
+  // Explicit abandonment is not confirmation. Preflight the whole sealed
+  // generation, including notices, before retiring any receipt. No callbacks
+  // or awaits between validation and revocation.
+  abandon(owner, name5) {
+    const s = this.slots.find((x) => name5 && x.name === name5 && x.owner === owner && x.sealed);
+    if (!s || !this.canAbandon(owner, name5)) return void 0;
+    const records = [...s.entries.values()].filter((e) => !e.rejected);
+    for (const e of records) {
+      if (!this.game.retireNavigation(e.key, e.binding)) throw Error("Invalid abandonment");
+    }
+    const abandoned = records.filter((e) => !e.confirmed).length;
+    s.entries.clear();
+    s.name = "";
+    return abandoned;
+  }
   // Trusted recovery inventory for a replacement consumer, never an HTTP write.
   inventory(owner) {
     return this.slots.filter((s) => s.owner === owner && s.name).map((s) => {
@@ -6987,7 +7008,10 @@ var GoRpcHost = class {
         return { prefix: windows.open(owner, true), publicKey };
       },
       seal: (owner, name5) => windows.seal(owner, name5),
-      inventory: (owner) => windows.inventory(owner)
+      inventory: (owner) => windows.inventory(owner),
+      canRecover: () => !this.replacing && this.navigationFlights.size === 0,
+      canAbandon: (owner, name5) => windows.canAbandon(owner, name5),
+      abandon: (owner, name5) => !this.replacing && this.navigationFlights.size === 0 ? windows.abandon(owner, name5) : void 0
     };
   }
   // Trusted in-process entry point. Never obtain the subject from the JSON body.
@@ -7405,8 +7429,13 @@ var GoRpcHost = class {
     if (!this.library) return fail2(requestId, "UNAVAILABLE", "\u68CB\u8C31\u5E93\u672A\u542F\u7528");
     if (!payload || typeof payload.sgf !== "string") return fail2(requestId, "BAD_REQUEST", "sgf \u5FC5\u987B\u662F\u5B57\u7B26\u4E32");
     try {
+      const docEpoch = this.docEpoch;
+      const rev = this.game.version;
+      const matchesCurrent = payload.sgf === this.game.toSgf();
       const entry = await this.library.save(payload);
-      this.savedRev = this.game.version;
+      if (matchesCurrent && docEpoch === this.docEpoch && rev === this.game.version) {
+        this.savedRev = rev;
+      }
       return ok(requestId, entry);
     } catch (e) {
       return fail2(requestId, "LIBRARY_ERROR", e instanceof Error ? e.message : String(e));
@@ -10930,9 +10959,129 @@ var DeployService = class {
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
 import { appendFileSync } from "node:fs";
+
+// packages/suite/src/rpc/navigation-pages.ts
+import { randomBytes } from "node:crypto";
+var PAGE_COUNT = 8;
+var IDLE_MS = 15 * 6e4;
+var NAVIGATION_HEADER = "x-gosoul-navigation";
+var NAVIGATION_OPEN_HEADER = "x-gosoul-navigation-open";
+var NAVIGATION_RECOVER_HEADER = "x-gosoul-navigation-recover";
+var NAVIGATION_REAP_HEADER = "x-gosoul-navigation-reap";
+var aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted").get;
+function peerTerminated(signal) {
+  return aborted.call(signal) === true;
+}
+var registries = /* @__PURE__ */ new WeakMap();
+function existingNavigationPages(host) {
+  return registries.get(host);
+}
+function navigationPages(host) {
+  let pages = registries.get(host);
+  if (!pages) {
+    pages = new NavigationPages(host);
+    registries.set(host, pages);
+  }
+  return pages;
+}
+var NavigationPages = class {
+  constructor(host, now = Date.now) {
+    this.host = host;
+    this.now = now;
+    this.windows = host.configureNavigationWindows(this.owners, 1, 4);
+  }
+  owners = Array.from({ length: PAGE_COUNT }, (_, i) => `web-page-${i}`);
+  windows;
+  pages = /* @__PURE__ */ new Map();
+  seal(p) {
+    p.sealed = true;
+    const empty = this.windows.seal(p.owner, p.prefix);
+    if (empty) this.pages.delete(p.token);
+    return empty;
+  }
+  open(peer) {
+    if (peerTerminated(peer.signal)) return void 0;
+    for (const p of this.pages.values()) {
+      if (p.sealed || this.now() - p.touched >= IDLE_MS) this.seal(p);
+    }
+    const busy = new Set([...this.pages.values()].map((p) => p.owner));
+    const owner = this.owners.find((o) => !busy.has(o));
+    if (!owner) return void 0;
+    const grant = this.windows.openEval(owner);
+    const token = randomBytes(32).toString("hex");
+    this.pages.set(token, { peer, owner, prefix: grant.prefix, token, touched: this.now(), sealed: false });
+    return { ...grant, token, bootId: this.host.streamBoot, idleMs: IDLE_MS };
+  }
+  // Explicit same-Peer recovery, only when capacity is exhausted. A clock
+  // never confirms a command. Recent or notification-pinned pages survive.
+  recover(peer) {
+    const result = { released: 0, abandoned: 0 };
+    if (peerTerminated(peer.signal) || !this.windows.canRecover() || this.pages.size < PAGE_COUNT) return result;
+    const now = this.now();
+    const expired = [...this.pages.values()].filter((p) => p.peer.id === peer.id && p.peer.signal === peer.signal && now - p.touched >= IDLE_MS);
+    for (const p of expired) if (this.seal(p)) result.released++;
+    if (result.released) return result;
+    for (const p of expired) {
+      const n = this.windows.abandon(p.owner, p.prefix);
+      if (n === void 0) continue;
+      this.pages.delete(p.token);
+      result.released++;
+      result.abandoned += n;
+    }
+    return result;
+  }
+  // Pressure-driven, two-step host reclamation. The hint is read-only; the
+  // caller cannot name a target and does not acquire the dead Peer's rights.
+  canReapTerminated() {
+    const now = this.now();
+    return this.pages.size >= PAGE_COUNT && this.windows.canRecover() && [...this.pages.values()].some((p) => this.expiredTerminated(p, now) && this.windows.canAbandon(p.owner, p.prefix));
+  }
+  expiredTerminated(p, now) {
+    return peerTerminated(p.peer.signal) && now - p.touched >= IDLE_MS;
+  }
+  reapTerminated() {
+    const result = { released: 0, abandoned: 0 };
+    if (!this.canReapTerminated()) return result;
+    const now = this.now();
+    const expired = [...this.pages.values()].filter((p) => this.expiredTerminated(p, now));
+    for (const p of this.pages.values()) {
+      if ((p.sealed || now - p.touched >= IDLE_MS) && this.seal(p)) result.released++;
+    }
+    if (result.released) return result;
+    for (const p of expired) {
+      const n = this.windows.abandon(p.owner, p.prefix);
+      if (n === void 0) continue;
+      this.pages.delete(p.token);
+      result.released++;
+      result.abandoned += n;
+    }
+    return result;
+  }
+  subject(req, peer) {
+    const p = this.get(req, peer);
+    if (!p) return void 0;
+    p.touched = this.now();
+    return p.owner;
+  }
+  close(req, peer) {
+    const p = this.get(req, peer);
+    return p ? this.seal(p) : void 0;
+  }
+  sealAll() {
+    for (const p of this.pages.values()) this.seal(p);
+  }
+  get(req, peer) {
+    const token = req.headers[NAVIGATION_HEADER];
+    const page = typeof token === "string" && /^[0-9a-f]{64}$/.test(token) ? this.pages.get(token) : void 0;
+    return page?.peer.id === peer.id && page.peer.signal === peer.signal && !peerTerminated(peer.signal) ? page : void 0;
+  }
+};
+
+// packages/suite/src/rpc/bridge.ts
 var GO_RPC_PATH = "/api/go-katago/rpc";
 var GO_DIAG_PATH = "/api/go-katago/diag";
 var GO_SOUL_RPC_PATH = "/api/gosoul/rpc";
+var GO_NAVIGATION_PATH = "/api/gosoul/navigation";
 var DIAG_LOG = process.env.DSH_GO_BOOT_LOG ?? join2(homedir2(), ".dsh-gosoul-boot.log");
 function sameOriginOk(req) {
   try {
@@ -10950,6 +11099,19 @@ function sameOriginOk(req) {
     } catch {
       return false;
     }
+  } catch {
+    return false;
+  }
+}
+function navigationOriginOk(req) {
+  const peer = req.socket.remoteAddress;
+  const origin = req.headers.origin;
+  if (!peer || !/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(peer) || typeof origin !== "string" || !req.headers.host || !sameOriginOk(req)) return false;
+  const site = req.headers["sec-fetch-site"];
+  if (site !== void 0 && site !== "same-origin") return false;
+  try {
+    const u = new URL(origin);
+    return ["http:", "https:"].includes(u.protocol) && u.origin === origin;
   } catch {
     return false;
   }
@@ -10972,25 +11134,47 @@ function mountGoRpcBridge(ctx, host) {
   if (!webServer || typeof webServer.register !== "function") return void 0;
   const connection = findService(ctx, "connection");
   const handler = createNodeHttpHandler(host, { path: GO_RPC_PATH, pollTimeoutMs: 2e4 });
-  const soulHandler = createNodeHttpHandler(host, { path: GO_SOUL_RPC_PATH, pollTimeoutMs: 2e4 });
-  const rejectOrStatus = (req) => {
-    if (connection && typeof connection.requestRejection === "function") {
-      try {
-        const rejection = connection.requestRejection({ headers: req.headers });
-        if (rejection !== void 0 && rejection !== null && rejection !== false) {
-          if (typeof rejection === "number") return rejection;
-          if (typeof rejection === "object" && typeof rejection.status === "number") {
-            return rejection.status;
-          }
-          return 403;
-        }
-        return 0;
-      } catch {
-        return 403;
-      }
+  let pages = existingNavigationPages(host);
+  const soulHandler = createNodeHttpHandler(host, {
+    path: GO_SOUL_RPC_PATH,
+    pollTimeoutMs: 2e4,
+    navigationSubject: (req) => {
+      if (!navigationOriginOk(req)) return void 0;
+      const admission = navigationAdmission(req);
+      return "peer" in admission ? pages?.subject(req, admission.peer) : void 0;
     }
-    return 0;
+  });
+  const rejectOrStatus = (req) => {
+    try {
+      if (!connection || typeof connection.requestRejection !== "function") return 503;
+      const rejection = connection.requestRejection({ headers: req.headers });
+      if (rejection === void 0) return 0;
+      if (rejection === 401 || rejection === 403) return rejection;
+      return 503;
+    } catch {
+      return 503;
+    }
   };
+  function navigationAdmission(req) {
+    try {
+      if (!connection || typeof connection.admit !== "function") return { status: 503 };
+      const admission = connection.admit({ headers: req.headers });
+      if (!admission || typeof admission !== "object") return { status: 503 };
+      if ("rejection" in admission) {
+        if ("peer" in admission) return { status: 503 };
+        return { status: admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503 };
+      }
+      if (!("peer" in admission)) return { status: 503 };
+      const peer = admission.peer;
+      if (!peer || typeof peer.id !== "string" || !peer.id || peer.id.length > 256 || typeof peer.principal?.kind !== "string") return { status: 503 };
+      if (peer.principal.kind !== "owner") return { status: 403 };
+      if (!(peer.signal instanceof AbortSignal)) return { status: 503 };
+      if (peerTerminated(peer.signal)) return { status: 401 };
+      return { peer: { id: peer.id, signal: peer.signal } };
+    } catch {
+      return { status: 503 };
+    }
+  }
   const send = (res, status, body) => {
     const text = JSON.stringify(body);
     res.statusCode = status;
@@ -11002,9 +11186,9 @@ function mountGoRpcBridge(ctx, host) {
     kind: "exact",
     path: GO_DIAG_PATH,
     handler: async (req, res) => {
-      if (rejectOrStatus(req) !== 0 || !sameOriginOk(req)) {
-        res.statusCode = 403;
-        res.end();
+      const status = rejectOrStatus(req);
+      if (status !== 0 || !sameOriginOk(req)) {
+        send(res, status || 403, { ok: false, error: "\u65E0\u6743\u8BBF\u95EE" });
         return;
       }
       let body = "";
@@ -11021,6 +11205,70 @@ function mountGoRpcBridge(ctx, host) {
         res.statusCode = 204;
         res.end();
       });
+    }
+  });
+  const unmountNavigation = webServer.register({
+    kind: "exact",
+    path: GO_NAVIGATION_PATH,
+    handler: (req, res) => {
+      const status = rejectOrStatus(req);
+      if (status !== 0) {
+        send(res, status, { ok: false, error: "\u65E0\u6743\u8BBF\u95EE" });
+        return;
+      }
+      if (!navigationOriginOk(req)) {
+        send(res, 403, { ok: false, error: "\u5BFC\u822A\u9700\u8981\u672C\u673A\u540C\u6E90\u9875\u9762" });
+        return;
+      }
+      const admission = navigationAdmission(req);
+      if ("status" in admission) {
+        send(res, admission.status, { ok: false, error: "\u65E0\u6CD5\u786E\u8BA4\u5BFC\u822A\u8EAB\u4EFD\u6216\u6743\u9650" });
+        return;
+      }
+      if (req.method === "POST" && req.headers[NAVIGATION_REAP_HEADER] !== void 0) {
+        if (req.headers[NAVIGATION_RECOVER_HEADER] !== void 0 || req.headers[NAVIGATION_OPEN_HEADER] !== void 0 || req.headers[NAVIGATION_HEADER] !== void 0) {
+          send(res, 400, { ok: false, error: "\u65E0\u6548\u56DE\u6536\u8BF7\u6C42" });
+          return;
+        }
+        if (req.headers[NAVIGATION_REAP_HEADER] !== host.streamBoot) {
+          send(res, 409, { ok: false, error: "\u5BBF\u4E3B\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65" });
+          return;
+        }
+        try {
+          const result = pages?.reapTerminated();
+          if (!result?.released) send(res, 409, { ok: false, error: "\u6682\u65E0\u53EF\u5B89\u5168\u56DE\u6536\u7684\u5DF2\u7EC8\u6B62\u9875\u9762" });
+          else send(res, 200, { ok: true, ...result });
+        } catch {
+          send(res, 503, { ok: false, error: "\u9875\u9762\u56DE\u6536\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "POST" && req.headers[NAVIGATION_RECOVER_HEADER] !== void 0) {
+        if (req.headers[NAVIGATION_OPEN_HEADER] !== void 0 || req.headers[NAVIGATION_HEADER] !== void 0) {
+          send(res, 400, { ok: false, error: "\u65E0\u6548\u6062\u590D\u8BF7\u6C42" });
+          return;
+        }
+        if (req.headers[NAVIGATION_RECOVER_HEADER] !== host.streamBoot) {
+          send(res, 409, { ok: false, error: "\u5BBF\u4E3B\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u540C\u6B65" });
+          return;
+        }
+        try {
+          const result = pages?.recover(admission.peer);
+          if (!result?.released) send(res, 409, { ok: false, error: "\u5F53\u524D\u8EAB\u4EFD\u6682\u65E0\u53EF\u5B89\u5168\u91CA\u653E\u7684\u8D85\u671F\u9875\u9762" });
+          else send(res, 200, { ok: true, ...result });
+        } catch {
+          send(res, 503, { ok: false, error: "\u9875\u9762\u6062\u590D\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "POST" && req.headers[NAVIGATION_OPEN_HEADER] === "1") {
+        try {
+          pages ??= navigationPages(host);
+          const grant = pages.open(admission.peer);
+          send(res, grant ? 200 : 409, grant ?? { ok: false, error: "\u5BFC\u822A\u9875\u9762\u5BB9\u91CF\u5DF2\u6EE1\uFF0C\u672A\u786E\u8BA4\u8BB0\u5F55\u4E0D\u4F1A\u81EA\u52A8\u6E05\u9664", reapTerminated: pages.canReapTerminated() });
+        } catch {
+          send(res, 503, { ok: false, error: "\u53EF\u9760\u5BFC\u822A\u6682\u4E0D\u53EF\u7528" });
+        }
+      } else if (req.method === "DELETE") {
+        const empty = pages?.close(req, admission.peer);
+        send(res, empty === void 0 ? 404 : 200, { ok: empty !== void 0, empty });
+      } else send(res, 400, { ok: false, error: "\u65E0\u6548\u5BFC\u822A\u9875\u9762\u8BF7\u6C42" });
     }
   });
   const unmountSoul = webServer.register({
@@ -11058,6 +11306,8 @@ function mountGoRpcBridge(ctx, host) {
     }
   });
   return () => {
+    pages?.sealAll();
+    unmountNavigation();
     diag();
     unmountSoul();
     unmount();
@@ -11150,18 +11400,18 @@ async function apply3(ctx, config = {}) {
   const injectFn = ctx.inject;
   if (typeof injectFn === "function") {
     try {
-      injectFn.call(ctx, ["webServer"], (c) => {
+      injectFn.call(ctx, ["webServer", "connection"], (c) => {
         const effect = c.effect;
         if (typeof effect === "function") effect.call(c, () => mount(c));
         else mount(c);
       });
     } catch (error) {
-      logger.warn(`\u7B49\u5F85 webServer \u5931\u8D25\uFF0C\u6539\u4E3A\u7ACB\u5373\u6302\u8F7D\uFF1A${error.message}`);
+      logger.warn(`\u7B49\u5F85 Web/\u8BA4\u8BC1\u670D\u52A1\u5931\u8D25\uFF0C\u5C1D\u8BD5\u5B89\u5168\u6302\u8F7D\uFF1A${error.message}`);
       mount(ctx);
     }
   } else {
     const unmount = mount(ctx);
-    if (!unmount) logger.warn("\u5BBF\u4E3B\u6CA1\u6709 webServer\uFF0C\u56F4\u68CB\u5DE5\u4F5C\u53F0\u53EA\u80FD\u901A\u8FC7\u5BF9\u8BDD\u5DE5\u5177\u4F7F\u7528");
+    if (!unmount) logger.warn("\u5BBF\u4E3B\u6CA1\u6709 Web \u8DEF\u7531\uFF0C\u56F4\u68CB\u5DE5\u4F5C\u53F0\u53EA\u80FD\u901A\u8FC7\u5BF9\u8BDD\u5DE5\u5177\u4F7F\u7528");
   }
 }
 var plugin3 = { name: name3, inject: inject3, using: using3, Config: Config3, apply: apply3 };
