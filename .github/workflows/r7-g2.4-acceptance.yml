@@ -1,0 +1,1606 @@
+name: R7 GoSoul G2.4 Source Acceptance
+
+on:
+  push:
+    branches: ['test/r7-g2.4-acceptance']
+    paths: ['.github/workflows/r7-g2.4-acceptance.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: r7-g2.4-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout frozen GoSoul baseline (workflow branch)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Mandatory Drive resource gate (read-only service account)
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_FILE_ID: 1sN9zqYti-o2kP-LlemaHMh7J53a73tmk
+          DRIVE_DEST: ${{ runner.temp }}/r7-g1-work/R7-G1-Resources-linux-x64.tar.gz
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT" "$WORK"
+          {
+            echo "runner_arch=$(uname -m)"
+            echo "expected_bytes=154240874"
+            echo "expected_sha256=6158cdd436b7739b29832e0639ffaa91a9f1cbc626296a7880e141291c2e870e"
+            echo "drive_file_id=1sN9zqYti-o2kP-LlemaHMh7J53a73tmk"
+            echo "credential_access=service_account_readonly"
+          } > "$OUT/drive-gate.txt"
+          test "$(uname -m)" = "x86_64"
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+
+          const fileId = process.env.GDRIVE_FILE_ID;
+          const dest = process.env.DRIVE_DEST;
+          const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
+          if (!fileId || !dest || !secret) {
+            console.error('DRIVE_AUTH_BLOCKED missing required environment');
+            process.exit(2);
+          }
+          function b64url(input) {
+            return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+          }
+          try {
+            const creds = JSON.parse(secret);
+            if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
+            const now = Math.floor(Date.now() / 1000);
+            const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+            const claim = b64url(JSON.stringify({
+              iss: creds.client_email,
+              scope: 'https://www.googleapis.com/auth/drive.readonly',
+              aud: 'https://oauth2.googleapis.com/token',
+              iat: now,
+              exp: now + 3600,
+            }));
+            const signingInput = `${header}.${claim}`;
+            const signer = crypto.createSign('RSA-SHA256');
+            signer.update(signingInput);
+            signer.end();
+            const signature = signer.sign(creds.private_key).toString('base64url');
+            const assertion = `${signingInput}.${signature}`;
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+            });
+            if (!tokenRes.ok) {
+              let code = 'token_request_failed';
+              try { const j = await tokenRes.json(); code = j.error || code; } catch {}
+              console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
+              process.exit(1);
+            }
+            const tokenBody = await tokenRes.json();
+            const token = tokenBody.access_token;
+            if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
+            const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+            const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+            if (!res.ok) {
+              let code = 'download_failed';
+              try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
+              console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
+              process.exit(1);
+            }
+            const bytes = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(dest, bytes, { mode: 0o600 });
+            console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
+          } catch (e) {
+            console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
+            process.exit(1);
+          }
+
+          JS
+          test -f "$DRIVE_DEST"
+          test "$(stat -c %s "$DRIVE_DEST")" = "154240874"
+          test "$(sha256sum "$DRIVE_DEST" | cut -d' ' -f1)" = "6158cdd436b7739b29832e0639ffaa91a9f1cbc626296a7880e141291c2e870e"
+          tar -tzf "$DRIVE_DEST" > "$OUT/resource-archive-list.txt"
+          if grep -E '(^/|(^|/)\.\.(/|$))' "$OUT/resource-archive-list.txt"; then echo 'UNSAFE_ARCHIVE_PATH'; exit 1; fi
+          if tar -tvzf "$DRIVE_DEST" | grep -E '^l'; then echo 'ARCHIVE_SYMLINK_PRESENT'; exit 1; fi
+          head -20 "$OUT/resource-archive-list.txt" > "$OUT/resource-archive-summary.txt"
+          mkdir -p "$WORK/resource"
+          tar -xzf "$DRIVE_DEST" -C "$WORK/resource"
+          RES="$WORK/resource/R7-G1-Resources-linux-x64"
+          test -d "$RES"
+          (cd "$RES" && sha256sum -c SHA256SUMS.txt) > "$OUT/resource-integrity.log" 2>&1
+          node -e "const m=JSON.parse(require('fs').readFileSync('$RES/RESOURCE-MANIFEST.json','utf8')); console.log('manifest_status='+m.status+' files='+m.files.length)" | tee -a "$OUT/drive-gate.txt"
+          echo 'DRIVE_RESOURCE_GATE_PASS'
+          unset GDRIVE_SERVICE_ACCOUNT_JSON
+      - name: P0 private evidence transport gate
+        id: p0_gate
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+          EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
+          EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT" "$WORK/recovery"
+          test -n "$EVIDENCE_TOKEN"
+          gh release download r7-g2.4-recovery --repo "$EVIDENCE_REPO" --pattern '*' --dir "$WORK/recovery"
+          test "$(sha256sum "$WORK/recovery/r64.bundle" | cut -d' ' -f1)" = "d6c508d346bbe5aa1b38b83c7aeb9fd51ceaf5abdcc70be98e381c0e1f11cbcb"
+          test "$(sha256sum "$WORK/recovery/r63e.tar.gz" | cut -d' ' -f1)" = "02d51ba428a052c986fe8741d3c829930274994d377f926004404d3acf0c4cd9"
+          test "$(sha256sum "$WORK/recovery/r64.tar.gz" | cut -d' ' -f1)" = "ad0d0dbf2558aedc2953dda97d9243d3b3068f6f3506015216c758c48bcd095a"
+          test "$(sha256sum "$WORK/recovery/deps.tgz" | cut -d' ' -f1)" = "3536b438cf5fd53c5cfc7c60638ac137e240cfcdc3ab03ebb69dda73e9c7996b"
+          test "$(sha256sum "$WORK/recovery/evidence.zip" | cut -d' ' -f1)" = "fd0f06770be7ef994a745d0168ae5e9c5ad2fd9b6324b1d1dfb683fc58412734"
+          unzip -q "$WORK/recovery/evidence.zip" -d "$WORK/recovery/evidence"
+          cp "$WORK/recovery/evidence/built-R6.4.sha256" "$WORK/recovery/built-R6.4.sha256"
+          cp "$WORK/recovery/evidence/frozen-R6.3e.sha256" "$WORK/recovery/frozen-R6.3e.sha256"
+          {
+            echo "recovery_release=r7-g2.4-recovery"
+            echo "r64.bundle=d6c508d346bbe5aa1b38b83c7aeb9fd51ceaf5abdcc70be98e381c0e1f11cbcb"
+            echo "r63e.tar.gz=02d51ba428a052c986fe8741d3c829930274994d377f926004404d3acf0c4cd9"
+            echo "r64.tar.gz=ad0d0dbf2558aedc2953dda97d9243d3b3068f6f3506015216c758c48bcd095a"
+            echo "deps.tgz=3536b438cf5fd53c5cfc7c60638ac137e240cfcdc3ab03ebb69dda73e9c7996b"
+            echo "evidence.zip=fd0f06770be7ef994a745d0168ae5e9c5ad2fd9b6324b1d1dfb683fc58412734"
+            echo "backup=PRIVATE_RELEASE_AUTHENTICATED_READBACK"
+          } > "$OUT/recovery-hashes.txt"
+          test -n "$EVIDENCE_TOKEN"
+          cat > "$RUNNER_TEMP/r7-g1-private-release.mjs" <<'JS'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import crypto from 'node:crypto';
+          import path from 'node:path';
+
+          const API = 'https://api.github.com';
+
+          export function buildReleasePayload(tag, name, body, targetCommitish) {
+            if (typeof tag !== 'string' || !tag.trim()) throw new Error('tag required');
+            if (typeof targetCommitish !== 'string' || !targetCommitish.trim()) throw new Error('target_commitish required');
+            return { tag_name: tag, target_commitish: targetCommitish, name, body, draft: false, prerelease: false };
+          }
+          export function classifyStatus(status) {
+            if (status >= 200 && status < 300) return 'success';
+            if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) return 'redirect';
+            if (status === 401) return 'authentication';
+            if (status === 403) return 'forbidden';
+            if (status === 404) return 'not_found';
+            if (status === 422) return 'validation';
+            if (status >= 500) return 'server_error';
+            return 'other';
+          }
+          export function unauthAllowed(status) { return status === 401 || status === 403 || status === 404; }
+          export function chooseAuthOnRedirect(originalOrigin, nextUrl) {
+            try { return new URL(nextUrl).origin === new URL(originalOrigin).origin; } catch { return false; }
+          }
+          export function sanitizeGitHubError(status, json) {
+            const fields = [];
+            let code = '';
+            if (json && Array.isArray(json.errors)) {
+              for (const e of json.errors.slice(0, 8)) {
+                if (e && typeof e.field === 'string') fields.push(e.field);
+                if (e && typeof e.code === 'string' && !code) code = e.code;
+              }
+            }
+            if (!code && json && typeof json.code === 'string') code = json.code;
+            return { http_status: status, error_category: classifyStatus(status), error_code: code || ('http_' + status), error_fields: [...new Set(fields)].slice(0, 8) };
+          }
+          function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+          function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+          function arg(name, fallback = '') { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; }
+          function writeLog(logPath, lines) { const text = lines.join('\n') + '\n'; if (logPath) fs.writeFileSync(logPath, text); console.log(text.trimEnd()); }
+          function structuredFail(logPath, mode, info) {
+            try { writeLog(logPath, [`mode=${mode}`, 'PRIVATE_RELEASE_FAIL', ...Object.entries(info).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)]); } catch {}
+            process.exit(1);
+          }
+          async function fetchManual(url, headers) {
+            return fetch(url, { method: 'GET', headers, redirect: 'manual' });
+          }
+          export async function downloadAuth(url, token) {
+            const original = new URL(url);
+            let current = url;
+            let useAuth = true;
+            let crossOrigin = false;
+            for (let i = 0; i < 6; i++) {
+              const headers = { Accept: 'application/octet-stream' };
+              if (useAuth) headers.Authorization = 'Bearer ' + token;
+              const r = await fetchManual(current, headers);
+              if ([301, 302, 303, 307, 308].includes(r.status)) {
+                const loc = r.headers.get('location');
+                if (!loc) throw { kind: 'error', http_status: r.status, error_category: 'redirect_without_location', error_code: 'redirect', error_fields: [] };
+                const next = new URL(loc, current);
+                if (next.origin !== original.origin) crossOrigin = true;
+                useAuth = chooseAuthOnRedirect(original.origin, next.toString());
+                current = next.toString();
+                continue;
+              }
+              const buf = Buffer.from(await r.arrayBuffer());
+              if (r.status !== 200) throw { kind: 'error', http_status: r.status, error_category: classifyStatus(r.status), error_code: 'download_http_' + r.status, error_fields: [], cross_origin_redirect: crossOrigin, credential_forwarded_cross_origin: false };
+              return { buf, status: r.status, crossOrigin, credentialForwardedCrossOrigin: false, redirects: i };
+            }
+            throw { kind: 'error', http_status: 0, error_category: 'too_many_redirects', error_code: 'redirect_loop', error_fields: [] };
+          }
+          export async function downloadUnauth(url) {
+            const r = await fetchManual(url, { Accept: 'application/octet-stream' });
+            if (unauthAllowed(r.status)) return { status: r.status, rejected: true };
+            // Consume/discard body; never log location/body.
+            try { await r.arrayBuffer(); } catch {}
+            throw { kind: 'error', http_status: r.status, error_category: classifyStatus(r.status), error_code: 'unauthenticated_status_' + r.status, error_fields: [], unauth_redirect: [301,302,303,307,308].includes(r.status) };
+          }
+
+          async function main() {
+            const mode = arg('--mode');
+            const repo = arg('--repo');
+            const tag = arg('--tag');
+            const logPath = arg('--log');
+            const fileArg = arg('--file');
+            const assetName = arg('--asset');
+            const token = process.env.EVIDENCE_TOKEN || '';
+            if (!['probe', 'evidence'].includes(mode) || !repo || !tag) structuredFail(logPath, mode || 'unknown', { error_category: 'configuration', error_code: 'bad_args', error_fields: [] });
+            if (!token) structuredFail(logPath, mode, { error_category: 'configuration', error_code: 'missing_token', error_fields: [] });
+            if (mode === 'evidence' && (!fileArg || !assetName)) structuredFail(logPath, mode, { error_category: 'configuration', error_code: 'missing_file_args', error_fields: [] });
+            const hdr = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+            try {
+              const rr = await fetch(API + '/repos/' + repo, { headers: hdr, redirect: 'manual' });
+              let rj = {}; try { rj = await rr.json(); } catch {}
+              if (rr.status !== 200) throw { ...sanitizeGitHubError(rr.status, rj), kind: 'error' };
+              if (rj.private !== true) throw { kind: 'error', http_status: rr.status, error_category: 'privacy', error_code: 'repo_not_private', error_fields: ['private'] };
+              const defaultBranch = rj.default_branch;
+              if (!defaultBranch) throw { kind: 'error', http_status: rr.status, error_category: 'configuration', error_code: 'no_default_branch', error_fields: ['default_branch'] };
+              const br = await fetch(API + '/repos/' + repo + '/git/ref/heads/' + encodeURIComponent(defaultBranch), { headers: hdr, redirect: 'manual' });
+              let bj = {}; try { bj = await br.json(); } catch {}
+              if (br.status !== 200 || !bj.object?.sha) throw { ...sanitizeGitHubError(br.status, bj), error_category: 'target_commit', error_code: 'default_branch_ref_unavailable', error_fields: ['default_branch'] };
+              const targetCommit = bj.object.sha;
+              const probeBody = `R7-G1-R4 private transfer probe tag=${tag}\n`;
+              const src = mode === 'probe' ? Buffer.from(probeBody) : fs.readFileSync(fileArg);
+              const srcSha = sha256(src);
+              const srcBytes = src.length;
+              const asset = assetName || 'r7-g1-r4-private-probe.txt';
+              const payload = buildReleasePayload(tag, mode === 'probe' ? 'R7-G1-R4 private transport probe' : 'R7-G1-R4 full private evidence', `sha256=${srcSha}`, targetCommit);
+              // Release payload contract self-check.
+              if (!('tag_name' in payload) || ('tag' in payload)) throw { kind: 'error', error_category: 'contract', error_code: 'release_payload_contract', error_fields: ['tag_name'] };
+              const cr = await fetch(API + '/repos/' + repo + '/releases', { method: 'POST', headers: { ...hdr, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), redirect: 'manual' });
+              let cj = {}; try { cj = await cr.json(); } catch {}
+              if (cr.status !== 201) throw { ...sanitizeGitHubError(cr.status, cj), kind: 'error', stage: 'release_create' };
+              const releaseId = cj.id;
+              if (!Number.isInteger(releaseId) || !cj.upload_url) throw { kind: 'error', http_status: cr.status, error_category: 'response', error_code: 'release_id_missing', error_fields: ['id'] };
+              const uploadBase = String(cj.upload_url).split('{')[0];
+              const ur = await fetch(uploadBase + '?name=' + encodeURIComponent(asset), { method: 'POST', headers: { ...hdr, 'Content-Type': mode === 'probe' ? 'text/plain' : 'application/zip' }, body: src, redirect: 'manual' });
+              let uj = {}; try { uj = await ur.json(); } catch {}
+              if (ur.status !== 201) throw { ...sanitizeGitHubError(ur.status, uj), kind: 'error', stage: 'asset_upload' };
+              const assetId = uj.id;
+              if (!Number.isInteger(assetId)) throw { kind: 'error', http_status: ur.status, error_category: 'response', error_code: 'asset_id_missing', error_fields: ['id'] };
+              const meta = await fetch(API + '/repos/' + repo + '/releases/assets/' + assetId, { headers: hdr, redirect: 'manual' });
+              let mj = {}; try { mj = await meta.json(); } catch {}
+              if (meta.status !== 200 || Number(mj.size) !== srcBytes || mj.id !== assetId) throw { ...sanitizeGitHubError(meta.status, mj), kind: 'error', stage: 'asset_metadata', error_code: 'asset_metadata_mismatch', error_fields: ['size', 'id'] };
+              const dl = await downloadAuth(API + '/repos/' + repo + '/releases/assets/' + assetId, token);
+              if (dl.buf.length !== srcBytes) throw { kind: 'error', http_status: dl.status, error_category: 'integrity', error_code: 'download_bytes_mismatch', error_fields: ['size'], cross_origin_redirect: dl.crossOrigin, credential_forwarded_cross_origin: false };
+              const dlSha = sha256(dl.buf);
+              if (dlSha !== srcSha) throw { kind: 'error', http_status: dl.status, error_category: 'integrity', error_code: 'download_sha_mismatch', error_fields: ['sha256'], cross_origin_redirect: dl.crossOrigin, credential_forwarded_cross_origin: false };
+              const un = await downloadUnauth(API + '/repos/' + repo + '/releases/assets/' + assetId);
+              const lines = [
+                'mode=' + mode,
+                'repo=' + repo,
+                'repo_private=true',
+                'default_branch=' + defaultBranch,
+                'target_commit=' + targetCommit,
+                'tag=' + tag,
+                'release_id=' + releaseId,
+                'asset_id=' + assetId,
+                'asset_name=' + asset,
+                'asset_bytes=' + srcBytes,
+                'asset_sha256=' + srcSha,
+                'download_http=' + dl.status,
+                'download_bytes=' + dl.buf.length,
+                'download_sha256=' + dlSha,
+                'cross_origin_redirect=' + String(dl.crossOrigin),
+                'credential_forwarded_cross_origin=false',
+                'unauth_http=' + un.status,
+                'unauth_result=REJECTED',
+                mode === 'probe' ? 'P0_PRIVATE_TRANSFER_PASS' : 'PRIVATE_EVIDENCE_UPLOAD_PASS',
+              ];
+              writeLog(logPath, lines);
+            } catch (e) {
+              const info = { kind: e?.kind || 'error', http_status: e?.http_status ?? 0, error_category: e?.error_category || 'network_or_runtime', error_code: e?.error_code || e?.code || 'unexpected', error_fields: e?.error_fields || [], stage: e?.stage || '', cross_origin_redirect: e?.cross_origin_redirect ?? null, credential_forwarded_cross_origin: false };
+              structuredFail(logPath, mode, info);
+            }
+          }
+          if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+            main().catch(e => { structuredFail(arg('--log'), 'unknown', { error_category: 'runtime', error_code: 'fatal' }); });
+          }
+
+          JS
+          cat > "$RUNNER_TEMP/r7-g1-public-evidence.mjs" <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import os from 'node:os';
+
+          const ALLOWED_LOGS = ['cleanup.log', 'p0-private-probe.log', 'private-evidence-upload.log', 'resource-hashes.txt', 'gosoul-build-artifacts.txt'];
+          const FORBIDDEN_NAME = /\.(sgf|png|jpe?g|webp|gif|zip|tar|tgz|gz)$/i;
+          const FORBIDDEN_CONTENT = [
+            /;\s*(?:GM|FF)\s*\[/i,
+            /"(?:candidates|pv|ownership|winrate|uiTextSample|currentId|evaluations|snapshots?)"\s*:/i,
+            /BEGIN [A-Z ]*PRIVATE KEY|token=|ghp_|github_pat_|Authorization:/i,
+            /HARNESS_FAIL|\.gosoul-main|document\.body\.innerText/i,
+          ];
+
+          export function safeStats(v) {
+            if (!v || typeof v !== 'object') return { n: 0, min: null, median: null, p95: null, max: null };
+            const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+            return { n: Number.isFinite(v.n) ? v.n : 0, min: num(v.min), median: num(v.median), p95: num(v.p95), max: num(v.max) };
+          }
+          export function buildPublicSummary(j) {
+            const checks = (Array.isArray(j.checks) ? j.checks : []).map(c => ({
+              name: String(c.name || 'unknown').slice(0, 200),
+              status: c.ok ? 'PASS' : (c.productDefect ? 'PRODUCT_DEFECT' : (c.classification === 'NOT_TRIGGERED' ? 'NOT_TRIGGERED' : 'FAIL')),
+              classification: c.productDefect ? 'PRODUCT_DEFECT' : String(c.classification || (c.ok ? 'PASS' : 'FAIL')),
+            }));
+            const p = j.performance || {};
+            const rpc = p.rpcMs || {};
+            const a = p.analysisMs || {};
+            const con = p.concurrency || {};
+            const safeConcurrency = { count: Number.isFinite(con.count) ? con.count : 0, wallMs: typeof con.wallMs === 'number' ? con.wallMs : null, results: (Array.isArray(con.results) ? con.results : []).map(r => ({ ok: !!r.ok, visits: Number.isFinite(r.visits) ? r.visits : null })) };
+            const safe = {
+              schemaVersion: 1,
+              status: String(j.status || 'UNKNOWN').slice(0, 120),
+              startedAt: typeof j.startedAt === 'string' ? j.startedAt : null,
+              finishedAt: typeof j.finishedAt === 'string' ? j.finishedAt : null,
+              checks,
+              productDefects: (Array.isArray(j.productDefects) ? j.productDefects : []).map(x => ({ name: String(x.name || 'unknown').slice(0, 200) })),
+              notTriggered: (Array.isArray(j.notTriggered) ? j.notTriggered : []).map(x => String(x.name || 'unknown').slice(0, 200)),
+              llm: { status: String(j.llm?.status || 'UNKNOWN').slice(0, 80) },
+              performance: {
+                rpcMs: { sync: safeStats(rpc.sync), navigate: safeStats(rpc.navigate), loadSgf: safeStats(rpc.loadSgf) },
+                analysis: { fresh: safeStats(a.fresh), repeat: safeStats(a.repeat), cacheStatus: String(a.cacheStatus || 'UNKNOWN').slice(0, 160) },
+                uiBoard: safeStats(p.uiBoard?.stats),
+                uiAnalysis: safeStats(p.uiAnalysis?.stats),
+                concurrency: safeConcurrency,
+                optimizationClaim: 'none',
+              },
+            };
+            return safe;
+          }
+          export function renderPublicSummaryMd(safe) {
+            return ['# R7-G2.4 public summary', '', 'Status: ' + safe.status, '', 'This public sanitized summary is reconstructed from a fixed schema. It contains no SGF, board, candidates/PV, complete DOM, screenshots, raw errors, or credentials. Full evidence is in the private evidence repository.', '', '## Checks', ...safe.checks.map(c => '- ' + c.status + ' ' + c.name), '', '## Product defects', ...safe.productDefects.map(d => '- ' + d.name), '', '## LLM', '- ' + safe.llm.status].join('\n') + '\n';
+          }
+          export function privacySelfTest() {
+            const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r7-privacy-neg-'));
+            try {
+              fs.writeFileSync(path.join(d, 'acceptance-summary.tsv'), 'PASS\tboard\t(;GM[1]FF[4];B[Q16])\n');
+              let rejected = false;
+              try { scanPublic(d); } catch (e) { rejected = /PRIVACY_SCAN_FORBIDDEN/.test(String(e.message || '')); }
+              if (!rejected) throw new Error('PRIVACY_NEGATIVE_SELFTEST_FAIL');
+              fs.writeFileSync(path.join(d, 'acceptance-summary.tsv'), 'PASS\tstats\tOK\n');
+              scanPublic(d);
+              return 'PRIVACY_NEGATIVE_SELFTEST_PASS';
+            } finally { fs.rmSync(d, { recursive: true, force: true }); }
+          }
+          export function scanPublic(dir) {
+            const files = [];
+            const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+            walk(dir);
+            for (const p of files) {
+              if (FORBIDDEN_NAME.test(p) || /acceptance-results\.json$|deterministic-results\.json$/.test(p)) throw new Error('PRIVACY_SCAN_FORBIDDEN_FILE ' + path.basename(p));
+              const text = fs.readFileSync(p, 'utf8');
+              for (const re of FORBIDDEN_CONTENT) if (re.test(text)) throw new Error('PRIVACY_SCAN_FORBIDDEN_CONTENT ' + path.basename(p));
+            }
+            return files.map(p => path.relative(dir, p)).sort();
+          }
+          export function buildPublic(outDir, pubDir) {
+            fs.rmSync(pubDir, { recursive: true, force: true });
+            fs.mkdirSync(pubDir, { recursive: true });
+            let j = {}; try { j = JSON.parse(fs.readFileSync(path.join(outDir, 'acceptance-results.json'), 'utf8')); } catch {}
+            const safe = buildPublicSummary(j);
+            fs.writeFileSync(path.join(pubDir, 'public-summary.json'), JSON.stringify(safe, null, 2));
+            fs.writeFileSync(path.join(pubDir, 'perf-summary.json'), JSON.stringify(safe.performance, null, 2));
+            fs.writeFileSync(path.join(pubDir, 'R7-G2.4-PUBLIC-SUMMARY.md'), renderPublicSummaryMd(safe));
+            fs.writeFileSync(path.join(pubDir, 'acceptance-summary.tsv'), safe.checks.map(c => [c.status, c.name, c.classification].join('\t')).join('\n') + '\n');
+            for (const f of ALLOWED_LOGS) {
+              const src = path.join(outDir, f);
+              if (fs.existsSync(src)) fs.copyFileSync(src, path.join(pubDir, f));
+            }
+            const listed = scanPublic(pubDir);
+            fs.writeFileSync(path.join(pubDir, 'privacy-scan.log'), `public_files=${listed.length}\n` + listed.join('\n') + '\nPRIVACY_SCAN_PASS\n');
+            return { files: listed, summary: safe };
+          }
+          if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+            try {
+              if (process.argv.includes('--self-test')) { console.log(privacySelfTest()); process.exit(0); }
+              const [outDir, pubDir] = process.argv.slice(2);
+              if (!outDir || !pubDir) throw new Error('usage: outDir pubDir');
+              const r = buildPublic(outDir, pubDir);
+              console.log('PUBLIC_EVIDENCE_BUILD_PASS files=' + r.files.length);
+            } catch (e) {
+              console.error(String(e?.message || e).slice(0, 240));
+              process.exit(1);
+            }
+          }
+
+          JS
+          node --check "$RUNNER_TEMP/r7-g1-private-release.mjs"
+          node --check "$RUNNER_TEMP/r7-g1-public-evidence.mjs"
+          node "$RUNNER_TEMP/r7-g1-public-evidence.mjs" --self-test | tee "$OUT/privacy-negative-selftest.log"
+          node "$RUNNER_TEMP/r7-g1-private-release.mjs" --mode probe --repo "$EVIDENCE_REPO" --tag "r7-g2.4-probe-$RUN_ID-$RUN_ATTEMPT" --log "$OUT/p0-private-probe.log"
+      - name: Runner CPU and frozen resource gates
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          RES="$WORK/resource/R7-G1-Resources-linux-x64"
+          test -d "$RES"
+          if ! grep -qw 'avx2' /proc/cpuinfo; then echo CPU_AVX2_MISSING; exit 1; fi
+          if ! grep -qw 'fma' /proc/cpuinfo; then echo CPU_FMA_MISSING; exit 1; fi
+          { echo avx2; echo fma; } > "$OUT/cpu-flags.txt"
+          {
+            echo "runner_arch=$(uname -m)"
+            echo "cpu_flags=$(cat "$OUT/cpu-flags.txt" | tr '\n' ',')"
+            echo "engine_sha256=$(sha256sum "$RES/engine/katago" | cut -d' ' -f1)"
+            echo "model_sha256=$(sha256sum "$RES/model/g170-b6c96.bin.gz" | cut -d' ' -f1)"
+            echo "config_sha256=$(sha256sum "$RES/config/analysis.test.cfg" | cut -d' ' -f1)"
+            echo "fixtureA_sha256=$(sha256sum "$RES/fixtures/game-a-155moves.sgf" | cut -d' ' -f1)"
+            echo "fixtureB_sha256=$(sha256sum "$RES/fixtures/game-b-170moves.sgf" | cut -d' ' -f1)"
+          } > "$OUT/resource-hashes.txt"
+          test "$(sha256sum "$RES/model/g170-b6c96.bin.gz" | cut -d' ' -f1)" = "f5d32604e3675c480c7c8f6aa579a1ea857135628a0afccc8fa56330fbacd38d"
+          gzip -t "$RES/model/g170-b6c96.bin.gz"
+          readelf -h "$RES/engine/katago" | grep -q 'Advanced Micro Devices X86-64'
+          if ldd "$RES/engine/katago" 2>&1 | grep -q 'not found'; then echo 'KATAGO_LDD_MISSING'; ldd "$RES/engine/katago"; exit 1; fi
+          chmod 755 "$RES/engine/katago"
+          "$RES/engine/katago" version > "$OUT/katago-version.txt" 2>&1
+          cat "$OUT/katago-version.txt"
+          grep -q 'KataGo v1.18.1' "$OUT/katago-version.txt"
+          grep -q 'Using Eigen(CPU) backend' "$OUT/katago-version.txt"
+          test "$(stat -c %s "$RES/config/analysis.test.cfg")" -gt 0
+          grep -q '^logDir = /tmp/r7-g1-katago-logs$' "$RES/config/analysis.test.cfg"
+          grep -q '^maxVisits = 200$' "$RES/config/analysis.test.cfg"
+          echo 'RESOURCE_CPU_GATE_PASS'
+      - name: Download and verify CRA-03 F6 runtime
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$WORK/f6" "$WORK/f6-extracted"
+          gh run download 49555170562 --repo Leviathan916/dah-Go-go-Soul --name r7-cloud-bootstrap-49555170562-1 --dir "$WORK/f6" > "$OUT/f6-download.log" 2>&1
+          ART="$WORK/f6/R7-Cloud-Runtime-linux-x64.tar.gz"
+          test "$(stat -c %s "$ART")" = "534152751"
+          test "$(sha256sum "$ART" | cut -d' ' -f1)" = "c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812"
+          gzip -t "$ART"
+          tar -tzf "$ART" > "$OUT/f6-archive-list.txt"
+          head -5 "$OUT/f6-archive-list.txt" > "$OUT/f6-archive-summary.txt"
+          tar -xzf "$ART" -C "$WORK/f6-extracted"
+          F6R="$WORK/f6-extracted/runtime"
+          (cd "$F6R" && sha256sum -c SHA256SUMS.txt) > "$OUT/f6-integrity.log" 2>&1
+          echo "F6_RUNTIME_VERIFIED sha256=c4abe32a11cabbda7d655733e12488f929b68e76bd14c94161f28afcf80ee812" | tee -a "$OUT/f6-integrity.log"
+      - name: Prepare CRA-03 native verification scripts
+        env:
+          WORK: ${{ runner.temp }}/r7-g1-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$WORK/scripts"
+          cat > "$WORK/scripts/native-diagnostics.mjs" <<'JS'
+          import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          import { join, basename, relative } from 'node:path';
+          import { spawnSync } from 'node:child_process';
+          const [root, outRoot] = process.argv.slice(2);
+          mkdirSync(outRoot, { recursive: true });
+          mkdirSync(join(outRoot, 'raw'), { recursive: true });
+          function run(cmd, args) {
+            const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+            return { cmd, args, status: r.status, signal: r.signal, error: r.error ? String(r.error) : null,
+              stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+          }
+          function packageOf(rel) {
+            const parts = rel.split('/');
+            let idx = -1;
+            for (let i = 0; i < parts.length - 1; i++) if (parts[i] === 'node_modules') idx = i;
+            if (idx < 0) return { name: '', version: '', dir: '' };
+            let name = parts[idx + 1] || '';
+            let off = 2;
+            if (name.startsWith('@') && parts[idx + 2]) { name += '/' + parts[idx + 2]; off = 3; }
+            const dir = parts.slice(0, idx + off).join('/');
+            let version = '';
+            try { version = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).version ?? ''; } catch {}
+            return { name, version, dir };
+          }
+          function classify(fileOut, dynOut, lddOut) {
+            if (/Mach-O/.test(fileOut)) return 'darwin/other-os';
+            if (/PE32|MS-DOS/.test(fileOut)) return 'windows/other-os';
+            if (!/ELF/.test(fileOut)) return 'other/unknown-format';
+            if (/AArch64|aarch64|ARM aarch64|ARM, EABI/.test(fileOut)) return 'linux-arm64/other-arch';
+            if (!/x86-64|AMD x86-64/.test(fileOut)) return 'linux-other-arch';
+            const all = dynOut + '\n' + lddOut;
+            if (/musl/i.test(all)) return 'linux-x64-musl';
+            if (/not a dynamic executable|statically linked|no dynamic section/i.test(all)) return 'linux-x64-static-or-pie';
+            return 'linux-x64-glibc';
+          }
+          function notFound(text) {
+            const out = [];
+            for (const line of String(text).split(/\r?\n/)) {
+              if (/\bnot found\b/i.test(line)) {
+                const m = line.match(/^\s*(\S+)\s*=>\s*not found\b/);
+                out.push({ line, missing: m ? m[1] : '' });
+              }
+            }
+            return out;
+          }
+          function needed(text) {
+            return [...String(text).matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map(m => m[1]);
+          }
+          const found = spawnSync('find', [root, '-type', 'f', '-name', '*.node', '-print0'],
+            { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+          const files = (found.stdout || '').split('\0').filter(Boolean).sort();
+          const entries = [];
+          const triggers = [];
+          let index = 0;
+          for (const f of files) {
+            const rel = relative(root, f).split('\\').join('/');
+            const pkg = packageOf(rel);
+            const file = run('file', [f]);
+            const elfH = run('readelf', ['-h', f]);
+            const elfD = run('readelf', ['-d', f]);
+            const ldd = run('ldd', [f]);
+            const fileText = file.stdout + '\n' + file.stderr;
+            const dynText = elfD.stdout + '\n' + elfD.stderr;
+            const lddText = ldd.stdout + '\n' + ldd.stderr;
+            const prefix = String(index++).padStart(4, '0') + '-' + basename(f).replace(/[^A-Za-z0-9._-]/g, '_');
+            const raw = join(outRoot, 'raw');
+            writeFileSync(join(raw, prefix + '.path.txt'), rel + '\n');
+            for (const [name, r] of [['file', file], ['readelf-h', elfH], ['readelf-d', elfD], ['ldd', ldd]]) {
+              writeFileSync(join(raw, prefix + '.' + name + '.stdout'), r.stdout);
+              writeFileSync(join(raw, prefix + '.' + name + '.stderr'), r.stderr);
+              writeFileSync(join(raw, prefix + '.' + name + '.exit'), String(r.status) + '\n');
+            }
+            const hits = notFound(lddText);
+            const entry = {
+              relativePath: rel,
+              package: pkg.name,
+              version: pkg.version,
+              prebuiltPath: /(^|\/)prebuilds\//.test(rel),
+              classification: classify(fileText, dynText, lddText),
+              file, readelfHeader: elfH, readelfDynamic: elfD, ldd,
+              notFound: hits,
+              neededLibraries: needed(dynText),
+              selectionEvidence: '',
+              rawPrefix: 'raw/' + prefix
+            };
+            entries.push(entry);
+            for (const hit of hits) triggers.push({ relativePath: rel, package: pkg.name, version: pkg.version, ...hit });
+          }
+          for (const e of entries) {
+            if (e.classification === 'linux-x64-musl') {
+              const target = entries.find(x => x.package === e.package && x.classification === 'linux-x64-glibc' && x.relativePath !== e.relativePath);
+              let evidence = '';
+              if (target) {
+                if (e.package === '@koromix/koffi-linux-x64') {
+                  try {
+                    const loader = readFileSync(join(root, 'node_modules/@koromix/koffi-linux-x64/index.js'), 'utf8');
+                    if (loader.indexOf('linux_x64/koffi.node') >= 0 && loader.indexOf('musl_x64/koffi.node') > loader.indexOf('linux_x64/koffi.node')) evidence = 'koffi loader tries linux_x64/koffi.node before musl_x64/koffi.node; target glibc variant present';
+                  } catch {}
+                } else if (e.package === '@deepseek-ai/node-addon-system-linux-x64') {
+                  try {
+                    const meta = JSON.parse(readFileSync(join(root, 'node_modules/@deepseek-ai/node-addon-system-linux-x64/prebuilds.json'), 'utf8'));
+                    if (meta.platform === 'linux-x64' && meta.binaries?.some(b => b.libc === 'glibc') && meta.binaries?.some(b => b.libc === 'musl')) evidence = 'prebuilds.json declares distinct glibc/musl libc variants; target glibc variant present';
+                  } catch {}
+                } else evidence = 'same-package glibc variant present';
+              }
+              e.selectionEvidence = evidence;
+            } else if (e.classification !== 'linux-x64-glibc') {
+              e.selectionEvidence = 'file/readelf output does not match target linux-x64 glibc: ' + e.classification;
+            }
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.json'), JSON.stringify({
+            root, node: process.version, generatedAt: new Date().toISOString(), files: entries, triggers
+          }, null, 2));
+          const summary = [];
+          for (const e of entries) {
+            summary.push([e.relativePath, e.package, e.version, e.prebuiltPath ? 'prebuilt' : 'installed', e.classification,
+              'ldd_exit=' + e.ldd.status, 'ldd_error=' + (e.ldd.error || 'none'), 'triggers=' + e.notFound.length].join('\t'));
+          }
+          writeFileSync(join(outRoot, 'native-diagnostics.txt'), summary.join('\n') + '\n');
+          writeFileSync(join(outRoot, 'native-diagnostics.triggers.txt'),
+            triggers.length ? triggers.map(t => [t.relativePath, t.package, t.version, t.missing || 'UNKNOWN_MISSING_LIBRARY', t.line].join('\t')).join('\n') + '\n' : 'none\n');
+
+          JS
+          cat > "$WORK/scripts/native-gate.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const file = process.argv[2];
+          let diag;
+          try { diag = JSON.parse(readFileSync(file, 'utf8')); }
+          catch (e) { console.error('DIAGNOSTIC_MISSING: ' + (e?.message || e)); process.exit(1); }
+          const files = Array.isArray(diag.files) ? diag.files : [];
+          if (files.length === 0) { console.error('DIAGNOSTIC_MISSING: no native files'); process.exit(1); }
+          const target = 'linux-x64-glibc';
+          const nonTarget = new Set(['linux-x64-musl', 'linux-arm64/other-arch', 'linux-other-arch', 'darwin/other-os', 'windows/other-os']);
+          let failed = false;
+          for (const e of files) {
+            const reasons = [];
+            const f = e.file || {};
+            const h = e.readelfHeader || {};
+            const d = e.readelfDynamic || {};
+            const l = e.ldd || {};
+            const fileText = (f.stdout || '') + '\n' + (f.stderr || '');
+            const headerText = (h.stdout || '') + '\n' + (h.stderr || '');
+            const dynText = (d.stdout || '') + '\n' + (d.stderr || '');
+            const lddText = (l.stdout || '') + '\n' + (l.stderr || '');
+            if (typeof f.status !== 'number' || l.status === null || l.status === undefined) reasons.push('diagnostic command missing');
+            if (l.error) reasons.push('ldd diagnostic error: ' + l.error);
+            if (e.classification === target) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (h.status !== 0) reasons.push('readelf -h failed');
+              if (d.status !== 0) reasons.push('readelf -d failed');
+              if (l.status !== 0) reasons.push('ldd non-zero: ' + l.status);
+              if (!/ELF 64-bit/.test(fileText) || !/x86-64/.test(fileText)) reasons.push('file is not ELF x86-64');
+              if (!/Class:\s+ELF64/.test(headerText) || !/Machine:\s+Advanced Micro Devices X86-64/.test(headerText)) reasons.push('ELF class/machine not target x86-64');
+              if (!/Type:\s+DYN/.test(headerText)) reasons.push('ELF type not DYN');
+              if (!/\(NEEDED\)/.test(dynText)) reasons.push('no dynamic NEEDED entries');
+              if (/not a dynamic executable|statically linked/i.test(lddText)) reasons.push('not dynamically linked');
+              if ((e.notFound || []).length > 0 || /\bnot found\b/i.test(lddText)) reasons.push('missing shared library');
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('PASS\t' + e.relativePath + '\t' + e.package + '@' + e.version);
+            } else if (nonTarget.has(e.classification)) {
+              if (f.status !== 0) reasons.push('file failed');
+              if (!e.selectionEvidence) reasons.push('no package selection evidence');
+              if (e.classification === 'linux-x64-musl') {
+                if (!(e.neededLibraries || []).some(x => /^libc\.musl/.test(x)) && !/musl/i.test(lddText)) reasons.push('not proven musl by dynamic dependencies');
+              }
+              if (reasons.length) { failed = true; console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + reasons.join('; ')); }
+              else console.log('NOT_APPLICABLE\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\t' + e.classification);
+            } else {
+              failed = true;
+              console.log('FAIL\t' + e.relativePath + '\t' + e.package + '@' + e.version + '\tunknown classification: ' + e.classification);
+            }
+          }
+          if (failed) process.exit(1);
+
+          JS
+          cat > "$WORK/scripts/runtime-smoke.cjs" <<'JS'
+          const { createRequire } = require('node:module');
+          const req = createRequire(process.argv[2] + '/package.json');
+          (async () => {
+            const koffi = req('koffi');
+            const libc = koffi.load('libc.so.6');
+            if (!(libc.func('int getpid(void)')() > 0)) throw new Error('koffi getpid failed');
+            console.log('koffi: normal entry + libc call OK');
+            const pty = req('node-pty');
+            const term = pty.spawn('/bin/sh', ['-c', 'exit 7'], { name: 'xterm-color', cols: 80, rows: 24, cwd: process.cwd(), env: process.env });
+            const exit = await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('node-pty timeout')), 15000); term.onExit(e => { clearTimeout(timer); resolve(e); }); });
+            if (exit.exitCode !== 7) throw new Error('node-pty exit=' + JSON.stringify(exit));
+            console.log('node-pty: normal entry + spawn exit=7 OK');
+            const sharp = req('sharp');
+            const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer();
+            if (png.length < 60) throw new Error('sharp png too small');
+            console.log('sharp: normal entry + PNG encode OK');
+            const { LocalSubprocessRuntime } = req('@deepseek-ai/dsh-subprocess-local');
+            const ctx = { reflect: { provide() {} }, effect(fn) { return fn(); }, logger: { info() {}, warn() {}, error() {}, debug() {} } };
+            const runtime = new LocalSubprocessRuntime(ctx);
+            const handle = runtime.spawn({ argv: ['/bin/echo', 'r7-subprocess-ok'], cwd: process.cwd(), stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } }, graceMs: 1000 });
+            const outcome = await handle.done;
+            const empty = await handle.waitForExit();
+            const text = handle.collected.stdout?.readFrom(0).text || '';
+            if (outcome.exitCode !== 0 || !empty || !text.includes('r7-subprocess-ok')) throw new Error('DSH subprocess smoke failed: ' + JSON.stringify({ outcome, empty, text }));
+            console.log('dsh-subprocess-local: normal entry + echo exit=0 OK');
+            console.log('RUNTIME_SMOKE_PASS');
+          })().catch(e => { console.error(e?.stack || e); process.exit(1); });
+
+          JS
+          cat > "$WORK/scripts/acceptance-harness.mjs" <<'JS'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          import { performance } from 'node:perf_hooks';
+
+          const env = process.env;
+          const BASE = env.DSH_BASE;
+          const TOKEN_URL = env.DSH_URL;
+          const OUT = env.OUT;
+          const FIXTURE_A = env.FIXTURE_A;
+          const FIXTURE_B = env.FIXTURE_B;
+          const CHROME_PORT = env.CHROME_PORT;
+          const DSH_PID = Number(env.DSH_PID || 0);
+          const CHROME_PID = Number(env.CHROME_PID || 0);
+          const results = { startedAt: new Date().toISOString(), checks: [], metrics: {}, llm: {}, status: 'RUNNING' };
+          const check = (name, ok, detail, opts = {}) => {
+            results.checks.push({ name, ok: !!ok, detail, ...opts });
+            if (!ok) process.stderr.write(`CHECK_FAIL ${name}\n`);
+          };
+          let cookie = '';
+          let enginePid = 0;
+          let cdp = null;
+
+          function sha256(text) { return crypto.createHash('sha256').update(text).digest('hex'); }
+          function rss(pid) {
+            try {
+              const text = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+              const m = text.match(/VmRSS:\s+(\d+)\s+kB/);
+              return m ? Number(m[1]) * 1024 : null;
+            } catch { return null; }
+          }
+          function median(a) { if (!a.length) return null; const s = [...a].sort((x,y)=>x-y); return s[Math.floor(s.length/2)]; }
+          function p95(a) { if (!a.length) return null; const s = [...a].sort((x,y)=>x-y); return s[Math.min(s.length-1, Math.ceil(s.length*0.95)-1)]; }
+          function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+          async function auth() {
+            const r = await fetch(TOKEN_URL, { redirect: 'manual' });
+            const sc = r.headers.get('set-cookie') || '';
+            cookie = sc.split(';')[0];
+            const root = await fetch(BASE + '/', { headers: cookie ? { cookie } : {} });
+            const unauth = await fetch(BASE + '/', { redirect: 'manual' });
+            results.auth = { tokenExchangeStatus: r.status, authenticatedRootStatus: root.status, unauthenticatedRootStatus: unauth.status, cookieObtained: !!cookie };
+            check('auth.token_exchange_303', r.status === 303 && !!cookie, `status=${r.status}`);
+            check('auth.authenticated_root_200', root.status === 200, `status=${root.status}`);
+            check('auth.unauthenticated_root_401', unauth.status === 401, `status=${unauth.status}`);
+          }
+          async function rpc(type, payload = {}, timeoutMs = 120000) {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), timeoutMs);
+            try {
+              const res = await fetch(BASE + '/api/gosoul/rpc', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+                body: JSON.stringify({ requestId: `g1-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, type, payload }),
+                signal: ctl.signal,
+              });
+              const text = await res.text();
+              let j;
+              try { j = JSON.parse(text); } catch { throw new Error(`RPC ${type} non-json HTTP ${res.status}`); }
+              if (!j.ok) throw new Error(`RPC ${type} ${j.error?.code || 'ERROR'}: ${j.error?.message || 'failed'}`);
+              return j.payload;
+            } finally { clearTimeout(timer); }
+          }
+          async function waitEngine(maxMs = 180000) {
+            const start = Date.now();
+            let last = null;
+            while (Date.now() - start < maxMs) {
+              try {
+                last = await rpc('engineStatus', {}, 10000);
+                enginePid = Number(last.pid || 0);
+                if (last.state === 'ready') return last;
+              } catch (e) { last = { error: String(e.message || e) }; }
+              await sleep(1500);
+            }
+            throw new Error('engine did not become ready: ' + JSON.stringify(last));
+          }
+          function lineIds(syncPayload) {
+            const snap = syncPayload?.snapshot;
+            return Array.isArray(snap?.line) ? snap.line.map(x => x.id).filter(Boolean) : [];
+          }
+          function snapshotSummary(syncPayload) {
+            const snap = syncPayload?.snapshot || {};
+            return {
+              currentId: snap.currentId, moveNumber: snap.moveNumber, lineLength: Array.isArray(snap.line) ? snap.line.length : 0,
+              rules: snap.info?.rules, komi: snap.info?.komi, size: snap.info?.size, evaluationCount: Array.isArray(syncPayload?.evaluations) ? syncPayload.evaluations.length : 0,
+              analysisRevision: syncPayload?.analysisRevision, seq: syncPayload?.seq,
+            };
+          }
+          async function loadSgfFile(path) {
+            const sgf = fs.readFileSync(path, 'utf8');
+            const before = await rpc('sync', {});
+            const loaded = await rpc('loadSgf', { sgf, mode: 'strict' }, 120000);
+            const synced = await rpc('sync', {});
+            return { loaded, synced, before, sha256: sha256(sgf) };
+          }
+
+          // Minimal CDP client over Node's built-in WebSocket.
+          class CDP {
+            constructor(wsUrl) { this.wsUrl = wsUrl; this.next = 1; this.pending = new Map(); }
+            async connect() {
+              this.ws = new WebSocket(this.wsUrl);
+              await new Promise((resolve, reject) => {
+                const t = setTimeout(() => reject(new Error('CDP websocket timeout')), 15000);
+                this.ws.addEventListener('open', () => { clearTimeout(t); resolve(); });
+                this.ws.addEventListener('error', (e) => { clearTimeout(t); reject(new Error('CDP websocket error')); });
+              });
+              this.ws.addEventListener('message', (ev) => {
+                let msg; try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8')); } catch { return; }
+                if (msg.id && this.pending.has(msg.id)) {
+                  const { resolve, reject, timer } = this.pending.get(msg.id);
+                  clearTimeout(timer); this.pending.delete(msg.id);
+                  if (msg.error) reject(new Error(msg.error.message || 'CDP error')); else resolve(msg.result);
+                }
+              });
+            }
+            send(method, params = {}, timeoutMs = 30000) {
+              const id = this.next++;
+              return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('CDP timeout ' + method)); }, timeoutMs);
+                this.pending.set(id, { resolve, reject, timer });
+                this.ws.send(JSON.stringify({ id, method, params }));
+              });
+            }
+            async evaluate(expression, awaitPromise = true) {
+              const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise });
+              if (r.exceptionDetails) throw new Error('page eval exception: ' + (r.exceptionDetails.text || ''));
+              return r.result?.value;
+            }
+            async screenshot(name) {
+              const r = await this.send('Page.captureScreenshot', { format: 'png' }, 30000);
+              const b = Buffer.from(r.data, 'base64');
+              fs.mkdirSync(OUT + '/chromium', { recursive: true });
+              const p = `${OUT}/chromium/${name}.png`;
+              fs.writeFileSync(p, b);
+              const hash = crypto.createHash('sha256').update(b).digest('hex');
+              results.chromium.screenshots.push({ name, file: `chromium/${name}.png`, bytes: b.length, sha256: hash });
+              return p;
+            }
+            async close() { try { this.ws.close(); } catch {} }
+          }
+          async function waitForPage(expr, maxMs = 45000) {
+            const start = Date.now();
+            while (Date.now() - start < maxMs) {
+              try { if (await cdp.evaluate(expr)) return true; } catch {}
+              await sleep(500);
+            }
+            return false;
+          }
+          async function openChromeUi() {
+            const list = await (await fetch(`http://127.0.0.1:${CHROME_PORT}/json/list`)).json();
+            const page = list.find(t => t.type === 'page');
+            if (!page?.webSocketDebuggerUrl) throw new Error('Chrome page target not found');
+            cdp = new CDP(page.webSocketDebuggerUrl);
+            await cdp.connect();
+            await cdp.send('Runtime.enable');
+            await cdp.send('Page.enable');
+            await cdp.send('Performance.enable');
+            await cdp.send('Page.navigate', { url: TOKEN_URL }, 60000);
+            const loaded = await waitForPage(`document.readyState === 'complete' && !!document.body && document.body.innerText.includes('棋魂')`, 60000);
+            check('chromium.dsh_page_loaded', loaded, `loaded=${loaded}`);
+            if (!loaded) throw new Error('DSH page did not load in Chrome');
+            const clicked = await cdp.evaluate(`(() => {
+              const el = document.querySelector('button[aria-label="棋魂"]')
+                || [...document.querySelectorAll('button,[role="button"],a')].find(e => (e.getAttribute('aria-label') || '').trim() === '棋魂' || (e.textContent || '').trim() === '棋魂');
+              if (!el) return 'not-found';
+              el.click();
+              return 'clicked:' + el.tagName + ':' + (el.getAttribute('aria-label') || el.textContent.trim());
+            })()`);
+            results.chromium.openClick = clicked;
+            const panel = await waitForPage(`!!document.querySelector('.gosoul-main') || /GoSoul/.test(document.body.innerText)`, 30000);
+            check('chromium.gosoul_panel_open', panel, `panel=${panel}; click=${clicked}`);
+            if (!panel) throw new Error('GoSoul panel did not open in Chrome');
+            await cdp.screenshot('ui-empty');
+            const text = await cdp.evaluate(`document.body.innerText.slice(0, 1200)`);
+            results.chromium.uiTextSample = String(text || '').slice(0, 1200);
+          }
+          async function uiSnapshot(label) {
+            const text = await cdp.evaluate(`document.body.innerText.slice(0, 800)`);
+            const slider = await cdp.evaluate(`(() => { const e = document.querySelector('input[type="range"]'); return e ? { value: e.value, max: e.max, min: e.min } : null; })()`);
+            results.chromium.uiStates = results.chromium.uiStates || [];
+            results.chromium.uiStates.push({ label, text: String(text || '').slice(0, 800), slider });
+            return { text, slider };
+          }
+          async function setSlider(value) {
+            return cdp.evaluate(`(() => {
+              const e = document.querySelector('input[type="range"]');
+              if (!e) return 'no-range';
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+              setter.call(e, String(${Number(value)}));
+              e.dispatchEvent(new Event('input', { bubbles: true }));
+              e.dispatchEvent(new Event('change', { bubbles: true }));
+              return e.value;
+            })()`);
+          }
+          async function autoToggle() {
+            return cdp.evaluate(`(() => {
+              const label = [...document.querySelectorAll('label')].find(l => (l.textContent || '').includes('自动分析'));
+              const cb = label?.querySelector('input[type="checkbox"]') || [...document.querySelectorAll('input[type="checkbox"]')].find(x => (x.parentElement?.textContent || '').includes('自动分析'));
+              if (!cb) return 'checkbox-not-found';
+              cb.click();
+              return 'clicked:' + String(cb.checked);
+            })()`);
+          }
+
+
+          async function rpcRaw(type, payload = {}, requestId, timeoutMs = 120000) {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), timeoutMs);
+            try {
+              const res = await fetch(BASE + '/api/gosoul/rpc', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+                body: JSON.stringify({ requestId, type, payload }),
+                signal: ctl.signal,
+              });
+              const text = await res.text();
+              let j; try { j = JSON.parse(text); } catch { return { ok: false, error: { code: 'NON_JSON', message: 'HTTP ' + res.status } }; }
+              return j;
+            } finally { clearTimeout(timer); }
+          }
+          function rssTree(roots) {
+            const rows = [];
+            const byPid = new Map();
+            let pids = [];
+            try { pids = fs.readdirSync('/proc').filter(x => /^\d+$/.test(x)); } catch { return { rows, totalRss: null, totalPss: null }; }
+            const ppid = new Map();
+            for (const pid of pids) {
+              try {
+                let stat = fs.readFileSync('/proc/'+pid+'/stat','utf8');
+                let rp = stat.lastIndexOf(')');
+                let rest = stat.slice(rp+2).split(' ');
+                ppid.set(Number(pid), Number(rest[1]));
+              } catch {}
+            }
+            const children = new Map();
+            for (const [pid, parent] of ppid) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(pid); }
+            const seen = new Set();
+            const visit = (pid) => {
+              if (seen.has(pid)) return; seen.add(pid);
+              let status='', smaps='';
+              try { status=fs.readFileSync('/proc/'+pid+'/status','utf8'); } catch {}
+              try { smaps=fs.readFileSync('/proc/'+pid+'/smaps_rollup','utf8'); } catch {}
+              const rssM=status.match(/VmRSS:\s+(\d+)\s+kB/); const pssM=smaps.match(/Pss:\s+(\d+)\s+kB/);
+              let cmd=''; try { cmd=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').replace(/\0/g,' ').slice(0,240); } catch {}
+              rows.push({ pid, ppid: ppid.get(pid) ?? null, rssBytes: rssM ? Number(rssM[1])*1024 : null, pssBytes: pssM ? Number(pssM[1])*1024 : null, cmd });
+              for (const c of (children.get(pid)||[])) visit(c);
+            };
+            for (const r of roots) if (Number(r)>0) visit(Number(r));
+            const totalRss = rows.reduce((a,r)=>a+(r.rssBytes||0),0);
+            const pssValues = rows.map(r=>r.pssBytes).filter(v=>v!==null);
+            const totalPss = pssValues.length ? pssValues.reduce((a,v)=>a+v,0) : null;
+            return { rows, totalRss, totalPss };
+          }
+          function sampleTree(label) {
+            const tree = rssTree([process.pid, DSH_PID, CHROME_PID, enginePid]);
+            const row = { label, at: new Date().toISOString(), roots: { harness: process.pid, dsh: DSH_PID, chrome: CHROME_PID, katago: enginePid }, ...tree, harnessMemory: process.memoryUsage() };
+            results.memoryStages = results.memoryStages || [];
+            results.memoryStages.push(row);
+            return row;
+          }
+          async function waitQueue(pred, maxMs = 15000) {
+            const start = Date.now();
+            let last = null;
+            while (Date.now() - start < maxMs) {
+              try { last = await rpc('engineStatus', {}, 10000); if (pred(last)) return last; } catch (e) { last = { error: String(e.message||e) }; }
+              await sleep(100);
+            }
+            return null;
+          }
+          async function clickText(text, selector = 'button,[role="button"],a') {
+            return cdp.evaluate(`(() => { const els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => (e.textContent||'').trim() === ${JSON.stringify(text)} || (e.getAttribute('aria-label')||'').trim() === ${JSON.stringify(text)}); if(!els.length) return 'not-found'; els[0].click(); return 'clicked'; })()`);
+          }
+          async function waitForEvent(type, predicate, sinceSeq, timeoutMs = 20000) {
+            const start = Date.now();
+            let since = Number(sinceSeq) || 0;
+            while (Date.now() - start < timeoutMs) {
+              const ctl = new AbortController();
+              const timer = setTimeout(() => ctl.abort(), Math.min(5000, Math.max(1000, timeoutMs - (Date.now() - start))));
+              try {
+                const r = await fetch(BASE + '/api/gosoul/rpc?since=' + since, { headers: cookie ? { cookie } : {}, signal: ctl.signal });
+                const j = await r.json();
+                for (const ev of (j.events || [])) {
+                  if (Number(ev.seq) > since) since = Number(ev.seq);
+                  if (ev.type === type && (!predicate || predicate(ev.payload))) return ev;
+                }
+              } catch (e) { if (e?.name !== 'AbortError') { /* retry */ } }
+              finally { clearTimeout(timer); }
+              await sleep(100);
+            }
+            return null;
+          }
+          async function clickAnalysisCancel() {
+            return cdp.evaluate(`(() => {
+              const containers = [...document.querySelectorAll('div')].filter(d => (d.textContent||'').includes('分析当前') && (d.textContent||'').includes('自动分析') && [...d.querySelectorAll('button')].some(b => (b.textContent||'').trim() === '取消'));
+              containers.sort((a,b) => (a.textContent||'').length - (b.textContent||'').length);
+              const c = containers[0];
+              if (!c) return 'analysis-cancel-container-not-found';
+              const b = [...c.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '取消');
+              if (!b) return 'analysis-cancel-button-not-found';
+              if (b.disabled) return 'analysis-cancel-button-disabled';
+              b.click();
+              return 'clicked';
+            })()`);
+          }
+          async function ensureReviewPage() {
+            let clicked = 'not-clicked';
+            try { clicked = await clickText('复盘'); } catch {}
+            const ok = await waitForPage(`(() => { const r=document.querySelector('input[type="range"]'); const lbl=[...document.querySelectorAll('label')].some(l => (l.textContent||'').includes('自动分析')); return !!r && lbl; })()`, 12000);
+            return { clicked, ok };
+          }
+          async function uiLibraryOpen(name, expectedMax = 170) {
+            const clicked = await clickText('棋谱库');
+            await sleep(300);
+            const refreshed = await clickText('刷新');
+            const listed = await waitForPage(`document.body.innerText.includes(${JSON.stringify(name)})`, 15000);
+            const opened = await cdp.evaluate(`(() => {
+              const titleLeaves = [...document.querySelectorAll('div')].filter(d => d.children.length === 0 && (d.textContent || '').trim() === ${JSON.stringify(name)});
+              for (const title of titleLeaves) {
+                let card = title;
+                for (let i = 0; i < 5 && card; i++, card = card.parentElement) {
+                  const buttons = [...card.querySelectorAll('button')].filter(b => (b.textContent || '').trim() === '打开');
+                  if (buttons.length) {
+                    if (buttons.length !== 1) continue;
+                    if ((card.textContent || '').split(${JSON.stringify(name)}).length - 1 !== 1) continue;
+                    if (buttons[0].disabled) return 'open-disabled';
+                    buttons[0].click();
+                    return 'clicked-open';
+                  }
+                }
+              }
+              return 'card-not-found';
+            })()`);
+            const ok = await waitForPage(`(() => { const e=document.querySelector('input[type="range"]'); if(!e) return false; return Number(e.max)===${expectedMax} && Number(e.value)===0 && document.body.innerText.includes('第0/${expectedMax}手'); })()`, 20000);
+            return { clicked, refreshed, listed, opened, ok };
+          }
+          async function treeMemory(label) { return sampleTree(label); }
+
+          await (async function main() {
+            const MODE = env.MODE || 'cand';
+            results.mode = MODE;
+            try {
+              await auth();
+              if (MODE === 'cand') {
+                const body = JSON.stringify({ requestId: 'g24-auth', type: 'snapshot', payload: {} });
+                const no = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body });
+                const yes = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE, ...(cookie ? { cookie } : {}) }, body });
+                results.pluginAuth = { unauth: no.status, auth: yes.status };
+                check('plugin.auth.unauth_rejected', [401, 403].includes(no.status), `status=${no.status}`);
+                check('plugin.auth.auth_ok', yes.status === 200, `status=${yes.status}`);
+              }
+              const engine = await waitEngine();
+              enginePid = Number(engine.pid || 0);
+              results.engine = { state: engine.state, pid: enginePid, model: engine.model, version: engine.version, autoAnalyze: engine.autoAnalyze };
+              check('engine.ready', engine.state === 'ready' && !!enginePid, JSON.stringify(results.engine));
+              const a = await loadSgfFile(FIXTURE_A);
+              const ids = lineIds(a.synced);
+              check('fixture.line', ids.length >= 20, `line=${ids.length}`);
+
+              // Same-shape raw call helper.
+              async function rawCall(type, payload = {}, requestId = null) {
+                const q = { requestId: requestId || `g24-${MODE}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, type, payload };
+                const body = JSON.stringify(q);
+                const t0 = performance.now();
+                const r = await fetch(BASE + '/api/gosoul/rpc', { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body });
+                const text = await r.text();
+                const ms = performance.now() - t0;
+                let j = null; try { j = JSON.parse(text); } catch {}
+                if (!r.ok || !j || j.ok === false) throw new Error(`RPC ${type} HTTP ${r.status} ${j?.error?.code || ''}`);
+                return { j, text, ms, reqBytes: Buffer.byteLength(body), resBytes: Buffer.byteLength(text) };
+              }
+              const quantile = (arr, q) => { if (!arr.length) return null; const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(s.length * q) - 1)]; };
+              const summarize = (rows) => ({ n: rows.length, p50: quantile(rows, .5), p95: quantile(rows, .95), p99: quantile(rows, .99), min: Math.min(...rows), max: Math.max(...rows) });
+              const perf = { mode: MODE, fixtures: { a: ids.length }, samples: {}, summary: {}, memory: [], stages: {} };
+
+              await rpc('setAutoAnalyze', { enabled: false }, 30000);
+              await sleep(500);
+
+              // RPC sync, same target/warm state.
+              for (let i = 0; i < 5; i++) await rawCall('sync', {});
+              const syncRows = [];
+              for (let i = 0; i < 20; i++) { const r = await rawCall('sync', {}); syncRows.push({ ms: r.ms, reqBytes: r.reqBytes, resBytes: r.resBytes }); }
+              perf.samples.sync = syncRows;
+              perf.summary.sync = { latencyMs: summarize(syncRows.map(x => x.ms)), reqBytes: summarize(syncRows.map(x => x.reqBytes)), resBytes: summarize(syncRows.map(x => x.resBytes)), totalResBytes: syncRows.reduce((a, x) => a + x.resBytes, 0) };
+
+              // Navigation (ordinary RPC; same for baseline and candidate).
+              const navTargets = ids.slice(1, 31);
+              for (let i = 0; i < 5; i++) await rawCall('navigate', { nodeId: navTargets[i % navTargets.length] });
+              const navRows = [];
+              for (let i = 0; i < 20; i++) {
+                const r = await rawCall('navigate', { nodeId: navTargets[i % navTargets.length] });
+                navRows.push({ ms: r.ms, reqBytes: r.reqBytes, resBytes: r.resBytes, nodeId: navTargets[i % navTargets.length] });
+                await sleep(20);
+              }
+              perf.samples.navigate = navRows;
+              perf.summary.navigate = { latencyMs: summarize(navRows.map(x => x.ms)), reqBytes: summarize(navRows.map(x => x.reqBytes)), resBytes: summarize(navRows.map(x => x.resBytes)), totalResBytes: navRows.reduce((a, x) => a + x.resBytes, 0) };
+
+              // Event GET bytes (separate from request/response).
+              try {
+                const t0 = performance.now();
+                const r = await fetch(BASE + '/api/gosoul/rpc?since=0', { headers: cookie ? { cookie } : {} });
+                const text = await r.text();
+                const ms = performance.now() - t0;
+                let j = null; try { j = JSON.parse(text); } catch {}
+                perf.events = { status: r.status, latencyMs: ms, bytes: Buffer.byteLength(text), count: Array.isArray(j?.events) ? j.events.length : null };
+              } catch (e) { perf.events = { error: String(e.message || e) }; }
+
+              // Real engine analysis, same nodes/visits.
+              const node0 = await rpc('sync', {});
+              const rootId = node0.snapshot.currentId;
+              const tA = performance.now(); const rootEval = await rpc('analyze', { nodeId: rootId, maxVisits: 200 }, 120000); const rootMs = performance.now() - tA;
+              await rpc('navigate', { nodeId: ids[1] }, 30000);
+              const tB = performance.now(); const move1Eval = await rpc('analyze', { nodeId: ids[1], maxVisits: 200 }, 120000); const move1Ms = performance.now() - tB;
+              perf.engine = { root: { ms: rootMs, visits: rootEval?.evaluation?.visits || null, toPlay: rootEval?.evaluation?.toPlay || null }, move1: { ms: move1Ms, visits: move1Eval?.evaluation?.visits || null, toPlay: move1Eval?.evaluation?.toPlay || null } };
+              check('engine.root_visits', Number(rootEval?.evaluation?.visits) > 0, `visits=${rootEval?.evaluation?.visits}`);
+              check('engine.move1_visits', Number(move1Eval?.evaluation?.visits) > 0, `visits=${move1Eval?.evaluation?.visits}`);
+
+              // Memory stages: idle (before load), loaded, analyzed, after concurrent.
+              const memSample = (label) => { const t = rssTree([DSH_PID, enginePid]); const row = { label, at: new Date().toISOString(), roots: { dsh: DSH_PID, katago: enginePid }, totalRss: t.totalRss, totalPss: t.totalPss, rows: t.rows }; perf.memory.push(row); return row; };
+              // Re-sample idle after engine ready; loaded now (fixture loaded).
+              memSample('idle_after_engine');
+              memSample('loaded');
+              memSample('analyzed');
+              const concNodes = ids.slice(10, 14);
+              const tC = performance.now();
+              const conc = await Promise.all(concNodes.map(nodeId => rawCall('analyze', { nodeId, maxVisits: 100 }).then(r => ({ ok: true, nodeId, ms: r.ms, visits: r.j?.payload?.evaluation?.visits || null })).catch(e => ({ ok: false, nodeId, error: String(e.message || e) }))));
+              perf.concurrency = { ms: performance.now() - tC, results: conc };
+              memSample('after_concurrent');
+              check('concurrency.four_completed', conc.every(x => x.ok), JSON.stringify(conc.map(x => ({ ok: x.ok, visits: x.visits, error: x.error || null }))));
+
+              if (MODE === 'cand') {
+                const ca = await rpcRaw('cancelAll', {}, 'g24-cancel-all', 10000);
+                results.cancelAll = { ok: ca.ok, error: ca.error || null };
+                check('p2.cancelAll_dispatch', !(ca.ok === false && ca.error && /未知 RPC type|cancelAll/i.test(String(ca.error.message || ''))), ca.error ? 'PRODUCT_DEFECT: ' + (ca.error.message || ca.error.code) : 'cancelAll dispatched', { productDefect: !!(ca.ok === false) });
+                try {
+                  await openChromeUi();
+                  await sleep(800);
+                  const click = await cdp.evaluate(`(() => { const labels=[...document.querySelectorAll('label')]; const l=labels.find(x => (x.textContent||'').includes('自动')); const i=l?.querySelector('input[type="checkbox"]') || document.querySelector('input[data-act="auto-toggle"]') || labels[0]?.querySelector('input[type="checkbox"]'); if(!i) return 'checkbox-not-found'; i.click(); return 'clicked:'+String(i.checked); })()`);
+                  await sleep(600);
+                  const st = await rpc('engineStatus', {});
+                  results.autoAnalyze = { click, hostAuto: st.autoAnalyze };
+                  check('p2.auto_ui_host', String(click).startsWith('clicked:') && st.autoAnalyze === false, `autoAnalyze=${st.autoAnalyze}; click=${click}`, { productDefect: st.autoAnalyze !== false });
+                } catch (e) { results.autoAnalyze = { error: String(e.message || e) }; check('p2.auto_ui_host', false, 'NOT_TRIGGERED: ' + String(e.message || e), { classification: 'NOT_TRIGGERED' }); }
+              }
+              results.metrics = { perf };
+              results.perfFile = `${MODE}-perf-results.json`;
+              fs.writeFileSync(`${OUT}/${MODE}-perf-results.json`, JSON.stringify({ mode: MODE, startedAt: results.startedAt, ids, actions: results.actions || null, perf }, null, 2));
+              results.status = 'PERF_COMPLETE';
+              results.finishedAt = new Date().toISOString();
+              fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2));
+              fs.writeFileSync(`${OUT}/acceptance-summary.txt`, results.checks.map(c => [c.ok ? 'PASS' : 'FAIL', c.name, c.productDefect ? 'PRODUCT_DEFECT' : (c.classification || (c.ok ? 'PASS' : 'FAIL'))].join('\t')).join('\n') + `\nSTATUS=PERF_COMPLETE\n`);
+              console.log('PERF_COMPLETE', MODE);
+            } catch (e) {
+              results.status = 'PERF_FAIL';
+              results.error = String(e?.stack || e).slice(0, 4000);
+              try { fs.writeFileSync(`${OUT}/acceptance-results.json`, JSON.stringify(results, null, 2)); fs.writeFileSync(`${OUT}/acceptance-summary.txt`, `STATUS=PERF_FAIL\n`); } catch {}
+              console.error('PERF_FAIL', String(e?.name || 'Error'));
+              process.exit(1);
+            } finally { if (cdp) await cdp.close(); }
+          })();
+
+          JS
+          cat > "$WORK/scripts/deterministic-tests.mjs" <<'JS'
+          import fs from 'node:fs';
+          import { performance } from 'node:perf_hooks';
+          import { Game } from '@gosoul/core';
+          import { RemoteGame, shouldAcceptEvaluation } from '@gosoul/board-ui';
+          import { LiveAnalysisController } from '@gosoul/suite';
+
+          const A = fs.readFileSync(process.env.FIXTURE_A, 'utf8');
+          const B = fs.readFileSync(process.env.FIXTURE_B, 'utf8');
+          const out = { startedAt: new Date().toISOString(), cases: [], raw: {}, meta: { kind: 'deterministic-test-double', realKataGo: false } };
+          const results = [];
+          function check(name, ok, detail, opts = {}) {
+            const row = { name, ok: !!ok, detail, ...opts };
+            out.cases.push(row);
+            results.push(row);
+            console.log((row.ok ? 'PASS' : 'FAIL') + '\t' + name + '\t' + (row.productDefect ? 'PRODUCT_DEFECT' : 'RECORDED'));
+            return row;
+          }
+          const tick = () => new Promise(r => setImmediate(r));
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const snapA = Game.fromSgf(A).getSnapshot();
+          const snapB = Game.fromSgf(B).getSnapshot();
+          const ga2 = Game.fromSgf(A); ga2.goToMove(5); const snapA2 = ga2.getSnapshot();
+          const stampA = { bootId: 'boot-test', docEpoch: 1, rev: 1 };
+          const stampB = { bootId: 'boot-test', docEpoch: 2, rev: 2 };
+
+          function fakeRpc(initialSnapshot, initialStamp, options = {}) {
+            const listeners = new Set();
+            const calls = [];
+            let releaseNav;
+            const navPromise = new Promise(resolve => { releaseNav = resolve; });
+            const rpc = {
+              subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+              async call(type, payload) {
+                calls.push({ type, payload, at: performance.now() });
+                if (type === 'sync') return { snapshot: initialSnapshot, analysisRevision: 1, stamp: initialStamp };
+                if (type === 'navigate') {
+                  if (options.delayedNavigate) return navPromise;
+                  return { snapshot: initialSnapshot, analysisRevision: 1, stamp: initialStamp };
+                }
+                return { ok: true };
+              },
+              emit(event) { for (const fn of [...listeners]) fn({ seq: 1, analysisRevision: event.analysisRevision ?? 1, ...event }); },
+              releaseNav(value) { releaseNav(value); },
+              calls,
+            };
+            return rpc;
+          }
+
+          // T0 identity guard.
+          const current = { gameEpoch: 2, nodeId: 'nB', analysisRevision: 7 };
+          check('t0.accept.old_epoch', shouldAcceptEvaluation({ gameEpoch: 1, nodeId: 'nB', analysisRevision: 7 }, current) === false, 'old docEpoch rejected');
+          check('t0.accept.old_node', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nA', analysisRevision: 7 }, current) === false, 'old node rejected');
+          check('t0.accept.old_revision', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 6 }, current) === false, 'old revision rejected');
+          check('t0.accept.new_revision', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 8 }, current) === true, 'newer revision accepted');
+          check('t0.accept.same', shouldAcceptEvaluation({ gameEpoch: 2, nodeId: 'nB', analysisRevision: 7 }, current) === true, 'same generation accepted');
+
+          // T0 RemoteGame snapshot event stale epoch.
+          {
+            const rpc = fakeRpc(snapA, stampA);
+            const game = await RemoteGame.connect(rpc);
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const afterB = game.current.id;
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapA2, analysisRevision: 1, stamp: stampA }, analysisRevision: 1 });
+            await tick();
+            const afterOld = game.current.id;
+            check('t0.remote.old_snapshot_event', afterB === snapB.currentId && afterOld === snapB.currentId, `afterB=${afterB}; afterOld=${afterOld}`);
+            out.raw.remoteOldSnapshot = { bEventAt: performance.now(), afterB, afterOld };
+          }
+
+          // T1/T3 delayed old navigate response crossing a docEpoch switch (the slider delayed-task path uses RemoteGame.navigateTo).
+          {
+            const rpc = fakeRpc(snapA, stampA, { delayedNavigate: true });
+            const game = await RemoteGame.connect(rpc);
+            const t0 = performance.now();
+            const p = game.navigateTo(snapA.currentId);
+            await tick();
+            const tNavRequested = performance.now();
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const tBEvent = performance.now();
+            const afterB = game.current.id;
+            rpc.releaseNav({ snapshot: snapA2, analysisRevision: 1, stamp: stampA });
+            await p;
+            const tOldResponse = performance.now();
+            const afterOldResponse = game.current.id;
+            const ok = afterB === snapB.currentId && afterOldResponse === snapB.currentId;
+            const row = check('t1.old_navigate_response_cross_game', ok, `afterB=${afterB}; afterOldResponse=${afterOldResponse}; oldResponseReleasedAfterB=${tOldResponse > tBEvent}`, { productDefect: !ok });
+            out.raw.oldNavigate = { t0, tNavRequested, tBEvent, tOldResponse, afterB, afterOldResponse, oldResponseReleasedAfterB: tOldResponse > tBEvent };
+            if (!ok) row.defect = 'RemoteGame.navigateTo does not apply RemoteGame.accepts stamp gate';
+          }
+
+          // T1 old snapshot event released after B (load/open response out of order).
+          {
+            const rpc = fakeRpc(snapA, stampA);
+            const game = await RemoteGame.connect(rpc);
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapB, analysisRevision: 2, stamp: stampB }, analysisRevision: 2 });
+            await tick();
+            const tNew = performance.now();
+            rpc.emit({ type: 'snapshot', payload: { snapshot: snapA2, analysisRevision: 1, stamp: stampA }, analysisRevision: 1 });
+            await tick();
+            const tOld = performance.now();
+            check('t1.load_snapshot_out_of_order', game.current.id === snapB.currentId, `newAt=${tNew}; oldAt=${tOld}; final=${game.current.id}`);
+            out.raw.loadSnapshot = { tNew, tOld, final: game.current.id };
+          }
+
+          // T1 old analysis result after game switch: LiveAnalysisController must not write old cache.
+          {
+            const ga = Game.fromSgf(A);
+            const gb = Game.fromSgf(B);
+            const nodeId = ga.getSnapshot().line[5]?.id || ga.getSnapshot().currentId;
+            let resolveResult;
+            let aborted = false;
+            const engine = {
+              analyze(_spec, opts) {
+                opts.signal?.addEventListener('abort', () => { aborted = true; });
+                return new Promise(resolve => { resolveResult = resolve; });
+              },
+            };
+            const live = new LiveAnalysisController(ga, engine, { maxVisits: 4000, debounceMs: 0, partialEverySec: 0, includeOwnership: false, topN: 1 });
+            live.requestAnalysis({ nodeId, reason: 'manual', mode: 'review' });
+            await sleep(20);
+            const tRequest = performance.now();
+            const oldRevision = ga.analysisRevision;
+            ga.loadSgf(B, { mode: 'strict' });
+            const tSwitch = performance.now();
+            const afterSwitch = ga.getCurrentNodeId ? ga.getCurrentNodeId() : ga.getSnapshot().currentId;
+            resolveResult({ visits: 1, isFinal: true, winrate: 0.5 });
+            await sleep(20);
+            const cached = ga.evalCache.has(nodeId);
+            check('t1.old_analysis_not_cached', aborted && !cached, `aborted=${aborted}; cached=${cached}; oldRevision=${oldRevision}; afterSwitch=${afterSwitch}`);
+            out.raw.oldAnalysis = { tRequest, tSwitch, aborted, cached, afterSwitch };
+          }
+
+          // T1 stale evaluation event via UI identity guard.
+          {
+            const same = shouldAcceptEvaluation({ gameEpoch: 1, nodeId: 'nA', analysisRevision: 1 }, { gameEpoch: 2, nodeId: 'nB', analysisRevision: 2 });
+            check('t1.old_evaluation_event', same === false, 'evaluation with old docEpoch/node is rejected');
+          }
+
+          // T1 old result cache guard if same node id and revision (source-level docEpoch gap): synthetic.
+          {
+            const g = Game.fromSgf(A);
+            const n = g.getSnapshot().currentId;
+            const ev = { visits: 1, isFinal: true };
+            const before = g.analysisRevision;
+            const after = g.evalCache.setIf(n, ev, () => g.analysisRevision === before && g.getNode(n) !== undefined);
+            check('t1.host_cache_revision_guard', after === true, `cache guard only revision/node (docEpoch not part of this synthetic guard); before=${before}`);
+            out.raw.hostCacheGuard = { note: 'docEpoch is not part of EvalCache.setIf callback; host cache guard needs dedicated host-level test', before, stored: after };
+          }
+
+          out.finishedAt = new Date().toISOString();
+          out.blockingFailures = out.cases.filter(c => !c.ok && !c.productDefect);
+          out.productDefects = out.cases.filter(c => !c.ok && c.productDefect);
+          out.status = out.blockingFailures.length ? 'FAIL' : (out.productDefects.length ? 'PRODUCT_DEFECT' : 'PASS');
+          fs.writeFileSync(process.env.OUT_DET + '/deterministic-results.json', JSON.stringify(out, null, 2));
+          fs.writeFileSync(process.env.OUT_DET + '/deterministic-timings.json', JSON.stringify(out.raw, null, 2));
+          if (out.blockingFailures.length) process.exit(1);
+
+          JS
+          cat > "$WORK/scripts/drive-download.mjs" <<'JS'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+
+          const fileId = process.env.GDRIVE_FILE_ID;
+          const dest = process.env.DRIVE_DEST;
+          const secret = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
+          if (!fileId || !dest || !secret) {
+            console.error('DRIVE_AUTH_BLOCKED missing required environment');
+            process.exit(2);
+          }
+          function b64url(input) {
+            return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+          }
+          try {
+            const creds = JSON.parse(secret);
+            if (!creds.client_email || !creds.private_key) throw new Error('service account JSON missing client_email/private_key');
+            const now = Math.floor(Date.now() / 1000);
+            const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+            const claim = b64url(JSON.stringify({
+              iss: creds.client_email,
+              scope: 'https://www.googleapis.com/auth/drive.readonly',
+              aud: 'https://oauth2.googleapis.com/token',
+              iat: now,
+              exp: now + 3600,
+            }));
+            const signingInput = `${header}.${claim}`;
+            const signer = crypto.createSign('RSA-SHA256');
+            signer.update(signingInput);
+            signer.end();
+            const signature = signer.sign(creds.private_key).toString('base64url');
+            const assertion = `${signingInput}.${signature}`;
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+            });
+            if (!tokenRes.ok) {
+              let code = 'token_request_failed';
+              try { const j = await tokenRes.json(); code = j.error || code; } catch {}
+              console.error(`DRIVE_AUTH_ERROR status=${tokenRes.status} code=${String(code).slice(0,80)}`);
+              process.exit(1);
+            }
+            const tokenBody = await tokenRes.json();
+            const token = tokenBody.access_token;
+            if (!token) { console.error('DRIVE_AUTH_ERROR no_access_token'); process.exit(1); }
+            const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+            const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+            if (!res.ok) {
+              let code = 'download_failed';
+              try { const j = await res.json(); code = j.error?.status || j.error?.message || code; } catch {}
+              console.error(`DRIVE_DOWNLOAD_ERROR status=${res.status} code=${String(code).replace(/[^A-Za-z0-9_. -]/g,'').slice(0,80)}`);
+              process.exit(1);
+            }
+            const bytes = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(dest, bytes, { mode: 0o600 });
+            console.log(`DRIVE_DOWNLOAD_OK bytes=${bytes.length}`);
+          } catch (e) {
+            console.error(`DRIVE_ERROR ${String(e?.message || e).replace(/[A-Za-z0-9_+\/=-]{80,}/g,'[redacted]').slice(0,160)}`);
+            process.exit(1);
+          }
+
+          JS
+          cat > "$WORK/scripts/offline.sh" <<'SH'
+          set -Eeuo pipefail
+          HOME_DIR=$1; R=$2; RES=$3; OUT=$4; WORK=$5; SCRIPTS=$6; PACKS_CAND=$7; PACKS_BASE=$8
+          export OUT
+          export HOME="$HOME_DIR"
+          export DSH_HOME="$HOME/.dsh"
+          export XDG_CONFIG_HOME="$HOME/config"
+          export XDG_CACHE_HOME="$HOME/cache"
+          ROOT_OUT=$OUT
+          mkdir -p "$HOME" "$DSH_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$OUT" /tmp/r7-g1-katago-logs
+          export PATH="$R/node/bin:$R/app/node_modules/.bin:$HOME/.local/bin:/usr/bin:/bin"
+          export npm_config_registry=https://registry.npmjs.org/
+          export npm_config_cache="$R/npm-cache"
+          export npm_config_userconfig="$HOME/user.npmrc"
+          export npm_config_globalconfig="$HOME/global.npmrc"
+          : > "$npm_config_userconfig"; : > "$npm_config_globalconfig"
+          export npm_config_audit=false npm_config_fund=false npm_config_offline=true
+          test -z "$(ip route show default || true)"
+          echo "NETWORK_NAMESPACE_NO_DEFAULT_ROUTE" | tee "$OUT/network-isolation.log"
+          echo "loopback_only=true" >> "$OUT/network-isolation.log"
+          cd "$R/app"
+          node --version | tee "$OUT/f6-node-version.txt"
+          npm --version | tee "$OUT/f6-npm-version.txt"
+          test "$(node --version)" = "v24.22.3"
+          test "$(npm --version)" = "11.19.1"
+          test "$(pnpm --version)" = "12.29.0"
+          test "$(dsh --version)" = "0.2.2-rc.5"
+          PORT=39782
+          CHROME=/usr/bin/google-chrome
+          test -x "$CHROME"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          mkdir -p /tmp/r7-g1-appimage
+          redact() { sed -i -E 's/(token=)[^[:space:]]+/\1<redacted>/g' "$1" 2>/dev/null || true; }
+          run_side() {
+            side=$1; packs=$2; mode=$3
+            OUTSIDE="$OUT/$side"; mkdir -p "$OUTSIDE"
+            profile="gosoul-$side"
+            PACK_HOST=$(ls "$packs"/dsh-gosoul-*.tgz | head -1)
+            PACK_UI=$(ls "$packs"/dsh-gosoul-ui-*.tgz | head -1)
+            test -f "$PACK_HOST"; test -f "$PACK_UI"
+            dsh --profile "$profile" --from-default-profile web --dump-config > "$OUTSIDE/profile-init.log" 2>&1
+            dsh plugin --profile "$profile" add --offline "$PACK_HOST" > "$OUTSIDE/plugin-add-host.log" 2>&1
+            dsh plugin --profile "$profile" add --offline "$PACK_UI" > "$OUTSIDE/plugin-add-ui.log" 2>&1
+            cat > "$DSH_HOME/profiles/$profile/cordis.patch.yml" <<YAML
+          - id: gosoul-suite
+            config:
+              katago:
+                executable: $RES/engine/katago
+                modelPath: $RES/model/g170-b6c96.bin.gz
+                configPath: $RES/config/analysis.test.cfg
+                reportAs: BLACK
+                defaultMaxVisits: 200
+                env:
+                  NODE_OPTIONS: ''
+              coach: {}
+              live:
+                maxVisits: 200
+                debounceMs: 120
+              autoAnalyze: true
+              komi: 7.5
+              initialSgf: ''
+          YAML
+            dsh --profile "$profile" --dump-config > "$OUTSIDE/profile-config.log" 2>&1
+            grep -q 'gosoul-suite' "$OUTSIDE/profile-config.log"
+            DSHLOG="$OUTSIDE/dsh-instance.log"
+            dsh --profile "$profile" --no-open --host 127.0.0.1 --port "$PORT" > "$DSHLOG" 2>&1 &
+            dsh_pid=$!
+            http=000
+            for i in $(seq 1 180); do
+              if ! kill -0 "$dsh_pid" 2>/dev/null; then redact "$DSHLOG"; echo DSH_EXITED >> "$DSHLOG"; cat "$DSHLOG"; return 1; fi
+              http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true)
+              [ "$http" = "401" ] && break
+              sleep 1
+            done
+            echo "HTTP_UNAUTHENTICATED=$http" >> "$DSHLOG"
+            if [ "$http" != "401" ]; then redact "$DSHLOG"; cat "$DSHLOG"; return 1; fi
+            DSH_URL=$(grep -oE 'http://127\.0\.0\.1:[0-9]+/\?token=[^[:space:]]+' "$DSHLOG" | head -1 || true)
+            test -n "$DSH_URL"
+            CHLOG="$OUTSIDE/chrome.log"
+            setsid "$CHROME" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --remote-debugging-port=9222 --user-data-dir="$WORK/chrome-$side" --no-first-run --no-default-browser-check --window-size=1440,1000 about:blank > "$CHLOG" 2>&1 &
+            chrome_pid=$!
+            for i in $(seq 1 60); do
+              if curl -sS --max-time 2 http://127.0.0.1:9222/json/version > "$OUTSIDE/chrome-debug-version.json" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            test -s "$OUTSIDE/chrome-debug-version.json"
+            export DSH_BASE="http://127.0.0.1:$PORT" DSH_URL DSH_PID="$dsh_pid" CHROME_PORT=9222 CHROME_PID="$chrome_pid"
+            export FIXTURE_A="$RES/fixtures/game-a-155moves.sgf" FIXTURE_B="$RES/fixtures/game-b-170moves.sgf" RESOURCE_ROOT="$RES"
+            export MODE="$mode" OUT="$OUTSIDE"
+            set +e
+            node "$SCRIPTS/acceptance-harness.mjs" > "$OUTSIDE/harness.log" 2>&1
+            harness_rc=$?
+            set -e
+            echo "harness_exit=$harness_rc" > "$OUTSIDE/harness-exit.txt"
+            KATAGO_PID=''
+            if [ -f "$OUTSIDE/acceptance-results.json" ]; then
+              KATAGO_PID=$(node -e "try{const j=require('$OUTSIDE/acceptance-results.json');process.stdout.write(String(j.engine&&j.engine.pid||''))}catch{}" 2>/dev/null || true)
+            fi
+            forced=0
+            for pid in "$chrome_pid" "$dsh_pid" "$KATAGO_PID"; do
+              [ -z "$pid" ] && continue
+              if kill -0 "$pid" 2>/dev/null; then
+                kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+                for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+                if kill -0 "$pid" 2>/dev/null; then forced=1; kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true; fi
+              fi
+            done
+            redact "$DSHLOG"; redact "$CHLOG"
+            RESIDUAL=$(ps -eo pid,args | grep -E "katago|chrome-$side|remote-debugging-port=9222|gosoul-$side" | grep -v grep | grep -v "g24.sh" || true)
+            PORT_DSH=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null || true)
+            PORT_CHROME=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:9222/json/version" 2>/dev/null || true)
+            {
+              echo "STOP_METHOD=TERM"; echo "forced_or_residual=$forced"; echo "dsh_pid=$dsh_pid"; echo "chrome_pid=$chrome_pid"; echo "katago_pid=$KATAGO_PID"
+              echo "residual_processes=$RESIDUAL"; echo "dsh_port_after=$PORT_DSH"; echo "chrome_port_after=$PORT_CHROME"; echo "harness_rc=$harness_rc"
+            } > "$OUTSIDE/cleanup.log"
+            if [ "$forced" -ne 0 ] || [ -n "$RESIDUAL" ] || [ "$PORT_DSH" != "000" ] || [ "$PORT_CHROME" != "000" ]; then
+              echo "CLEANUP_FAILED side=$side"; return 1
+            fi
+            if [ "$harness_rc" -ne 0 ]; then echo "HARNESS_FAIL side=$side"; return 1; fi
+            return 0
+          }
+          run_side cand "$PACKS_CAND" cand
+          run_side base "$PACKS_BASE" base
+          cp "$OUT/cand/acceptance-results.json" "$ROOT_OUT/acceptance-results.json"
+          cp "$OUT/cand/acceptance-summary.txt" "$ROOT_OUT/acceptance-summary.txt"
+          cp "$OUT/cand/perf-results.json" "$ROOT_OUT/cand-perf-results.json" 2>/dev/null || true
+          echo "G24_BOTH_SIDES_DONE"
+
+          SH
+          test -f "$WORK/scripts/native-diagnostics.mjs"
+          test -f "$WORK/scripts/native-gate.mjs"
+          test -f "$WORK/scripts/runtime-smoke.cjs"
+          test -f "$WORK/scripts/acceptance-harness.mjs"
+          test -f "$WORK/scripts/deterministic-tests.mjs"
+      - name: Build recovered R6.4 and baseline and run source tests
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$WORK/f6-extracted/runtime/node/bin:$WORK/f6-extracted/runtime/app/node_modules/.bin:/usr/bin:/bin"
+          test -f "$WORK/recovery/r64.bundle"
+          test -f "$WORK/recovery/built-R6.4.sha256"
+          git clone --quiet "$WORK/recovery/r64.bundle" "$WORK/cand"
+          (cd "$WORK/cand" && git checkout --quiet recovery/R6.4 && test "$(git rev-parse HEAD)" = "a8ac556926907973bcf019ae31e0d1c1e7399319")
+          (cd "$WORK/cand" && sha256sum -c "$WORK/recovery/built-R6.4.sha256" > "$OUT/candidate-integrity.log" 2>&1)
+          mkdir -p "$WORK/base" "$WORK/packs-cand" "$WORK/packs-base"
+          cp -a "$GITHUB_WORKSPACE/." "$WORK/base/"
+          rm -rf "$WORK/base/.git"
+          tar -xzf "$WORK/recovery/deps.tgz" --strip-components=2 -C "$WORK/cand"
+          tar -xzf "$WORK/recovery/deps.tgz" --strip-components=2 -C "$WORK/base"
+          (cd "$WORK/cand" && npm run build:bundles > "$OUT/candidate-build.log" 2>&1)
+          set +e
+          (cd "$WORK/cand" && npm run typecheck > "$OUT/candidate-typecheck.log" 2>&1); echo "typecheck_exit=$?" >> "$OUT/candidate-typecheck.log"
+          (cd "$WORK/cand" && npm test > "$OUT/candidate-npm-test.log" 2>&1); echo "npm_test_exit=$?" >> "$OUT/candidate-npm-test.log"
+          (cd "$WORK/cand" && node --import tsx --test packages/board-ui/test/remote-game.test.ts packages/suite/test/reliable-navigation-web.test.ts packages/board-ui/test/client-reliable-navigation.test.ts > "$OUT/targeted-tests.log" 2>&1); echo "targeted_exit=$?" >> "$OUT/targeted-tests.log"
+          (cd "$WORK/cand/plugin-host" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-host.log" 2>&1)
+          (cd "$WORK/cand/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-cand" > "$OUT/pack-ui.log" 2>&1)
+          (cd "$WORK/base" && npm run build:bundles > "$OUT/base-build.log" 2>&1)
+          (cd "$WORK/base/plugin-host" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-host.log" 2>&1)
+          (cd "$WORK/base/plugin-ui" && npm pack --offline --ignore-scripts --pack-destination "$WORK/packs-base" > "$OUT/base-pack-ui.log" 2>&1)
+          set -e
+          test -f "$WORK/packs-cand/dsh-gosoul-0.6.0.tgz"; test -f "$WORK/packs-cand/dsh-gosoul-ui-0.6.0.tgz"
+          test -f "$WORK/packs-base/dsh-gosoul-0.6.0.tgz"; test -f "$WORK/packs-base/dsh-gosoul-ui-0.6.0.tgz"
+          echo "BUILD_AND_SOURCE_TESTS_DONE"
+      - name: Isolated restore, real GoSoul baseline acceptance
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          WORK: ${{ runner.temp }}/r7-g1-work
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          uid=$(id -u); gid=$(id -g)
+          HOMEDIR="$WORK/home"
+          mkdir -p "$HOMEDIR" "$OUT"
+          chmod 700 "$HOMEDIR"
+          test -f "$WORK/scripts/offline.sh"
+          test -f "$WORK/scripts/acceptance-harness.mjs"
+          test -f "$WORK/extracted/runtime/node/bin/node" 2>/dev/null || test -f "$WORK/f6-extracted/runtime/node/bin/node"
+          test -d "$WORK/resource/R7-G1-Resources-linux-x64"
+          sudo -n setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs test -r "$WORK/scripts/offline.sh"
+          sudo -n unshare --net -- /bin/bash -c '
+            set -Eeuo pipefail
+            ip link set lo up
+            test -z "$(ip route show default)"
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" DSH_HOME="$3/.dsh" XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" PATH="$4/node/bin:$4/app/node_modules/.bin:/usr/bin:/bin" LANG=C.UTF-8 CI=true bash "$5" "$3" "$4" "$6" "$7" "$8" "$9" "${10}" "${11}"
+          ' _ "$uid" "$gid" "$HOMEDIR" "$WORK/f6-extracted/runtime" "$WORK/scripts/offline.sh" "$WORK/resource/R7-G1-Resources-linux-x64" "$OUT" "$WORK" "$WORK/scripts" "$WORK/packs-cand" "$WORK/packs-base" 2>&1 | tee "$OUT/offline-restore.log"
+      - name: Upload full evidence to private evidence repository
+        id: private_upload
+        if: always() && steps.p0_gate.outcome == 'success'
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+          EVIDENCE_REPO: Leviathan916/gosoul-ci-evidence
+          EVIDENCE_TOKEN: ${{ secrets.GOSOUL_EVIDENCE_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$EVIDENCE_TOKEN"
+          command -v zip >/dev/null
+          ZIP="$RUNNER_TEMP/r7-g1-private-evidence.zip"
+          (cd "$OUT" && zip -qr "$ZIP" . -x 'R7-G2.4-Private-Evidence.zip')
+          node "$RUNNER_TEMP/r7-g1-private-release.mjs" --mode evidence --repo "$EVIDENCE_REPO" --tag "r7-g2.4-evidence-$RUN_ID-$RUN_ATTEMPT" --file "$ZIP" --asset "R7-G2.4-Private-Evidence.zip" --log "$OUT/private-evidence-upload.log"
+      - name: Build strictly whitelisted public artifact
+        id: public_build
+        if: always() && steps.private_upload.outcome == 'success'
+        env:
+          OUT: ${{ runner.temp }}/r7-g1-output
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          PUB="$RUNNER_TEMP/r7-g1-public"
+          node "$RUNNER_TEMP/r7-g1-public-evidence.mjs" "$OUT" "$PUB"
+      - name: Upload strictly whitelisted public evidence
+        if: always() && steps.private_upload.outcome == 'success' && steps.public_build.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r7-g2.4-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r7-g1-public/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 6
