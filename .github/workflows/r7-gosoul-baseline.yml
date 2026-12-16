@@ -128,9 +128,9 @@ jobs:
           set -Eeuo pipefail
           RES="$WORK/resource/R7-G1-Resources-linux-x64"
           test -d "$RES"
-          grep -m1 -o 'avx2' /proc/cpuinfo > "$OUT/cpu-flags.txt"
-          grep -m1 -o 'fma' /proc/cpuinfo >> "$OUT/cpu-flags.txt"
-          test "$(wc -l < "$OUT/cpu-flags.txt")" = "2"
+          if ! grep -qw 'avx2' /proc/cpuinfo; then echo CPU_AVX2_MISSING; exit 1; fi
+          if ! grep -qw 'fma' /proc/cpuinfo; then echo CPU_FMA_MISSING; exit 1; fi
+          { echo avx2; echo fma; } > "$OUT/cpu-flags.txt"
           {
             echo "runner_arch=$(uname -m)"
             echo "cpu_flags=$(cat "$OUT/cpu-flags.txt" | tr '\n' ',')"
