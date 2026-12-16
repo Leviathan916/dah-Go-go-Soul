@@ -84,6 +84,7 @@ export class ReviewReportService {
   cancel(targetRequestId?: string): boolean {
     if (!this.activeController) return false;
     if (targetRequestId && this.activeRequestId !== targetRequestId) return false;
+    if (this.activeController.signal.aborted) return false;
     this.activeController.abort();
     return true;
   }

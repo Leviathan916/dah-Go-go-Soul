@@ -64,6 +64,7 @@ export class LiveAnalysisController implements WorkbenchHost {
     this.ac?.abort(); // 与 lane 顶替互为保险：确保任何时刻最多一个实时请求
     this.automatic = automatic;
     const ac = (this.ac = new AbortController());
+    const clear = (): void => { if (this.ac === ac) this.ac = null; };
     this.engine.analyze(spec, {
       lane: 'live',
       signal: ac.signal,
@@ -74,7 +75,7 @@ export class LiveAnalysisController implements WorkbenchHost {
       topN: this.opts.topN,
       reportDuringSearchEvery: this.opts.partialEverySec || undefined,
       onPartial: store,
-    }).then(store, (e) => { if (!isCancelled(e)) this.hooks.onError?.(e); });
+    }).then((ev) => { store(ev); clear(); }, (e) => { clear(); if (!isCancelled(e)) this.hooks.onError?.(e); });
   }
 
   /** 取消当前实时分析（例如用户离开棋盘/切到打谱模式） */

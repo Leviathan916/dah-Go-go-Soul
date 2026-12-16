@@ -4703,6 +4703,9 @@ var LiveAnalysisController = class {
     this.ac?.abort();
     this.automatic = automatic;
     const ac = this.ac = new AbortController();
+    const clear = () => {
+      if (this.ac === ac) this.ac = null;
+    };
     this.engine.analyze(spec, {
       lane: "live",
       signal: ac.signal,
@@ -4713,7 +4716,11 @@ var LiveAnalysisController = class {
       topN: this.opts.topN,
       reportDuringSearchEvery: this.opts.partialEverySec || void 0,
       onPartial: store
-    }).then(store, (e) => {
+    }).then((ev) => {
+      store(ev);
+      clear();
+    }, (e) => {
+      clear();
       if (!isCancelled(e)) this.hooks.onError?.(e);
     });
   }
@@ -6505,6 +6512,7 @@ var ReviewReportService = class {
   cancel(targetRequestId) {
     if (!this.activeController) return false;
     if (targetRequestId && this.activeRequestId !== targetRequestId) return false;
+    if (this.activeController.signal.aborted) return false;
     this.activeController.abort();
     return true;
   }
@@ -6898,11 +6906,17 @@ var GoRpcHost = class {
   }
   /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
   cancelAllInFlight() {
-    const count = this.controllers.size;
     const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
     const reviewCancelled = this.reviewReportService.cancel();
-    for (const controller of this.controllers.values()) controller.abort();
+    let count = 0;
+    const controllers = [...this.controllers.values()];
+    for (const controller of controllers) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        count++;
+      }
+    }
     this.controllers.clear();
     return { count, liveCancelled, reviewCancelled };
   }

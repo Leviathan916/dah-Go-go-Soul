@@ -102,3 +102,20 @@ test('cancelAll: active live analysis is cancelled and reported without analyze 
     assert.deepEqual(await client.call('cancelAll'), { cancelled: false, count: 0 });
   } finally { client.close(); host.close(); await engine.stop(); }
 });
+
+test('cancelAll: count only controllers newly aborted by this call', async () => {
+  const { engine, host, client } = await setup();
+  try {
+    const p = host.handle({ requestId: 'cc-count-1', type: 'analyze', payload: { maxVisits: 100000 } });
+    await waitInFlight(client, 1);
+    const one = await host.handle({ requestId: 'cc-cancel-target', type: 'cancel', payload: { targetRequestId: 'cc-count-1' } });
+    assert.equal(one.ok, true);
+    if (one.ok) assert.deepEqual(one.payload, { cancelled: true });
+    const all = await host.handle({ requestId: 'cc-cancel-all', type: 'cancelAll', payload: {} });
+    assert.equal(all.ok, true);
+    if (all.ok) assert.deepEqual(all.payload, { cancelled: false, count: 0 });
+    const done = await p;
+    assert.equal(done.ok, false);
+    if (!done.ok) assert.equal(done.error?.code, 'CANCELLED');
+  } finally { client.close(); host.close(); await engine.stop(); }
+});

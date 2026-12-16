@@ -344,11 +344,17 @@ export class GoRpcHost implements RpcPollHostLike {
 
   /** 整局替换/显式取消的统一入口；返回实际取消的任务计数。 */
   private cancelAllInFlight(): { count: number; liveCancelled: boolean; reviewCancelled: boolean } {
-    const count = this.controllers.size;
     const liveCancelled = this.live?.hasActiveAnalysis?.() === true;
     this.live?.cancelAnalysis();
     const reviewCancelled = this.reviewReportService.cancel();
-    for (const controller of this.controllers.values()) controller.abort();
+    let count = 0;
+    const controllers = [...this.controllers.values()];
+    for (const controller of controllers) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        count++;
+      }
+    }
     this.controllers.clear();
     return { count, liveCancelled, reviewCancelled };
   }
