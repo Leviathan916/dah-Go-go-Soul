@@ -42,6 +42,24 @@ export class NavigationWindows {
     return this.empty(s);
   }
 
+  // Explicit abandonment is not confirmation. Preflight the whole sealed
+  // generation, including notices, before retiring any receipt. No callbacks
+  // or awaits between validation and revocation.
+  abandon(owner: string, name: string): number | undefined {
+    const s = this.slots.find(x => name && x.name === name && x.owner === owner && x.sealed);
+    if (!s) return undefined;
+    const records = [...s.entries.values()].filter(e => !e.rejected);
+    if (records.some(e => this.game.navigationPending(e.key) ||
+        this.game.navigationReceipt(e.key)?.binding !== e.binding)) return undefined;
+    for (const e of records) {
+      if (!this.game.retireNavigation(e.key, e.binding)) throw Error('Invalid abandonment');
+    }
+    const abandoned = records.filter(e => !e.confirmed).length;
+    s.entries.clear();
+    s.name = ''; // Revoke old generation; never represent abandonment as ACK/floor.
+    return abandoned;
+  }
+
   // Trusted recovery inventory for a replacement consumer, never an HTTP write.
   inventory(owner: string) {
     return this.slots.filter(s => s.owner === owner && s.name).map(s => {

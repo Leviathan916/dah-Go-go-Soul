@@ -23,6 +23,7 @@ export class ReliableNavigation {
   private closed = false;
   private negotiated = false;
   private legacy = false;
+  private recoverySync = false;
 
   constructor(options: HttpTransportOptions, private readonly grantEndpoint: string,
       private readonly report: (message: string) => void) {
@@ -50,6 +51,24 @@ export class ReliableNavigation {
     if (grant) await this.seal(grant);
   }
 
+  private async syncAfterRecovery(game: RemoteGame): Promise<void> {
+    // Unique read ID; never use an abandoned command ID or replay a gesture.
+    const read = await this.transport.call({ requestId: `nav-recovery-${crypto.randomUUID()}`, type: 'snapshot' });
+    const data = read.payload as (State & { replacing?: boolean }) | undefined;
+    if (this.closed || !read.ok || !data?.stamp || !data.snapshot?.tree || data.replacing ||
+        data.snapshot.version !== data.stamp.rev || data.stamp.bootId !== game.stamp?.bootId) {
+      throw Error('页面恢复后尚未同步，请重试');
+    }
+    game.adoptSnapshot(data);
+    const at = game.stamp;
+    if (!at || at.bootId !== data.stamp.bootId || game.getSnapshot().version !== at.rev ||
+        !(at.docEpoch > data.stamp.docEpoch || (at.docEpoch === data.stamp.docEpoch &&
+          (at.rev > data.stamp.rev || (at.rev === data.stamp.rev && at.treeRev === data.stamp.treeRev &&
+            game.current.id === data.snapshot.currentId))))) throw Error('页面恢复后尚未同步，请重试');
+    this.recoverySync = false;
+    this.report('已重新读取权威棋局，请重新选择导航位置');
+  }
+
   private async open(game: RemoteGame): Promise<boolean | undefined> {
     const stamp = game.stamp;
     // An older host may not expose the versioned tree contract at all.
@@ -61,6 +80,20 @@ export class ReliableNavigation {
     if (this.closed) return false;
     const response = await this.fetchImpl(this.grantEndpoint, { method: 'POST', headers: { 'x-gosoul-navigation-open': '1' }, cache: 'no-store', redirect: 'error' });
     if (response.status === 404 && !this.negotiated) { this.legacy = true; return undefined; }
+    if (response.status === 409) {
+      this.negotiated = true; // Never downgrade after a capacity refusal.
+      if (this.closed || typeof globalThis.confirm !== 'function' ||
+          !globalThis.confirm('导航页面已满。是否放弃本宿主内空闲至少15分钟、可安全释放页面的未确认导航回执？旧导航不重发，棋局不回滚；恢复后请重新选择。')) {
+        this.report('导航页面容量已满，未放弃任何回执'); return false;
+      }
+      if (this.closed) return false;
+      this.recoverySync = true; // Also required if the recovery response is lost.
+      const recovered = await this.fetchImpl(this.grantEndpoint, { method: 'POST',
+        headers: { 'x-gosoul-navigation-recover': stamp.bootId }, cache: 'no-store', redirect: 'error' });
+      if (!recovered.ok) throw Error(`页面恢复未完成（HTTP ${recovered.status}），请重新同步`);
+      await this.syncAfterRecovery(game);
+      return false;
+    }
     if (!response.ok) throw Error(`可靠导航初始化失败（HTTP ${response.status}）`);
     const g = await response.json() as Grant;
     if (!g || typeof g.token !== 'string' || !/^[0-9a-f]{64}$/.test(g.token) || typeof g.prefix !== 'string' ||
@@ -138,6 +171,7 @@ export class ReliableNavigation {
     if (this.closed || this.busy) return false;
     this.busy = true;
     try {
+      if (this.recoverySync) { await this.syncAfterRecovery(game); return false; }
       if (this.pending) {
         if (this.grant?.bootId !== game.stamp?.bootId) {
           this.pending = undefined; // Old boot outcome remains unknown; never replay it.

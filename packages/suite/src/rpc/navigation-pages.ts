@@ -8,6 +8,7 @@ const PAGE_COUNT = 8;
 const IDLE_MS = 15 * 60_000;
 export const NAVIGATION_HEADER = 'x-gosoul-navigation';
 export const NAVIGATION_OPEN_HEADER = 'x-gosoul-navigation-open';
+export const NAVIGATION_RECOVER_HEADER = 'x-gosoul-navigation-recover';
 
 type Page = { owner: string; prefix: string; token: string; touched: number; sealed: boolean };
 const registries = new WeakMap<GoRpcHost, NavigationPages>();
@@ -44,6 +45,26 @@ export class NavigationPages {
     const token = randomBytes(32).toString('hex');
     this.pages.set(token, { owner, prefix: grant.prefix, token, touched: this.now(), sealed: false });
     return { ...grant, token, bootId: this.host.streamBoot, idleMs: IDLE_MS };
+  }
+
+  // Explicit shared-host recovery, only when capacity is exhausted. A clock
+  // never confirms a command. Recent or notification-pinned pages survive.
+  recover(): { released: number; abandoned: number } {
+    const result = { released: 0, abandoned: 0 };
+    if (!this.windows.canRecover() || this.pages.size < PAGE_COUNT) return result;
+    const now = this.now();
+    const expired = [...this.pages.values()].filter(p => now - p.touched >= IDLE_MS);
+    for (const p of expired) if (this.seal(p)) result.released++;
+    // If ordinary expiry freed capacity, do not discard any receipt.
+    if (result.released) return result;
+    for (const p of expired) {
+      const n = this.windows.abandon(p.owner, p.prefix);
+      if (n === undefined) continue;
+      this.pages.delete(p.token);
+      result.released++;
+      result.abandoned += n;
+    }
+    return result;
   }
 
   subject(req: IncomingMessage): string | undefined {

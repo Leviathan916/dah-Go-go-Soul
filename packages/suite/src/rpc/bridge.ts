@@ -12,7 +12,7 @@ import { appendFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createNodeHttpHandler } from '@gosoul/dsh-adapter';
 import type { GoRpcHost } from './host';
-import { navigationPages, existingNavigationPages, NAVIGATION_OPEN_HEADER } from './navigation-pages';
+import { navigationPages, existingNavigationPages, NAVIGATION_OPEN_HEADER, NAVIGATION_RECOVER_HEADER, NAVIGATION_HEADER } from './navigation-pages';
 
 interface WebServerLike {
   register(route: {
@@ -123,7 +123,21 @@ export function mountGoRpcBridge(ctx: unknown, host: GoRpcHost): (() => void) | 
       const status = rejectOrStatus(req);
       if (status !== 0) { send(res, status, { ok: false, error: '无权访问' }); return; }
       if (!navigationOriginOk(req)) { send(res, 403, { ok: false, error: '导航需要本机同源页面' }); return; }
-      if (req.method === 'POST' && req.headers[NAVIGATION_OPEN_HEADER] === '1') {
+      if (req.method === 'POST' && req.headers[NAVIGATION_RECOVER_HEADER] !== undefined) {
+        // Same authenticated, same-origin boundary as grant. No caller-supplied
+        // owner or command ID; only an explicit shared-host recovery action.
+        if (req.headers[NAVIGATION_OPEN_HEADER] !== undefined || req.headers[NAVIGATION_HEADER] !== undefined) {
+          send(res, 400, { ok: false, error: '无效恢复请求' }); return;
+        }
+        if (req.headers[NAVIGATION_RECOVER_HEADER] !== host.streamBoot) {
+          send(res, 409, { ok: false, error: '宿主已变化，请重新同步' }); return;
+        }
+        try {
+          const result = pages?.recover();
+          if (!result?.released) send(res, 409, { ok: false, error: '暂无可安全释放的超期页面' });
+          else send(res, 200, { ok: true, ...result });
+        } catch { send(res, 503, { ok: false, error: '页面恢复暂不可用' }); }
+      } else if (req.method === 'POST' && req.headers[NAVIGATION_OPEN_HEADER] === '1') {
         try {
           pages ??= navigationPages(host);
           const grant = pages.open();

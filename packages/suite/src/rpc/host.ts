@@ -460,6 +460,9 @@ export class GoRpcHost implements RpcPollHostLike {
       },
       seal: (owner: string, name: string) => windows.seal(owner, name),
       inventory: (owner: string) => windows.inventory(owner),
+      canRecover: () => !this.replacing && this.navigationFlights.size === 0,
+      abandon: (owner: string, name: string) => !this.replacing && this.navigationFlights.size === 0
+        ? windows.abandon(owner, name) : undefined,
     };
   }
 
